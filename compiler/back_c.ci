@@ -179,12 +179,14 @@ void q_digits[b](inout emit.Writer[_] w, inout U8[b] dst, I32 ty, U8 sep) {
 }
 
 // The type of ty's values in C and in the runtime's helper names: a fixed-point type's
-// storage integer (SPEC-01 IM-57), else ty.
+// storage integer (SPEC-01 IM-57), a ternary type's carrier (unit TS: I8 for T1, I64 for
+// T27; SPEC-05 TR-T1-6, TR-T27-4), else ty. The ternary helpers are named for the ternary
+// type itself (ty_suffix of ty, not of st_of).
 export I32 st_of(I32 ty) {
     if (lowering.is_q(ty)) {
         return fold.q_storage(ty as I64) as I32;
     }
-    return ty;
+    return lowering.carrier(ty);
 }
 
 // The type name of SIR text and of `.expect` (I64, Bool, Q16.16).
@@ -210,6 +212,8 @@ void ty_name[b](inout emit.Writer[_] w, inout U8[b] dst, I32 ty) {
         case lowering.T_U128: w_str(w, dst, "U128");
         case lowering.T_U256: w_str(w, dst, "U256");
         case lowering.T_U512: w_str(w, dst, "U512");
+        case lowering.T_T1: w_str(w, dst, "T1");
+        case lowering.T_T27: w_str(w, dst, "T27");
         case lowering.T_BOOL: w_str(w, dst, "Bool");
         case lowering.T_HANDLE: w_str(w, dst, "Handle");
         case lowering.T_GRANTS: w_str(w, dst, "Grants");
@@ -241,6 +245,8 @@ export void ty_suffix[b](inout emit.Writer[_] w, inout U8[b] dst, I32 ty) {
         case lowering.T_U128: w_str(w, dst, "u128");
         case lowering.T_U256: w_str(w, dst, "u256");
         case lowering.T_U512: w_str(w, dst, "u512");
+        case lowering.T_T1: w_str(w, dst, "t1");
+        case lowering.T_T27: w_str(w, dst, "t27");
         case lowering.T_BOOL: w_str(w, dst, "bool");
         case lowering.T_HANDLE: w_str(w, dst, "handle");
         case lowering.T_GRANTS: w_str(w, dst, "grants");
@@ -303,6 +309,8 @@ void tag_name[b](inout emit.Writer[_] w, inout U8[b] dst, I32 ty) {
         case lowering.T_U128: w_str(w, dst, "U128");
         case lowering.T_U256: w_str(w, dst, "U256");
         case lowering.T_U512: w_str(w, dst, "U512");
+        case lowering.T_T1: w_str(w, dst, "T1");
+        case lowering.T_T27: w_str(w, dst, "T27");
         case lowering.T_HANDLE: w_str(w, dst, "HANDLE");
         case lowering.T_GRANTS: w_str(w, dst, "I64");   // the grant set handle
         default: w_str(w, dst, "BOOL");
@@ -5054,6 +5062,9 @@ void c_wide[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in 
 Bool laneq_node(in lowering.Sir[_] sir, I64 i) {
     I32 k = sir[i].op & lowering.OP_MASK;
     I32 st = st_of(sir[i].ty);
+    if (lowering.is_tern(sir[i].ty) || (k == lowering.SO_AS && lowering.is_tern(sir[i].f))) {
+        return false;  // T1 and T27 saturate at their ranges, not their carriers' (rt/cint_ternary.h)
+    }
     if (k == lowering.SO_BUILTIN) {
         return fold.builtin_lane(sir[i].f as I64) && scalar_int(st);
     }
@@ -5297,6 +5308,14 @@ void c_laneq[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in
         nl(w, dst);
         return;
     }
+    // A count that is not constant writes `k == 0 ? a : (T)(...)`. On 8 and 16 bits both arms
+    // promote to int, which -Wconversion refuses, so the whole conditional is cast to T.
+    Bool wrap = kc < 0 && !w64;
+    if (wrap) {
+        emit.w_byte(w, dst, '(');
+        c_type(w, dst, st);
+        w_str(w, dst, ")(");
+    }
     if (kc < 0) {
         c_operand(w, dst, text, toks, sir, funcs, slots, fn, bb);
         w_str(w, dst, " == 0 ? ");
@@ -5332,7 +5351,11 @@ void c_laneq[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in
         w_str(w, dst, ")) >> ");
     }
     laneq_k(w, dst, text, toks, sir, funcs, slots, fn, bb, 0);
-    w_str(w, dst, ");");
+    if (wrap) {
+        w_str(w, dst, "));");
+    } else {
+        w_str(w, dst, ");");
+    }
     nl(w, dst);
 }
 
@@ -5364,6 +5387,159 @@ void laneq_count[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text
     }
     laneq_k(w, dst, text, toks, sir, funcs, slots, fn, bb, less);
     emit.w_byte(w, dst, ')');
+}
+
+// ---------------------------------------------------------------- ternary scalars (unit TS)
+
+// Whether node i computes on a ternary value through rt/cint_ternary.h (unit TS; SPEC-05
+// section 3): an operator or a conversion with a ternary side, `sign` or a digit operation.
+// No fast path writes one (spec_alone, lean forms keep the helpers' own checks); an operator
+// and a conversion between narrow types are the generic forms, whose helper names the ternary
+// type (cint_add_t27, cint_as_t27_from_i64), and c_tern writes the others.
+export Bool tern_node(in lowering.Sir[_] sir, I64 i) {
+    I32 k = sir[i].op & lowering.OP_MASK;
+    switch (k) {
+        case lowering.SO_BIN, lowering.SO_UN: return lowering.is_tern(sir[i].ty);
+        case lowering.SO_AS: return lowering.is_tern(sir[i].ty) || lowering.is_tern(sir[i].f);
+        case lowering.SO_BUILTIN: return fold.builtin_ternary(sir[i].f as I64);
+        default: return false;
+    }
+}
+
+// Whether tern_node i is c_tern's: `sign` or a digit operation, or a conversion between a
+// ternary type and a wide one.
+Bool tern_own(in lowering.Sir[_] sir, I64 i) {
+    I32 k = sir[i].op & lowering.OP_MASK;
+    if (k == lowering.SO_BUILTIN) {
+        return fold.builtin_ternary(sir[i].f as I64);
+    }
+    return k == lowering.SO_AS && tern_node(sir, i) && (lowering.is_wide(sir[i].ty) || lowering.is_wide(sir[i].f));
+}
+
+// The CINT_T_* operation of digit built-in id (rt/cint_ternary.h).
+I64 digit_op(I64 id) {
+    return id - fold.BI_TRIT + 1;
+}
+
+// The C statements of tern_own node i: `sign` and the digit operations by the helpers of their
+// operand type (cint_trit_i64, cint_sign_t27), on a wide operand by cint_rt_sign_wide and
+// cint_rt_digit_wide, whose position is a cint_count of its own type (TR-DIG-0); a conversion
+// between a ternary type and a wide one by cint_rt_as_ternary_wide or cint_rt_as_wide_ternary,
+// with form 0 checked, 1 wrapping and 2 saturating.
+void c_tern[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in scan.Token[t] toks,
+        in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs, in lowering.SirSlot[_] slots, in Out[_] o, I64 i) {
+    I64 fn = o[0].fn;
+    I32 k = sir[i].op & lowering.OP_MASK;
+    I32 ty = sir[i].ty;
+    I64 a = sir[i].a as I64;
+    I64 bb = sir[i].b as I64;
+    if (k == lowering.SO_AS) {
+        I32 from = sir[i].f;
+        I64 form = sir[i].c as I64;
+        if (form == lowering.AS_SAT as I64) {
+            form = 2;
+        }
+        if (lowering.is_tern(ty)) {
+            w_str(w, dst, "    {{ int64_t tw = 0; if (!cint_rt_as_ternary_wide(ctx, ");
+        } else {
+            w_str(w, dst, "    if (!cint_rt_as_wide_ternary(ctx, ");
+        }
+        if (form == 0) {
+            c_site(w, dst, o, sir[i].site as I64);
+        } else {
+            w_str(w, dst, "(cint_site){{0u, 0u}}");
+        }
+        c_unsigned(w, dst, form);
+        w_str(w, dst, ", ");
+        tag_name(w, dst, ty);
+        w_str(w, dst, ", ");
+        tag_name(w, dst, from);
+        w_str(w, dst, ", ");
+        c_operand(w, dst, text, toks, sir, funcs, slots, fn, a);
+        if (lowering.is_tern(ty)) {
+            w_str(w, dst, ".limb, &tw)) ");
+            c_fault(w, dst, o);
+            w_str(w, dst, " t");
+            emit.w_i64(w, dst, sir[i].dst as I64);
+            w_str(w, dst, " = (");
+            c_type(w, dst, ty);
+            w_str(w, dst, ")tw; }}");
+            nl(w, dst);
+        } else {
+            w_str(w, dst, ", t");
+            emit.w_i64(w, dst, sir[i].dst as I64);
+            w_str(w, dst, ".limb");
+            fault_tail(w, dst, o);
+        }
+        return;
+    }
+    I64 id = sir[i].f as I64;
+    I32 bo = lowering.builtin_opty(sir, i);
+    if (id == fold.BI_SIGN) {
+        c_lhs(w, dst, sir, i);
+        if (lowering.is_wide(bo)) {
+            w_str(w, dst, "cint_rt_sign_wide(");
+            tag_name(w, dst, bo);
+            w_str(w, dst, ", ");
+            c_operand(w, dst, text, toks, sir, funcs, slots, fn, a);
+            w_str(w, dst, ".limb);");
+        } else {
+            w_str(w, dst, "cint_sign_");
+            ty_suffix(w, dst, bo);
+            emit.w_byte(w, dst, '(');
+            c_operand(w, dst, text, toks, sir, funcs, slots, fn, a);
+            w_str(w, dst, ");");
+        }
+        nl(w, dst);
+        return;
+    }
+    if (lowering.is_wide(bo)) {
+        if (id == fold.BI_TRIT) {
+            w_str(w, dst, "    {{ uint64_t tw = 0u; if (!cint_rt_digit_wide(ctx, ");
+        } else {
+            w_str(w, dst, "    if (!cint_rt_digit_wide(ctx, ");
+        }
+        c_site(w, dst, o, sir[i].site as I64);
+        c_unsigned(w, dst, digit_op(id));
+        w_str(w, dst, ", ");
+        tag_name(w, dst, bo);
+        w_str(w, dst, ", ");
+        c_operand(w, dst, text, toks, sir, funcs, slots, fn, a);
+        w_str(w, dst, ".limb, cint_count_");
+        ty_suffix(w, dst, lowering.value_type(sir, funcs, slots, fn, bb));
+        emit.w_byte(w, dst, '(');
+        c_operand(w, dst, text, toks, sir, funcs, slots, fn, bb);
+        emit.w_byte(w, dst, ')');
+        if (id == fold.BI_TRIT) {
+            w_str(w, dst, ", &tw)) ");
+            c_fault(w, dst, o);
+            w_str(w, dst, " t");
+            emit.w_i64(w, dst, sir[i].dst as I64);
+            w_str(w, dst, " = (int8_t)tw; }}");
+            nl(w, dst);
+        } else {
+            w_str(w, dst, ", t");
+            emit.w_i64(w, dst, sir[i].dst as I64);
+            w_str(w, dst, ".limb");
+            fault_tail(w, dst, o);
+        }
+        return;
+    }
+    w_str(w, dst, "    if (!cint_");
+    fold.render_builtin(w, dst, id);
+    emit.w_byte(w, dst, '_');
+    ty_suffix(w, dst, bo);
+    w_str(w, dst, "(ctx, ");
+    c_site(w, dst, o, sir[i].site as I64);
+    w_str(w, dst, ", ");
+    c_operand(w, dst, text, toks, sir, funcs, slots, fn, a);
+    w_str(w, dst, ", cint_count_");
+    ty_suffix(w, dst, lowering.value_type(sir, funcs, slots, fn, bb));
+    emit.w_byte(w, dst, '(');
+    c_operand(w, dst, text, toks, sir, funcs, slots, fn, bb);
+    emit.w_byte(w, dst, ')');
+    c_out(w, dst, sir, i);
+    fault_tail(w, dst, o);
 }
 
 // ---------------------------------------------------------------- fixed point (box 15 unit 4e)
@@ -5802,6 +5978,10 @@ void c_node[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in 
     I64 bb = sir[i].b as I64;
     if (laneq_node(sir, i)) {
         c_laneq(w, dst, text, toks, sir, funcs, slots, o, i);
+        return;
+    }
+    if (tern_own(sir, i)) {
+        c_tern(w, dst, text, toks, sir, funcs, slots, o, i);
         return;
     }
     if (q_limbs_node(sir, i)) {
@@ -6717,7 +6897,26 @@ void c_node[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in 
                 fault_tail(w, dst, o);
             }
         case lowering.SO_ETAG:
-            if ((sir[a].op & lowering.OP_MASK) == lowering.SO_AS && !q_node(sir, a)) {
+            if ((sir[a].op & lowering.OP_MASK) == lowering.SO_AS && lowering.is_tern(sir[a].ty)) {
+                // `as?` into a ternary type (SPEC-05 TR-T1-5, TR-T27-3): ArithError.narrow, tag
+                // 4, when the source's magnitude passes the bound (rt/cint_ternary.h).
+                I32 from = sir[a].f;
+                w_str(w, dst, "    t");
+                emit.w_i64(w, dst, sir[i].dst as I64);
+                w_str(w, dst, " = (uint16_t)(cint_t_within(");
+                if (lowering.is_signed(from)) {
+                    w_str(w, dst, "CINT_T_MAG_S(");
+                } else {
+                    w_str(w, dst, "CINT_T_MAG_U(");
+                }
+                c_operand(w, dst, text, toks, sir, funcs, slots, fn, sir[a].a as I64);
+                if (sir[a].ty == lowering.T_T1) {
+                    w_str(w, dst, "), 1u) ? 0u : 4u);");
+                } else {
+                    w_str(w, dst, "), (uint64_t)CINT_T27_MAX) ? 0u : 4u);");
+                }
+                nl(w, dst);
+            } else if ((sir[a].op & lowering.OP_MASK) == lowering.SO_AS && !q_node(sir, a)) {
                 // `as?` (SPEC-01 IM-188): ArithError.narrow, tag 4, when the source does not fit.
                 I32 from = sir[a].f;
                 w_str(w, dst, "    t");
@@ -6807,7 +7006,9 @@ void c_node[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in 
             } else {
                 w_str(w, dst, "    if (!cint_rt_print_format(ctx, ");
             }
-            tag_name(w, dst, ty);
+            // A ternary value prints as its carrier's integer, `{x:t}` included (SPEC-05
+            // TR-FMT-1, TR-FMT-2).
+            tag_name(w, dst, lowering.carrier(ty));
             w_str(w, dst, ", (uint64_t)");
             c_operand(w, dst, text, toks, sir, funcs, slots, fn, a);
             if (sir[i].e != 0) {
@@ -8498,7 +8699,7 @@ Bool spec_alone(in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs, in lowerin
         if ((sir[i].op & lowering.FL_LIVE) == 0) {
             continue;
         }
-        if (wide_node(sir, i) || q_node(sir, i) || q_limbs_node(sir, i) || k == lowering.SO_ASSERT ||
+        if (wide_node(sir, i) || q_node(sir, i) || q_limbs_node(sir, i) || tern_node(sir, i) || k == lowering.SO_ASSERT ||
                 k == lowering.SO_PRINT_BEGIN || k == lowering.SO_PRINT_BYTES || k == lowering.SO_PRINT_VALUE ||
                 k == lowering.SO_PRINT_END) {
             return false;
@@ -10772,8 +10973,8 @@ void public_end_check[b](inout emit.Writer[_] w, inout U8[b] dst) {
     nl(w, dst);
 }
 
-// A refusal of what cannot be formed: a Bool argument above 1, a NULL result pointer
-// (SPEC-03 H-12; rt/cint_rt.h section 6a').
+// A refusal of what cannot be formed: a Bool argument above 1, a T1 or T27 carrier outside its
+// range (SPEC-05 TR-VAL-2), a NULL result pointer (SPEC-03 H-12; rt/cint_rt.h section 6a').
 void public_refuse[b](inout emit.Writer[_] w, inout U8[b] dst, in U8[_] reason) {
     w_str(w, dst, "        (void)cint_rt_refuse(ctx, ");
     w_str(w, dst, reason);
@@ -10785,7 +10986,18 @@ void public_refuse[b](inout emit.Writer[_] w, inout U8[b] dst, in U8[_] reason) 
 void public_bools[b](inout emit.Writer[_] w, inout U8[b] dst, in U8[_] text, in scan.Token[_] toks,
         in lowering.SirSlot[_] slots, I64 first, I64 end, I32 r, I32 et) {
     for p in first..end {
-        if (slots[p].kind != lowering.SK_PARAM || slots[p].ty != lowering.T_BOOL) { continue; }
+        if (slots[p].kind != lowering.SK_PARAM) { continue; }
+        if (lowering.is_tern(slots[p].ty)) {
+            w_str(w, dst, "    if (!cint_rt_carrier_ok(");
+            tag_name(w, dst, slots[p].ty);
+            w_str(w, dst, ", (uint64_t)");
+            public_name(w, dst, text, toks, slots, p, 'p');
+            w_str(w, dst, ")) {{");
+            nl(w, dst);
+            public_refuse(w, dst, "CINT_REFUSAL_NARROW");
+            continue;
+        }
+        if (slots[p].ty != lowering.T_BOOL) { continue; }
         w_str(w, dst, "    if (");
         public_name(w, dst, text, toks, slots, p, 'p');
         w_str(w, dst, " > 1u) {{");
@@ -11365,13 +11577,13 @@ void c_public_kernel[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] 
 }
 
 void head[b](inout emit.Writer[_] w, inout U8[b] dst, Bool memory) {
-    head_top(w, dst, memory, false, false);
+    head_top(w, dst, memory, false, false, false);
     nl(w, dst);
 }
 
 // The includes; for a module with kernels, head_gpu adds the gpu-cuda header or the build's
 // refusal.
-void head_top[b](inout emit.Writer[_] w, inout U8[b] dst, Bool memory, Bool wide, Bool fixed) {
+void head_top[b](inout emit.Writer[_] w, inout U8[b] dst, Bool memory, Bool wide, Bool fixed, Bool tern) {
     w_str(w, dst, "/* cint-core-1, cint-rt-3, emitted by cintc */");
     nl(w, dst);
     w_str(w, dst, "#include <stdbool.h>");
@@ -11398,6 +11610,12 @@ void head_top[b](inout emit.Writer[_] w, inout U8[b] dst, Bool memory, Bool wide
         w_str(w, dst, "#include \"cint_fixed.h\"");
         nl(w, dst);
     }
+    if (tern) {
+        // T1, T27 and the digit operations (unit TS), only in a module that uses them
+        // (rt/cint_ternary.h).
+        w_str(w, dst, "#include \"cint_ternary.h\"");
+        nl(w, dst);
+    }
 }
 
 // Whether the module uses a fixed-point type (box 15 unit 4e): a slot of one, an array or a
@@ -11417,6 +11635,37 @@ Bool uses_q(in lowering.Sir[_] sir, in lowering.SirSlot[_] slots, in lowering.LS
         }
         if ((sir[i].op & lowering.OP_MASK) == lowering.SO_BUILTIN && sir[i].f as I64 == fold.BI_RSHR) {
             // `rshr`'s fault record is written by cint_rt_rshr_fault (S-1 U-1).
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether the module uses a ternary type (unit TS): a slot of one, an array or a field of one,
+// or a node of one or that computes on one (tern_node: `sign` and the digit operations on
+// binary types included).
+export Bool uses_tern(in lowering.Sir[_] sir, in lowering.SirSlot[_] slots, in lowering.LState[_] ls) {
+    for k in 0..ls[0].nslot {
+        I32 sk = slots[k].kind;
+        if (sk != lowering.SK_SDECL && sk != lowering.SK_ESET && sk != lowering.SK_EVAL && sk != lowering.SK_WIDEN &&
+                sk != lowering.SK_WRUN && slots[k].ty < lowering.T_STRUCT &&
+                (lowering.is_tern(slots[k].ty) || lowering.is_tern(lowering.array_elem(slots[k].ty)))) {
+            return true;
+        }
+    }
+    for i in 0..ls[0].nsir {
+        if (lowering.is_tern(sir[i].ty) || tern_node(sir, i)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether a record of the program's declaration table has a field of a ternary type (the
+// root's catalog, as catalog_q).
+Bool catalog_tern(in limits.Decl[_] d) {
+    for r in 1..d[0].a {
+        if (d[r].kind == limits.DK_FIELD && fold.ty_ternary(decl.row_tag(d, r))) {
             return true;
         }
     }
@@ -11562,7 +11811,8 @@ export void write_c[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] t
     o[0].gpu = gpu_mode(toks, sir, funcs, slots, ls, why);
     head_top(w, dst, uses_memory(sir, funcs, slots, ls) || frames_used(funcs, ls),
         uses_wide(sir, slots, ls) || (o[0].root == 1 && catalog_wide(decls)),
-        uses_q(sir, slots, ls) || (o[0].root == 1 && catalog_q(decls)));
+        uses_q(sir, slots, ls) || (o[0].root == 1 && catalog_q(decls)),
+        uses_tern(sir, slots, ls) || (o[0].root == 1 && catalog_tern(decls)));
     head_gpu(w, dst, text, toks, funcs, pbytes, o, why);
     nl(w, dst);
     // The site table (EMIT-23) and the module descriptors.

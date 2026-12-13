@@ -1,0 +1,210 @@
+// case: ternary/scalar_t1_values
+// clause: SPEC-05 TR-T1-1, TR-T1-2, TR-T1-4, TR-T1-5 (the operator families, comparisons, `sign` and conversions of T1)
+// subset: cint-core-1 (ternary scalars, print statements)
+// entry: run; args: none
+// spec outcome: value I64 0 (every result is the one SPEC-05 3.1 gives); 17 output lines
+// SPEC-05 12.2 fixtures T1-02, T1-03 and T1-05, and the rows of the TR-T1-2 and TR-T1-5 tables that do not fault.
+// Lines 1 to 9: an operator over a, b in -1, 0, 1, a outer, b inner (`/` and `%` over b in -1, 1); line 10: `-a`;
+// lines 11 and 12: `<` and `==` as 1 or 0; line 13: `sign` of I64 -5, 0, 7, of T27 -8, 0, 8 and of U8 0, 200;
+// lines 14 to 17: the conversions. The return value counts results that differ from the definitions the program
+// restates (balres_3 for the wrapping forms, a clamp for the saturating ones, floor division).
+// Unit TS, card TS-1 (docs/design/notes/2026-11-30-t27-scalar-unit.md).
+
+I64 miss(I64 got, I64 want) {
+    if (got == want) {
+        return 0;
+    }
+    return 1;
+}
+
+I64 balres3(I64 v) {
+    return (v + 1) % 3 - 1;
+}
+
+I64 clamp1(I64 v) {
+    if (v > 1) {
+        return 1;
+    }
+    if (v < -1) {
+        return -1;
+    }
+    return v;
+}
+
+T1 apply(I64 op, T1 a, T1 b) {
+    if (op == 0) {
+        return a +% b;
+    }
+    if (op == 1) {
+        return a +| b;
+    }
+    if (op == 2) {
+        return a -% b;
+    }
+    if (op == 3) {
+        return a -| b;
+    }
+    if (op == 4) {
+        return a * b;
+    }
+    if (op == 5) {
+        return a *% b;
+    }
+    if (op == 6) {
+        return a *| b;
+    }
+    if (op == 7) {
+        return a / b;
+    }
+    return a % b;
+}
+
+I64 expected(I64 op, I64 a, I64 b) {
+    if (op == 0) {
+        return balres3(a + b);
+    }
+    if (op == 1) {
+        return clamp1(a + b);
+    }
+    if (op == 2) {
+        return balres3(a - b);
+    }
+    if (op == 3) {
+        return clamp1(a - b);
+    }
+    if (op <= 6) {
+        return a * b;
+    }
+    if (op == 7) {
+        return a / b;
+    }
+    return a % b;
+}
+
+I64 table(I64 op) {
+    I64 bad = 0;
+    for i in -1..=1 {
+        for j in -1..=1 {
+            if (op < 7 || j != 0) {
+                T1 r = apply(op, i as T1, j as T1);
+                " {r}";
+                bad += miss(r as I64, expected(op, i, j));
+            }
+        }
+    }
+    "\n";
+    return bad;
+}
+
+I64 flag(Bool b) {
+    if (b) {
+        return 1;
+    }
+    return 0;
+}
+
+export I64 run() {
+    I64 bad = 0;
+    "+%";
+    bad += table(0);
+    "+|";
+    bad += table(1);
+    "-%";
+    bad += table(2);
+    "-|";
+    bad += table(3);
+    "*";
+    bad += table(4);
+    "*%";
+    bad += table(5);
+    "*|";
+    bad += table(6);
+    "/";
+    bad += table(7);
+    "%";
+    bad += table(8);
+    "neg";
+    for i in -1..=1 {
+        T1 a = i as T1;
+        T1 r = -a;
+        " {r}";
+        bad += miss(r as I64, -i);
+    }
+    "\n<";
+    for i in -1..=1 {
+        for j in -1..=1 {
+            T1 a = i as T1;
+            T1 b = j as T1;
+            I64 f = flag(a < b);
+            " {f}";
+            bad += miss(f, flag(i < j));
+        }
+    }
+    "\n==";
+    for i in -1..=1 {
+        for j in -1..=1 {
+            T1 a = i as T1;
+            T1 b = j as T1;
+            I64 f = flag(a == b);
+            " {f}";
+            bad += miss(f, flag(i == j));
+        }
+    }
+    "\nsign";
+    I64[3] xs = [-5, 0, 7];
+    for k in 0..3 {
+        T1 s = sign(xs[k]);
+        " {s}";
+        bad += miss(s as I64, clamp1(xs[k]));
+    }
+    T27[3] ts = [-8, 0, 8];
+    for k in 0..3 {
+        T1 s = sign(ts[k]);
+        " {s}";
+        bad += miss(s as I64, clamp1(ts[k] as I64));
+    }
+    U8[2] us = [0, 200];
+    for k in 0..2 {
+        T1 s = sign(us[k]);
+        " {s}";
+        bad += miss(s as I64, clamp1(us[k] as I64));
+    }
+    "\nas";
+    for i in -1..=1 {
+        T1 t = i as T1;
+        I8 x = t as I8;
+        " {x}";
+        bad += miss(x as I64, i);
+    }
+    for i in 0..=1 {
+        T1 t = i as T1;
+        U8 x = t as U8;
+        " {x}";
+        bad += miss(x as I64, i);
+    }
+    "\nas%";
+    I64[5] ws = [2, -2, 3, 4, -9_223_372_036_854_775_807];
+    for k in 0..5 {
+        T1 r = ws[k] as% T1;
+        " {r}";
+        bad += miss(r as I64, balres3(ws[k] % 3));
+    }
+    "\nas|";
+    I64[3] cs = [5, -5, 0];
+    for k in 0..3 {
+        T1 r = cs[k] as| T1;
+        " {r}";
+        bad += miss(r as I64, clamp1(cs[k]));
+    }
+    "\nas? as%U8 as|U8";
+    I64 one = 1;
+    I64 two = 2;
+    T1 p = one as? T1 catch 0;
+    T1 q = two as? T1 catch -1;
+    T1 m = -1;
+    U8 w = m as% U8;
+    U8 z = m as| U8;
+    " {p} {q} {w} {z}\n";
+    bad += miss(p as I64, 1) + miss(q as I64, -1) + miss(w as I64, 255) + miss(z as I64, 0);
+    return bad;
+}

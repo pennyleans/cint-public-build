@@ -1,0 +1,17 @@
+// case: ternary/scalar_tr27_02
+// clause: SPEC-05 TR-T27-2, TR-T27-6 (checked `+` on T27 is range-checked against M, not the I64 carrier)
+// subset: cint-core-1 (ternary scalars)
+// entry: run; args: none
+// spec outcome: fault E_OVERFLOW at the `+`, operation add.checked.t27, operands T27 3812798742493 and T27 1, exact 3812798742494, limit T27 3812798742493
+// SPEC-05 12.2 fixture TR27-02. Unit TS, card TS-1 (docs/design/notes/2026-11-30-t27-scalar-unit.md).
+
+const T27 M = 0tPPPPPPPPPPPPPPPPPPPPPPPPPPP;
+
+T27 add(T27 a, T27 b) {
+    return a + b;
+}
+
+export I64 run() {
+    T27 r = add(M, 1);
+    return r as I64;
+}

@@ -1,0 +1,9 @@
+case ternary/scalar_literals
+clause SPEC-05 TR-LIT-1 (a `0t` literal takes its type from context; leading zero digits are permitted)
+format 7
+source reference
+outcome value
+stdout-bytes 115
+stdout-sha256 f3ad6348faf5bec71600394136b4dc60e0338339c359cac41793c4063956e395
+return I64 0
+fuel-consumed 14

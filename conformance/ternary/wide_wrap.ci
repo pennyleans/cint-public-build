@@ -1,0 +1,18 @@
+// case: ternary/wide_wrap
+// clause: SPEC-05 TR-T1-5, TR-T27-3 and X-1 (`as%` from a wide type is balres of the whole value modulo 3^n, not of its low 64 bits)
+// subset: cint-core-1 (ternary scalars, wide integers)
+// entry: run; args: none
+// spec outcome: value; stdout "1 2393571613584 16805934490 78194566790 0 -1571077995992\n"; return I64 0
+// Unit TS, card TS-4: constants folded from I128, U128, I256, I512, U512 and I1024 sources.
+
+const I64 R = ((18446744073709551616 as I128) as% T1) as I64;
+const I64 Q = ((340282366920938463463374607431768211455 as U128) as% T27) as I64;
+const I64 W = (((1 as I256) << 200) as% T27) as I64;
+const I64 N = ((-((1 as I512) << 300)) as% T27) as I64;
+const I64 S = (U512.max as% T1) as I64;
+const I64 F = (I1024.min as% T27) as I64;
+
+export I64 run() {
+    "{R} {Q} {W} {N} {S} {F}\n";
+    return 0;
+}

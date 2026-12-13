@@ -1,0 +1,15 @@
+// case: ternary/scalar_rem_unsigned
+// clause: SPEC-05 TR-DIG-5, X-10 (`rescale3_rem` is defined on signed types and T27, not on U-types)
+// subset: cint-core-1 (ternary scalars)
+// entry: run; args: none
+// spec outcome: compile error C2103 at the call
+// Unit TS, card TS-1 (docs/design/notes/2026-11-30-t27-scalar-unit.md).
+
+U64 rest(U64 x) {
+    return rescale3_rem(x, 1);
+}
+
+export I64 run() {
+    U64 r = rest(5);
+    return r as I64;
+}

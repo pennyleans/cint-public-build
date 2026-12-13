@@ -1,0 +1,15 @@
+// case: ternary/scalar_t1_div_zero
+// clause: SPEC-05 TR-T1-2, TR-T27-6 (`/` on T1 by zero; the record of div.checked.t1)
+// subset: cint-core-1 (ternary scalars)
+// entry: run; args: none
+// spec outcome: fault E_DIV_ZERO at the `/`, operation div.checked.t1, operands T1 1 and T1 0, exact none, limit none
+// Unit TS, card TS-1 (docs/design/notes/2026-11-30-t27-scalar-unit.md).
+
+T1 quotient(T1 a, T1 b) {
+    return a / b;
+}
+
+export I64 run() {
+    T1 r = quotient(1, 0);
+    return r as I64;
+}

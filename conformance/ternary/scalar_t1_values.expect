@@ -1,0 +1,9 @@
+case ternary/scalar_t1_values
+clause SPEC-05 TR-T1-1, TR-T1-2, TR-T1-4, TR-T1-5 (the operator families, comparisons, `sign` and conversions of T1)
+format 7
+source reference
+outcome value
+stdout-bytes 337
+stdout-sha256 fb70a53e3891cd40467cba0e43e7914aa213715fcf2bc1974c94b7f4fe193408
+return I64 0
+fuel-consumed 525

@@ -63,9 +63,13 @@ class SetSelection(unittest.TestCase):
 class T27Set1(unittest.TestCase):
     PATH = ROOT / "conformance/required/t27-1.txt"
 
+    @staticmethod
+    def cases():
+        names = {p.relative_to(ROOT / "conformance").as_posix()[:-3] for p in (ROOT / "conformance/ternary").glob("*.ci")}
+        return {c for c in names if cint_check.selected(c, cint_check.SETS["t27-1"])}
+
     def test_the_list_names_every_case_of_the_set_for_both_compilers(self):
-        cases = {p.relative_to(ROOT / "conformance").as_posix()[:-3]
-                 for p in (ROOT / "conformance/ternary").glob("*.ci")}
+        cases = self.cases()
         self.assertEqual(len(cases), 8)
         entries = cint_check.read_required(self.PATH)
         self.assertEqual(set(entries), {(c, k) for c in cases for k in ("cint-seed", "cintc")})
@@ -76,7 +80,8 @@ class T27Set1(unittest.TestCase):
         self.assertRegex(self.PATH.read_text(), r"^# Status: Approved 2026-10-05 ")
 
     def test_each_case_is_frozen_in_format_2_and_returns_zero(self):
-        for path in sorted((ROOT / "conformance/ternary").glob("*.ci")):
+        for case in sorted(self.cases()):
+            path = ROOT / "conformance" / (case + ".ci")
             with self.subTest(case=path.stem):
                 expect = path.with_suffix(".expect").read_text().splitlines()
                 self.assertEqual(expect[2:5], ["format 2", "source reference", "outcome value"])
@@ -84,6 +89,36 @@ class T27Set1(unittest.TestCase):
                 text = path.read_text()
                 self.assertRegex(text, r"(?m)^// subset: cint-core-1 ")
                 self.assertRegex(text, r"(?m)^// entry: run; args: none$")
+
+
+class T27Scalar(unittest.TestCase):
+    """Unit TS (docs/design/notes/2026-11-30-t27-scalar-unit.md): the set t27-scalar, card TS-1."""
+    PATH = ROOT / "conformance/required/t27-scalar.txt"
+
+    def test_the_list_names_every_case_of_the_set_for_both_compilers(self):
+        cases = {p.relative_to(ROOT / "conformance").as_posix()[:-3]
+                 for p in (ROOT / "conformance/ternary").glob("scalar_*.ci")}
+        self.assertEqual(len(cases), 28)
+        self.assertTrue(all(cint_check.selected(c, cint_check.SETS["t27-scalar"]) for c in cases))
+        self.assertFalse(any(cint_check.selected(c, cint_check.SETS["t27-1"]) for c in cases))
+        entries = cint_check.read_required(self.PATH)
+        self.assertEqual(set(entries), {(c, k) for c in cases for k in ("cint-seed", "cintc")})
+        self.assertTrue(all(entries[(c, "cintc")] == ("compared", None) for c in cases))
+        self.assertTrue(all(entries[(c, "cint-seed")] == ("outside_subset", None) for c in cases))
+        self.assertRegex(self.PATH.read_text(), r"^# Status: Draft, 2026-12-10 ")
+
+    def test_each_case_is_held_or_frozen_in_format_7(self):
+        held = cint_check.gen_expect.read_held()
+        for path in sorted((ROOT / "conformance/ternary").glob("scalar_*.ci")):
+            case = "ternary/" + path.stem
+            with self.subTest(case=case):
+                expect = path.with_suffix(".expect")
+                if case in held:
+                    self.assertFalse(expect.exists())
+                    self.assertIn("REF-OQ-51", str(held[case]))
+                else:
+                    self.assertEqual(expect.read_text().splitlines()[2], "format 7")
+                self.assertRegex(path.read_text(), r"(?m)^// subset: cint-core-1 ")
 
 
 if __name__ == "__main__":

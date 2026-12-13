@@ -24,6 +24,7 @@
 #endif
 
 #include "cint_rt_internal.h"
+#include "cint_ternary.h"  /* T1 and T27: their tags and carriers (SPEC-05 TR-VAL-2; unit TS) */
 #if defined(CINT_GPU_CUDA)
 #include "cint_cuda.h"  /* placement device(1): CUDA memory (SPEC-03 A-16a, M-28a) */
 #define DEVICES 1u
@@ -62,27 +63,30 @@ static bool is_scalar_tag(uint32_t tag)
     return (tag >= CINT_TAG_I8 && tag <= CINT_TAG_I64) || (tag >= CINT_TAG_U8 && tag <= CINT_TAG_U64);
 }
 
-/* The name of I8 to U64, or of I128 to I1024 and U128 to U512 (tags 15 to 18 and 25 to 27,
- * rt/cint_wide.h); NULL otherwise. */
-static const char *type_name(const char *const names[15], uint32_t tag)
+/* The name of I8 to U64, of I128 to I1024 and U128 to U512 (tags 15 to 18 and 25 to 27,
+ * rt/cint_wide.h), or of T1 and T27 (tags 41 and 42, rt/cint_ternary.h); NULL otherwise. */
+static const char *type_name(const char *const names[17], uint32_t tag)
 {
     if ((tag >= 0x15u && tag <= 0x18u) || (tag >= 0x25u && tag <= 0x27u)) {
         return names[(tag & 0x0fu) + (tag < 0x20u ? 3u : 7u)];
+    }
+    if (tag == CINT_TAG_T1 || tag == CINT_TAG_T27) {
+        return names[tag == CINT_TAG_T1 ? 15u : 16u];
     }
     return is_scalar_tag(tag) ? names[(tag & 0x0fu) - 1u + (cint_rt_tag_signed(tag) ? 0u : 4u)] : NULL;
 }
 
 const char *cint_rt_type_ident(uint32_t tag)
 {
-    static const char *const names[15] = {"i8",   "i16",  "i32",  "i64",   "u8",   "u16",  "u32", "u64",
-                                          "i128", "i256", "i512", "i1024", "u128", "u256", "u512"};
+    static const char *const names[17] = {"i8",   "i16",  "i32",  "i64",   "u8",   "u16",  "u32", "u64",  "i128",
+                                          "i256", "i512", "i1024", "u128", "u256", "u512", "t1",  "t27"};
     return type_name(names, tag);
 }
 
 const char *cint_rt_type_name(uint32_t tag)
 {
-    static const char *const names[15] = {"I8",   "I16",  "I32",  "I64",   "U8",   "U16",  "U32", "U64",
-                                          "I128", "I256", "I512", "I1024", "U128", "U256", "U512"};
+    static const char *const names[17] = {"I8",   "I16",  "I32",  "I64",   "U8",   "U16",  "U32", "U64",  "I128",
+                                          "I256", "I512", "I1024", "U128", "U256", "U512", "T1",  "T27"};
     return type_name(names, tag);
 }
 
@@ -467,7 +471,9 @@ bool cint_rt_fault_fuel(cint_ctx *ctx, cint_site site, uint64_t units)
 bool cint_rt_fault_assert(cint_ctx *ctx, cint_site site, uint32_t tag, uint64_t a, uint64_t b)
 {
     cint_fault_record *rec;
-    if (tag != 0u && tag != CINT_TAG_BOOL && !is_scalar_tag(tag)) return fault_refused(ctx, site);
+    if (tag != 0u && tag != CINT_TAG_BOOL && tag != CINT_TAG_T1 && tag != CINT_TAG_T27 && !is_scalar_tag(tag)) {
+        return fault_refused(ctx, site);
+    }
     rec = cint_rt_record_begin(ctx, site, (uint16_t)CINT_E_ASSERT);
     if (rec == NULL) return false;
     cint_rt_record_op(rec, "assert.checked.bool");
@@ -744,6 +750,7 @@ static uint64_t load_elem(const unsigned char *p, uint32_t tag);
 
 #include "cint_wide.c"  /* I128 to I1024 and U128 to U512 (roadmap box 15, unit 3), counted in their own 4.2 row */
 #include "cint_fixed.c" /* Q<i>.<f> fault records (roadmap box 15), counted in the row of rt/cint_fixed.h */
+#include "cint_ternary.c" /* T1 and T27 fault records, wide digit operations (unit TS module TS-3), counted in their own 4.2 row */
 
 /* Entry-phase faults (SPEC-03 A-12, H-12): no fuel is charged, so the entry's
  * own unit, charged by cint_rt_entry_begin, is returned. */
@@ -1279,7 +1286,8 @@ static bool element_type_valid(const cint_type *type, int64_t bytes)
     }
     if (type->code == CINT_TAG_RECORD) return true;
     return type->record_id == 0u && ((type->code == CINT_TAG_BOOL && bytes == 1) ||
-           (is_scalar_tag(type->code) && bytes == (int64_t)(cint_rt_tag_width(type->code) / 8u)));
+           ((is_scalar_tag(type->code) || type->code == CINT_TAG_T1 || type->code == CINT_TAG_T27) &&
+            bytes == (int64_t)(cint_rt_tag_width(type->code) / 8u)));
 }
 
 /* A free slot: one never used first, then the lowest released one with no
@@ -1467,12 +1475,14 @@ bool cint_rt_refuse(cint_ctx *ctx, uint32_t reason)
     return bind_ready(ctx, NULL, 0u) && bind_refused(ctx, reason);
 }
 
-/* A type this runtime knows: Bool, I8..U64, or a record, reserved fields 0. */
+/* A type this runtime knows: Bool, I8..U64, T1, T27 (SPEC-05 TR-T1-6, TR-T27-4), or a
+ * record, reserved fields 0. */
 static bool type_known(const cint_type *t)
 {
     if (t->reserved0 != 0u || t->reserved1 != 0u || t->reserved2 != 0u || t->storage != 0u || t->frac_bits != 0u)
         return false;
-    return t->code == CINT_TAG_RECORD || (t->record_id == 0u && (t->code == CINT_TAG_BOOL || is_scalar_tag(t->code)));
+    return t->code == CINT_TAG_RECORD || (t->record_id == 0u && (t->code == CINT_TAG_BOOL || is_scalar_tag(t->code) ||
+                                                                 t->code == CINT_TAG_T1 || t->code == CINT_TAG_T27));
 }
 
 /* The element size of parameter b's view over registration s: the typed
@@ -1525,7 +1535,8 @@ static uint32_t view_within(const cint_view *v, int64_t cap)
     return lo < 0 || hi >= cap ? CINT_REFUSAL_EXTENT : CINT_REFUSAL_NONE;
 }
 
-/* Each Bool of each element of a nonempty view holds 0 or 1. */
+/* Each Bool of each element of a nonempty view holds 0 or 1; with no offsets, each element of a
+ * T1 or T27 view is a valid carrier (SPEC-05 TR-VAL-2). */
 static bool view_bools(const unsigned char *base, const cint_view *v, int64_t es, const uint32_t *off, uint32_t n)
 {
     int64_t idx[CINT_MAX_RANK] = {0};
@@ -1535,6 +1546,65 @@ static bool view_bools(const unsigned char *base, const cint_view *v, int64_t es
         for (d = 0u; d < v->rank; d++) e += idx[d] * v->stride[d];
         for (uint32_t k = 0u; k < n; k++)
             if (base[e * es + (int64_t)off[k]] > 1u) return false;
+        if (n == 0u) {  /* a T1 or T27 view: each element's carrier (SPEC-05 TR-VAL-2) */
+            uint64_t bits = 0u;
+            for (int64_t i = es; i > 0; i--) bits = bits << 8u | base[e * es + i - 1];
+            if (!cint_rt_carrier_ok(v->type.code, (uint64_t)cint_rt_sext(bits, (unsigned)es * 8u))) return false;
+        }
+        for (d = v->rank; d > 0u; d--) {
+            if (++idx[d - 1u] < v->shape[d - 1u]) break;
+            idx[d - 1u] = 0;
+        }
+        if (d == 0u) return true;
+    }
+}
+
+/* Whether record `id` of the module's layout table holds a T1 or T27 field, at any depth. */
+static bool record_has_tern(const cint_ctx *ctx, uint32_t id)
+{
+    const cint_record_layout *l = &ctx->module->records[id];
+    for (uint32_t i = 0u; i < l->field_count; i++) {
+        uint32_t code = l->fields[i].type.code;
+        if (code == CINT_TAG_T1 || code == CINT_TAG_T27) return true;
+        if (code == CINT_TAG_RECORD && record_has_tern(ctx, l->fields[i].type.record_id)) return true;
+    }
+    return false;
+}
+
+/* Whether each T1 or T27 carrier of the record `id` at p, in its fields, array fields and
+ * nested records, is in range (SPEC-05 TR-VAL-2). */
+static bool record_carriers_ok(const cint_ctx *ctx, uint32_t id, const unsigned char *p)
+{
+    const cint_record_layout *l = &ctx->module->records[id];
+    for (uint32_t i = 0u; i < l->field_count; i++) {
+        const cint_record_field *f = &l->fields[i];
+        uint32_t code = f->type.code;
+        if (code == CINT_TAG_T1 || code == CINT_TAG_T27) {
+            unsigned w = code == CINT_TAG_T1 ? 1u : 8u;
+            for (uint32_t j = 0u; j < f->count; j++) {
+                const unsigned char *c = p + f->offset + (size_t)j * w;
+                uint64_t bits = 0u;
+                for (unsigned k = w; k > 0u; k--) bits = bits << 8u | c[k - 1u];
+                if (!cint_rt_carrier_ok(code, (uint64_t)cint_rt_sext(bits, w * 8u))) return false;
+            }
+        } else if (code == CINT_TAG_RECORD && record_has_tern(ctx, f->type.record_id)) {
+            size_t eb = ctx->module->records[f->type.record_id].bytes;
+            for (uint32_t j = 0u; j < f->count; j++)
+                if (!record_carriers_ok(ctx, f->type.record_id, p + f->offset + j * eb)) return false;
+        }
+    }
+    return true;
+}
+
+/* Whether each element of record view v holds T1 and T27 carriers in range. */
+static bool view_records(const cint_ctx *ctx, const unsigned char *base, const cint_view *v, int64_t es)
+{
+    int64_t idx[CINT_MAX_RANK] = {0};
+    uint32_t d;
+    for (;;) {
+        int64_t e = v->origin;
+        for (d = 0u; d < v->rank; d++) e += idx[d] * v->stride[d];
+        if (!record_carriers_ok(ctx, v->type.record_id, base + e * es)) return false;
         for (d = v->rank; d > 0u; d--) {
             if (++idx[d - 1u] < v->shape[d - 1u]) break;
             idx[d - 1u] = 0;
@@ -1607,6 +1677,15 @@ static uint32_t bind_form(cint_ctx *ctx, cint_bind *b)
         if (!view_empty(v) && b->bool_count > 0u && type_equal(&v->type, b->want) &&
             !view_bools(s->base, v, es, b->bools, b->bool_count)) {
             return CINT_REFUSAL_BOOL;
+        }
+        if (!view_empty(v) && (v->type.code == CINT_TAG_T1 || v->type.code == CINT_TAG_T27) &&
+            type_equal(&v->type, b->want) && !view_bools(s->base, v, es, NULL, 0u)) {
+            return CINT_REFUSAL_NARROW;
+        }
+        if (!view_empty(v) && v->type.code == CINT_TAG_RECORD && type_equal(&v->type, b->want) &&
+            ctx->module != NULL && v->type.record_id < ctx->module->record_count &&
+            record_has_tern(ctx, v->type.record_id) && !view_records(ctx, s->base, v, es)) {
+            return CINT_REFUSAL_NARROW;  /* a T1 or T27 field outside its range (SPEC-05 TR-VAL-2) */
         }
         b->ptr = s->base == NULL ? NULL : (void *)(s->base + v->origin * es);
     }
@@ -1827,7 +1906,7 @@ bool cint_rt_dispatch_bound(cint_ctx *ctx, cint_site site)
 /* ------------------------------------------------------------------------- */
 /* The registry of SPEC-03 5.3 (cint_rt.h section 6a).                        */
 
-/* The element size of a type the registry takes (A-13): Bool and I8..U64 by
+/* The element size of a type the registry takes (A-13): Bool, I8..U64, T1 and T27 by
  * width, a record by config.module's layout table; -1 for a type this runtime
  * does not have or a record it has no layout for. */
 int64_t cint_rt_type_elem_bytes(const cint_ctx *ctx, const cint_type *t)
@@ -2592,7 +2671,8 @@ static size_t render(const cint_tvalue *v, bool with_type, char *text)
         len += 4u;
         return len + decimal(v->bytes + 4, v->len - 4u, true, text + len);
     }
-    if (!any_int_tag(tag) || v->len != 1u + cint_rt_tag_width(tag) / 8u) return 0u;
+    if (!(any_int_tag(tag) || tag == CINT_TAG_T1 || tag == CINT_TAG_T27) || v->len != 1u + cint_rt_tag_width(tag) / 8u)
+        return 0u;
     if (with_type) {
         const char *name = cint_rt_type_name(tag);
         len = strlen(name);

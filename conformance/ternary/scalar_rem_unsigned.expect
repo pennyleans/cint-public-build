@@ -1,0 +1,7 @@
+case ternary/scalar_rem_unsigned
+clause SPEC-05 TR-DIG-5, X-10 (`rescale3_rem` is defined on signed types and T27, not on U-types)
+format 7
+source compile-error
+outcome compile-error
+diagnostic.code C2103
+diagnostic.position ternary/scalar_rem_unsigned.ci:9:12

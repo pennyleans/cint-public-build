@@ -1,0 +1,15 @@
+// case: ternary/scalar_t1_04
+// clause: SPEC-05 TR-T1-5, TR-T27-6 (`x as T1` faults unless x is -1, 0 or 1)
+// subset: cint-core-1 (ternary scalars)
+// entry: run; args: none
+// spec outcome: fault E_NARROW at the `as`, operation as.checked.i8.t1, operand I8 2, exact 2, limit T1 1
+// SPEC-05 12.2 fixture T1-04. Unit TS, card TS-1 (docs/design/notes/2026-11-30-t27-scalar-unit.md).
+
+T1 narrow(I8 x) {
+    return x as T1;
+}
+
+export I64 run() {
+    T1 r = narrow(2);
+    return r as I64;
+}

@@ -1,0 +1,9 @@
+case ternary/scalar_format
+clause SPEC-05 TR-FMT-1, TR-FMT-2; SPEC-04 LS-205 (`{x}` prints a ternary value in decimal; `{x:t}` the minimal balanced-ternary literal)
+format 7
+source reference
+outcome value
+stdout-bytes 353
+stdout-sha256 4ed82af8ebd4c0b080f7b91f39ecbb3b7e002bfbe0cfcba340d4c4bf966c156a
+return I64 0
+fuel-consumed 1

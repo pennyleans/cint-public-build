@@ -3,8 +3,8 @@
  *
  *   cint-harness <program.(dll|so)> --entry <name> --clause <text>
  *       [--args <Type> <value> ...] [--fuel N] [--depth N] [--case <name>]
- *       [--source anchor|reference] [--format 1|2|3|4|5]
- *   cint-harness <program.(dll|so)> --cases <file> [--fuel N] [--depth N] [--format 1|2|3|4|5]
+ *       [--source anchor|reference] [--format 1|2|3|4|5|7]
+ *   cint-harness <program.(dll|so)> --cases <file> [--fuel N] [--depth N] [--format 1|2|3|4|5|7]
  *   either form also takes [--stdout-file PATH]
  *
  * It loads a compiled program, calls one exported function once in a fresh
@@ -27,7 +27,8 @@
  * 12, RT-OQ-33) in every format; only format 3 files hold it. `--format 4` adds
  * the kernel form of rule 13 (box 09 ruling R9), the only form of a kernel fault.
  * `--format 5` also writes the values and descriptor element types of U128 to U512 (rule
- * 14; box 15 ruling BX15-03), which no lower format has.
+ * 14; box 15 ruling BX15-03), which no lower format has. `--format 7` also writes T1 and T27
+ * values (rule 16; SPEC-05 TR-VAL-1).
  *
  * Defaults (SPEC-06 1.4): no fuel allowance, depth limit 256. `--fuel` takes
  * an I64 B >= 0 and `--depth` an I64 D >= 1, as cint_ref does; `--case`
@@ -60,6 +61,7 @@
 #include <string.h>
 
 #include "cint_rt.h"
+#include "cint_ternary.h"  /* T1 and T27 (SPEC-05 TR-T1-6, TR-T27-4) */
 
 #define H_MAX_ARGS 16u
 #define H_MAX_NAME 255u  /* CONF-13 X-3, SPEC-04 LS-15 */
@@ -120,7 +122,7 @@ typedef struct out_text {
 
 static out_text g_out;
 static bool g_case_mode;
-static int g_format = 1;                 /* --format: the CONF-11 format, 1 to 5 */
+static int g_format = 1;                 /* --format: the CONF-11 format, 1 to 5 or 7 */
 static cint_fault_record g_record;
 static cint_fault_descriptor g_desc[2];  /* the record's view descriptors (format 4) */
 static uint32_t g_desc_count;
@@ -131,9 +133,10 @@ typedef struct type_row {
     const char *name;
 } type_row;
 
-static const type_row k_types[9] = {
+static const type_row k_types[11] = {
     {CINT_TAG_I8, "I8"}, {CINT_TAG_I16, "I16"}, {CINT_TAG_I32, "I32"}, {CINT_TAG_I64, "I64"},
     {CINT_TAG_U8, "U8"}, {CINT_TAG_U16, "U16"}, {CINT_TAG_U32, "U32"}, {CINT_TAG_U64, "U64"}, {CINT_TAG_BOOL, "Bool"},
+    {CINT_TAG_T1, "T1"}, {CINT_TAG_T27, "T27"},  /* SPEC-05 TR-T1-6, TR-T27-4: their carriers' patterns */
 };
 /* Element types of a fault descriptor beyond k_types (CONF-11 rule 13): the wide integers of
  * rt/cint_wide.h (box 15), which no argument or result of CONF-13 X-3 has. */
@@ -284,7 +287,7 @@ static bool pattern_of(const cli_int *v, uint32_t tag, uint64_t *bits)
         uint64_t half = (uint64_t)1 << (w - 1u);
         if (v->negative ? v->mag > half : v->mag >= half) return false;
         *bits = v->negative ? (uint64_t)0 - v->mag : v->mag;
-        return true;
+        return cint_rt_carrier_ok(tag, *bits);
     }
     if (v->negative || (w < 64u && v->mag > ((uint64_t)1 << w) - 1u)) return false;
     *bits = v->mag;
@@ -296,7 +299,7 @@ static bool pattern_valid(uint64_t bits, uint32_t tag)
 {
     unsigned w = tag == CINT_TAG_BOOL ? 1u : cint_rt_tag_width(tag);
     if (tag == CINT_TAG_BOOL || !cint_rt_tag_signed(tag)) return w == 64u || bits >> w == 0u;
-    return (uint64_t)cint_rt_sext(bits, w) == bits;
+    return (uint64_t)cint_rt_sext(bits, w) == bits && cint_rt_carrier_ok(tag, bits);
 }
 
 static void make_tvalue(cint_tvalue *v, uint32_t tag, uint64_t bits)
@@ -398,7 +401,7 @@ static int parse_options(int argc, char **argv, options *o)
             o->cases = v;
         } else if (strcmp(a, "--stdout-file") == 0) {
             o->stdout_file = v;
-        } else if (strcmp(a, "--format") == 0 && v[0] != '\0' && v[1] == '\0' && strchr("12345", v[0]) != NULL) {
+        } else if (strcmp(a, "--format") == 0 && v[0] != '\0' && v[1] == '\0' && strchr("123457", v[0]) != NULL) {
             g_format = v[0] - '0';
         } else {
             return fail(EXIT_USAGE, "unknown option", a);
@@ -564,6 +567,8 @@ static int put_tvalue(const char *key, const cint_tvalue *v, bool decimal)
         return fail(EXIT_BROKEN, "a typed value does not render", key);
     if (g_format < 5 && v != NULL && v->bytes[0] >= 0x25u && v->bytes[0] <= 0x27u)  /* as cint_ref */
         return fail(EXIT_BROKEN, "a U128 to U512 value is written in format 5 (CONF-11 rule 14)", key);
+    if (g_format < 7 && v != NULL && (v->bytes[0] & 0xf0u) == 0x40u)  /* as cint_ref */
+        return fail(EXIT_BROKEN, "a T1 or T27 value is written in format 7 (CONF-11 rule 16)", key);
     put_line(key, text);
     return 0;
 }

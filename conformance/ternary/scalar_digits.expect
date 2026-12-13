@@ -1,0 +1,9 @@
+case ternary/scalar_digits
+clause SPEC-05 TR-DIG-0 to TR-DIG-6, section 2 (`trit`, `shl3`, `rescale3` and `rescale3_rem` on T27 and on I-types and U-types, wide types included)
+format 7
+source reference
+outcome value
+stdout-bytes 291
+stdout-sha256 671a338e0549942859ecc5d99314ed2bf0ecef9a77fa75dcece867065d05c757
+return I64 0
+fuel-consumed 51

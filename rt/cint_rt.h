@@ -629,6 +629,7 @@ void cint_rt_result_init(cint_value *r, uint32_t tag);
 #define CINT_REFUSAL_LEASED 13u     /* a leased buffer for out or inout: the entry returns CINT_BUSY (A-9) */
 #define CINT_REFUSAL_UNSUPPORTED 14u /* device memory, a device, or a synchronization object */
 #define CINT_REFUSAL_LEASE 15u      /* a lease of memory the runtime does not own, or an unknown lease */
+#define CINT_REFUSAL_NARROW 16u     /* a T1 or T27 carrier outside its range: code E_NARROW (SPEC-05 TR-VAL-2) */
 
 bool cint_view_bind(cint_ctx *ctx, const cint_view *v, const cint_type *want, uint8_t mode,
                     int64_t elem_bytes, void **ptr, int64_t *n);
@@ -657,7 +658,8 @@ bool cint_view_check_bools(cint_ctx *ctx, const void *p, int64_t n, int64_t elem
 /* outside the registration (EXTENT); an element offset beyond the I64 range  */
 /* (SIZE); a misaligned origin element (ALIGN, A-13a); and, for a view of the */
 /* declared element type, a Bool byte other than 0 or 1 at one of `bools`     */
-/* (BOOL). The element size of a view of another type is its scalar width, or */
+/* (BOOL), or a T1 or T27 element or field out of range (NARROW, TR-VAL-2).   */
+/* The element size of a view of another type is its scalar width, or        */
 /* the typed registration's; a record view of another type over untyped       */
 /* memory is not range-checked, since check 3 faults it. It then makes F-5    */
 /* checks 1 to 3, each over every parameter in turn, and faults the first     */
@@ -1122,36 +1124,36 @@ CINT_RT_FOLD void *cint_rt_state(cint_ctx *ctx, const cint_state *s)
 /* ------------------------------------------------------------------------- */
 /* 7. Bit patterns.                                                           */
 
-/* The value of the low w bits of u read as two's complement (w is 8, 16, 32
- * or 64). This is EMIT-07's defined mapping from unsigned to signed. */
-CINT_RT_FOLD int64_t cint_rt_sext(uint64_t u, unsigned w)
-{
-    uint64_t mask = w >= 64u ? UINT64_MAX : (((uint64_t)1 << (w & 63u)) - 1u);
-    uint64_t sign = (uint64_t)1 << ((w - 1u) & 63u);
-    u &= mask;
-    if ((u & sign) == 0u) return (int64_t)u;
-    return -(int64_t)(mask - u) - 1;
-}
-
 CINT_RT_FOLD uint64_t cint_rt_mask(unsigned w)
 {
     return w >= 64u ? UINT64_MAX : (((uint64_t)1 << (w & 63u)) - 1u);
 }
 
-/* Arithmetic right shift by k in 0..63, defined for negative x (EMIT-10). */
+/* The low w bits of u (w 8 to 64) as two's complement, EMIT-07, with no sign test (RT-OQ-83). */
+CINT_RT_FOLD int64_t cint_rt_sext(uint64_t u, unsigned w)
+{
+    uint64_t sign = (uint64_t)1 << ((w - 1u) & 63u), x = ((u & cint_rt_mask(w)) ^ sign) - sign;
+    return (int64_t)(x & (uint64_t)INT64_MAX) + (INT64_MIN & -(int64_t)(x >> 63));
+}
+
+/* Arithmetic right shift by k in 0..63 with no test of the sign (EMIT-10, RT-OQ-83). */
 CINT_RT_FOLD int64_t cint_rt_asr(int64_t x, unsigned k)
 {
-    return x >= 0 ? x >> k : ~(~x >> k);
+#if CINT_RT_USE_BUILTINS
+    return x >> k;
+#else
+    return cint_rt_sext((((uint64_t)x ^ (0u - ((uint64_t)x >> 63))) >> k) ^ (0u - ((uint64_t)x >> 63)), 64u);
+#endif
 }
 
 CINT_RT_FOLD unsigned cint_rt_tag_width(uint32_t tag)
 {
-    return 8u << ((tag & 0x0fu) - 1u);
+    return (tag & 0xf0u) == 0x40u ? (tag == 0x41u ? 8u : 64u) : 8u << ((tag & 0x0fu) - 1u);  /* T1, T27: a carrier's */
 }
 
 CINT_RT_FOLD bool cint_rt_tag_signed(uint32_t tag)
 {
-    return (tag & 0xf0u) == 0x10u;
+    return (tag & 0xf0u) == 0x10u || (tag & 0xf0u) == 0x40u;  /* I8 to I1024; T1 and T27, whose carriers are signed */
 }
 
 /* True when the integer with pattern `bits` (signed when src_signed) lies in

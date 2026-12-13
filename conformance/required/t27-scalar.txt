@@ -1,0 +1,66 @@
+# Status: Draft, 2026-12-10 (unit TS, card TS-1; docs/design/notes/2026-11-30-t27-scalar-unit.md).
+# Required case list of set t27-scalar (SPEC-09 CONF-15), in the form of t27-1.txt: one line per case
+# and compiler, <case> <compiler> <category> [<detail>]; sorted by case bytes. The 28 cases of
+# conformance/ternary/scalar_*.ci, selected by `tools/cint_check.py --set t27-scalar`. The cintc rows
+# are the target of card TS-5 (cintc agrees with cint_ref on every case), not a measured run: until
+# cards TS-4 and TS-5 merge, cintc refuses T1 and T27 with C9102, and until card TS-2 freezes the
+# files the cases are held (ref/OPEN.md REF-OQ-51). The seed has every case outside_subset: ternary
+# types are outside cint-boot-1 (SPEC-09 SEED-14). Fixtures T1-06, TR27-10 and SER-03 are host-boundary
+# and serialization fixtures with no program-case form (CONF-11 has no outcome for a host refusal);
+# card TS-5 covers them in rt/tests and harness/tests. FUEL-01 is a `tdot` fixture, outside unit TS.
+ternary/scalar_digit_rule4 cint-seed outside_subset
+ternary/scalar_digit_rule4 cintc compared
+ternary/scalar_digits cint-seed outside_subset
+ternary/scalar_digits cintc compared
+ternary/scalar_fmt_01_alt cint-seed outside_subset
+ternary/scalar_fmt_01_alt cintc compared
+ternary/scalar_format cint-seed outside_subset
+ternary/scalar_format cintc compared
+ternary/scalar_fuel cint-seed outside_subset
+ternary/scalar_fuel cintc compared
+ternary/scalar_lit_03 cint-seed outside_subset
+ternary/scalar_lit_03 cintc compared
+ternary/scalar_literals cint-seed outside_subset
+ternary/scalar_literals cintc compared
+ternary/scalar_mixed cint-seed outside_subset
+ternary/scalar_mixed cintc compared
+ternary/scalar_rem_unsigned cint-seed outside_subset
+ternary/scalar_rem_unsigned cintc compared
+ternary/scalar_rs_07 cint-seed outside_subset
+ternary/scalar_rs_07 cintc compared
+ternary/scalar_rs_11 cint-seed outside_subset
+ternary/scalar_rs_11 cintc compared
+ternary/scalar_rs_17 cint-seed outside_subset
+ternary/scalar_rs_17 cintc compared
+ternary/scalar_rs_19 cint-seed outside_subset
+ternary/scalar_rs_19 cintc compared
+ternary/scalar_rs_25 cint-seed outside_subset
+ternary/scalar_rs_25 cintc compared
+ternary/scalar_storage cint-seed outside_subset
+ternary/scalar_storage cintc compared
+ternary/scalar_t1_01 cint-seed outside_subset
+ternary/scalar_t1_01 cintc compared
+ternary/scalar_t1_04 cint-seed outside_subset
+ternary/scalar_t1_04 cintc compared
+ternary/scalar_t1_bitwise cint-seed outside_subset
+ternary/scalar_t1_bitwise cintc compared
+ternary/scalar_t1_div_zero cint-seed outside_subset
+ternary/scalar_t1_div_zero cintc compared
+ternary/scalar_t1_narrow_u8 cint-seed outside_subset
+ternary/scalar_t1_narrow_u8 cintc compared
+ternary/scalar_t1_values cint-seed outside_subset
+ternary/scalar_t1_values cintc compared
+ternary/scalar_t27_values cint-seed outside_subset
+ternary/scalar_t27_values cintc compared
+ternary/scalar_tr27_02 cint-seed outside_subset
+ternary/scalar_tr27_02 cintc compared
+ternary/scalar_tr27_03 cint-seed outside_subset
+ternary/scalar_tr27_03 cintc compared
+ternary/scalar_tr27_07 cint-seed outside_subset
+ternary/scalar_tr27_07 cintc compared
+ternary/scalar_tr27_08 cint-seed outside_subset
+ternary/scalar_tr27_08 cintc compared
+ternary/scalar_tr27_11 cint-seed outside_subset
+ternary/scalar_tr27_11 cintc compared
+ternary/scalar_tr27_narrow_i32 cint-seed outside_subset
+ternary/scalar_tr27_narrow_i32 cintc compared

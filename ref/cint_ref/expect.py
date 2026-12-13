@@ -13,7 +13,10 @@ R9) adds the kernel form of a fault record: `fault.descriptor`, `fault.phase`
 and `fault.kernel` lines and the kernel address (rule 13). Format 5 (decision
 2026-10-09, box 15 ruling BX15-03) adds the value types `U128` to `U512` and
 the fixed-point form `Q16.16 raw 98304` (rule 14); `cint_ref` writes the
-unsigned wide types, and its reader takes both. A file without the `format`
+unsigned wide types, and its reader takes both. Format 7 (unit TS, SPEC-05
+TR-T27-6; SPEC-09I.60, ref/OPEN.md REF-OQ-51) is format 5
+with the ternary value types `T1` and `T27` (rule 16); format 6 and rule 15 are
+the float lane's (cint/float-lane, SPEC-10 FL-43). A file without the `format`
 line is format 1 and is compared in format 1.
 """
 from __future__ import annotations
@@ -37,7 +40,8 @@ REPEATABLE = {"fault.operand", "fault.descriptor", "diagnostic.fault.operand", "
 FORMAT2_KEYS = ("format", "fault.source-map", "fault.stack", "state.global")
 FORMAT3_KEYS = ("error.set", "error.value", "error.tag")
 FORMAT4_KEYS = ("fault.descriptor", "fault.phase", "fault.kernel")
-FORMATS = (1, 2, 3, 4, 5)
+FORMATS = (1, 2, 3, 4, 5, 7)
+LATER = ("2", "3", "4", "5", "7")
 PHASES = ("entry", "work-item", "epilogue")
 _RANK = {k: i for i, k in enumerate(KEY_ORDER)}
 OUTCOMES = ("value", "fault", "error", "compile-error", "refused")
@@ -59,9 +63,9 @@ class Expect:
 
     @property
     def format(self) -> int:
-        """2 to 5 for a file with the line `format 2` to `format 5`, else 1 (SPEC-09 CONF-11)."""
+        """2 to 5 or 7 for a file with the line `format 2` to `format 7`, else 1 (SPEC-09 CONF-11)."""
         f = self.get("format")
-        return int(f) if f in ("2", "3", "4", "5") else 1
+        return int(f) if f in LATER else 1
 
 
 def parse(text: str) -> Expect:
@@ -115,11 +119,14 @@ def _check_format(e: Expect):
         late = _format5_line(e.lines)
         if late:
             raise ValueError("`%s %s`: a value of this type is written in format 5 or later (CONF-11 rule 14)" % late)
+        late = _format7_line(e.lines)
+        if late:
+            raise ValueError("`%s %s`: a T1 or T27 value is written in format 7 (CONF-11 rule 16)" % late)
         if e.get("outcome") == "error":
             raise ValueError("an error outcome appears only in a file of format 3 or later (CONF-11 rule 12)")
         return
-    if keys.index("format") != 2 or e.get("format") not in ("2", "3", "4", "5"):
-        raise ValueError("the third line of a format 2 to 5 file is `format 2` to `format 5`")
+    if keys.index("format") != 2 or e.get("format") not in LATER:
+        raise ValueError("the third line of a later-format file is `format 2` to `format 5` or `format 7`")
     if e.format < 3 and e.get("outcome") == "error":
         raise ValueError("an error outcome appears only in a file of format 3 or later (CONF-11 rule 12)")
     if e.format < 4 and any(k in FORMAT4_KEYS for k in keys):
@@ -128,6 +135,10 @@ def _check_format(e: Expect):
         late = _format5_line(e.lines)
         if late:
             raise ValueError("`%s %s`: a value of this type is written in format 5 or later (CONF-11 rule 14)" % late)
+    if e.format < 7:
+        late = _format7_line(e.lines)
+        if late:
+            raise ValueError("`%s %s`: a T1 or T27 value is written in format 7 (CONF-11 rule 16)" % late)
     if e.get("outcome") == "fault":
         depth = e.get("fault.stack-depth")
         if e.get("fault.source-map") != "self" or depth is None or not depth.isdigit() \
@@ -177,12 +188,25 @@ def _format5_line(lines):
     return None
 
 
+# CONF-11 rule 16 (unit TS): the ternary value types of format 7.
+_FORMAT7_TYPE = re.compile(r"(?:^|\s)T(?:1|27)\s")
+
+
+def _format7_line(lines):
+    """The first (key, value) that holds a T1 or T27 value, or None."""
+    for k, v in lines:
+        if (k in ("return", "state.global") or k.startswith(("fault.", "diagnostic.fault."))) \
+                and _FORMAT7_TYPE.search(v):
+            return (k, v)
+    return None
+
+
 def from_outcome(o, case: str, clause: str | None = None, source: str | None = None,
                  fmt: int = 1) -> Expect:
     """The `.expect` text of an `exec.Outcome` in format `fmt` (SPEC-09 CONF-11). An `error`
     outcome has no text below format 3 (rule 12)."""
     if fmt not in FORMATS:
-        raise ValueError("cint_ref writes .expect formats 1 to 5, not %r" % (fmt,))
+        raise ValueError("cint_ref writes .expect formats 1 to 5 and 7, not %r" % (fmt,))
     if o.kind == "error" and fmt < 3:
         raise ValueError("an error outcome is written in format 3 or later (SPEC-09 CONF-11 rule 12), not %d" % fmt)
     e = Expect()
@@ -217,6 +241,11 @@ def from_outcome(o, case: str, clause: str | None = None, source: str | None = N
         # CONF-11 rule 14 (BX15-03): formats 1 to 4 have int-type U8 to U64 only, and no fixed point.
         raise ValueError("`%s %s`: U128 to U512 and fixed-point values are written in .expect format 5 (SPEC-09 "
                          "CONF-11 rule 14), not %d" % (late + (fmt,)))
+    late = _format7_line(e.lines) if fmt < 7 else None
+    if late:
+        # CONF-11 rule 16 (unit TS): T1 and T27 values are written in format 7.
+        raise ValueError("`%s %s`: T1 and T27 values are written in .expect format 7 (SPEC-09 CONF-11 rule 16), "
+                         "not %d" % (late + (fmt,)))
     return e
 
 

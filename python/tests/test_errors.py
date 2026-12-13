@@ -399,7 +399,7 @@ class AgainstTheReference(unittest.TestCase):
             if "\noutcome fault\n" not in text:
                 continue
             lines = text.split("\n")
-            fmt = int(lines[2][len("format "):]) if lines[2] in ("format 2", "format 4", "format 5") else 1
+            fmt = int(lines[2][len("format "):]) if lines[2] in ("format 2", "format 4", "format 5", "format 7") else 1
             stem = path.relative_to(conformance).as_posix()[:-len(".expect")]
             entry = None
             if not (conformance / (stem + ".ci")).exists():

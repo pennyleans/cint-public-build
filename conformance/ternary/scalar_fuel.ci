@@ -1,0 +1,20 @@
+// case: ternary/scalar_fuel
+// clause: SPEC-05 TR-FUEL-1; SPEC-01 IM-139 (the T1 and T27 operators, `sign` and the digit operations charge no fuel)
+// subset: cint-core-1 (ternary scalars)
+// entry: run; args: T27 8, T1 1; fuel 1
+// spec outcome: value T27 6 (rescale3(shl3(8, 2), 2) = 8, rescale3_rem(8, 1) = -1, trit(-96, 3) = -1); fuel consumed 1, the entry call's charge, within a budget of 1
+// The entry, with no loop and no call, evaluates every ternary operator family, conversion, `sign` and digit
+// operation once under a fuel budget of 1, and completes: only the entry call charges (SPEC-01 IM-139). A
+// counterpart of fixture FUEL-01 for the scalar operations; FUEL-01 itself is a `tdot` fixture, outside unit TS.
+// Unit TS, card TS-1 (docs/design/notes/2026-11-30-t27-scalar-unit.md).
+
+export T27 run(T27 a, T1 t) {
+    T27 b = a + a - a * (t as T27);
+    T27 c = (b +% a) -% (b *% a) + (b +| a) -| (b *| a);
+    T27 d = c / 3 + c % 3 + (-c);
+    T1 s = sign(d) * t;
+    T1 u = (s +% t) -% (s *% t) +| (s -| t);
+    I64 x = (d as I64) + (u as I64) + (((d as I64) * 7) as% T27) as I64;
+    T27 e = rescale3(shl3(a, 2), 2) + rescale3_rem(b, 1) + (trit(c, 3) as T27);
+    return e + ((x as| T27) - (x as| T27)) + (u as T27) - (u as T27) - (t as T27) + (t as T27);
+}

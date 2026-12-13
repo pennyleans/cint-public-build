@@ -1,0 +1,136 @@
+// case: ternary/scalar_t27_values
+// clause: SPEC-05 TR-T27-1, TR-T27-2, TR-T27-3 (the operator families and conversions of T27 at and near M)
+// subset: cint-core-1 (ternary scalars, print statements)
+// entry: run; args: none
+// spec outcome: value I64 0 (every result is the one SPEC-05 3.2 gives); 12 output lines
+// SPEC-05 12.2 fixtures TR27-01, TR27-04, TR27-05, TR27-06 and TR27-09, and the rows of the TR-T27-2 and TR-T27-3
+// tables that do not fault. M = 3812798742493 = R(27); P = 3^27. One labeled line per row. The return value counts
+// results that differ from the values the program restates (balres modulo P, a clamp, floor division).
+// Unit TS, card TS-1 (docs/design/notes/2026-11-30-t27-scalar-unit.md).
+
+I64 miss(I64 got, I64 want) {
+    if (got == want) {
+        return 0;
+    }
+    return 1;
+}
+
+const I64 M = 3_812_798_742_493;
+const I64 P = 7_625_597_484_987;
+const T27 TM = 0tPPPPPPPPPPPPPPPPPPPPPPPPPPP;
+
+I64 balres(I128 v) {
+    I128 r = (v + (M as I128)) % (P as I128) - (M as I128);
+    return r as I64;
+}
+
+T27 add(T27 a, T27 b) {
+    return a + b;
+}
+
+T27 add_wrap(T27 a, T27 b) {
+    return a +% b;
+}
+
+T27 add_sat(T27 a, T27 b) {
+    return a +| b;
+}
+
+T27 sub_wrap(T27 a, T27 b) {
+    return a -% b;
+}
+
+T27 sub_sat(T27 a, T27 b) {
+    return a -| b;
+}
+
+T27 times_wrap(T27 a, T27 b) {
+    return a *% b;
+}
+
+T27 times_sat(T27 a, T27 b) {
+    return a *| b;
+}
+
+T27 neg(T27 a) {
+    return -a;
+}
+
+export I64 run() {
+    I64 bad = 0;
+    T27 m = TM;
+    T27 one = 1;
+    T27 zero = 0;
+    T27 r = add(m, zero);
+    "TR27-01 {r}\n";
+    bad += miss(r as I64, M);
+    r = neg(-m);
+    T27 s = neg(m);
+    "TR27-04 {r} {s}\n";
+    bad += miss(r as I64, M) + miss(s as I64, -M);
+    r = add_wrap(m, one);
+    s = sub_wrap(-m, one);
+    "TR27-05 {r} {s}\n";
+    bad += miss(r as I64, -M) + miss(s as I64, M);
+    r = add_sat(m, one);
+    s = sub_sat(-m, one);
+    "TR27-06 {r} {s}\n";
+    bad += miss(r as I64, M) + miss(s as I64, -M);
+    T27 big = 2_000_000_000_000;
+    T27 three = 3;
+    r = times_wrap(big, three);
+    s = times_sat(big, three);
+    T27 t = times_wrap(m, m);
+    "*% *| {r} {s} {t}\n";
+    bad += miss(r as I64, balres(6_000_000_000_000)) + miss(s as I64, M);
+    bad += miss(t as I64, balres((M as I128) * (M as I128)));
+    T27[4] as_ = [7, -7, 8, -8];
+    T27[4] bs = [2, 2, -3, -3];
+    "/ %";
+    for k in 0..4 {
+        T27 q = as_[k] / bs[k];
+        T27 w = as_[k] % bs[k];
+        " {q} {w}";
+        bad += miss(q as I64, (as_[k] as I64) / (bs[k] as I64)) + miss(w as I64, (as_[k] as I64) % (bs[k] as I64));
+    }
+    I64 big9 = 3_812_798_742_494;
+    T27 c = big9 as% T27;
+    T27 d = 9_223_372_036_854_775_807 as% T27;
+    T27 e = (-9_223_372_036_854_775_807 - 1) as% T27;
+    "\nTR27-09 {c} {d} {e}\n";
+    bad += miss(c as I64, -M) + miss(d as I64, balres(9_223_372_036_854_775_807));
+    bad += miss(e as I64, balres(-9_223_372_036_854_775_807 - 1));
+    I64 hi = I64.max;
+    I64 lo = I64.min;
+    c = hi as| T27;
+    d = lo as| T27;
+    "as| {c} {d}\n";
+    bad += miss(c as I64, M) + miss(d as I64, -M);
+    U64 u = U64.max;
+    c = u as% T27;
+    d = u as| T27;
+    "U64 {c} {d}\n";
+    bad += miss(c as I64, balres(18_446_744_073_709_551_615)) + miss(d as I64, M);
+    I64 x = m as I64;
+    I32 y = m as% I32;
+    I32 z = m as| I32;
+    I32 v = (-m) as| I32;
+    T27 small = -2_147_483_648;
+    I32 n = small as I32;
+    "as {x} {y} {z} {v} {n}\n";
+    bad += miss(x, M) + miss(y as I64, (M + 2_147_483_648) % 4_294_967_296 - 2_147_483_648) + miss(z as I64, 2_147_483_647);
+    bad += miss(v as I64, -2_147_483_648) + miss(n as I64, -2_147_483_648);
+    I64 inr = 12_345;
+    I64 past = M + 1;
+    T27 f = inr as? T27 catch 0;
+    T27 g = past as? T27 catch -1;
+    "as? {f} {g}\n";
+    bad += miss(f as I64, 12_345) + miss(g as I64, -1);
+    Bool lt = -m < m;
+    Bool eq = m == TM;
+    "cmp {lt} {eq}\n";
+    if (!lt || !eq) {
+        bad += 1;
+    }
+    return bad;
+}

@@ -1,0 +1,42 @@
+// case: ternary/scalar_literals
+// clause: SPEC-05 TR-LIT-1 (a `0t` literal takes its type from context; leading zero digits are permitted)
+// subset: cint-core-1 (ternary scalars, wide integers, print statements)
+// entry: run; args: none
+// spec outcome: value I64 0 (every literal has the value SPEC-05 3.3 gives); 4 output lines
+// SPEC-05 12.2 fixtures LIT-01, LIT-02 and LIT-04, and the examples of TR-LIT-1. The return value counts values
+// that differ from the decimal values the program restates.
+// Unit TS, card TS-1 (docs/design/notes/2026-11-30-t27-scalar-unit.md).
+
+I64 miss(I64 got, I64 want) {
+    if (got == want) {
+        return 0;
+    }
+    return 1;
+}
+
+export I64 run() {
+    I64 bad = 0;
+    T27 a = 0tP0N;
+    T27 d = 0tPPPPPPPPPPPPPPPPPPPPPPPPPPP;
+    I64 c = 0tNPP;
+    "LIT {a} {d} {c}\n";
+    bad += miss(a as I64, 8) + miss(d as I64, 3_812_798_742_493) + miss(c, -5);
+    T1 b = 0tN;
+    I64 p = 0tPNN;
+    I8 e = 0tPPPPP;
+    T27 n = 0tNNNNNNNNNNNNNNNNNNNNNNNNNNN;
+    T27 z = 0t000P0N;
+    T27 o = 0t0;
+    "TR-LIT-1 {b} {p} {e} {n} {z} {o}\n";
+    bad += miss(b as I64, -1) + miss(p, 5) + miss(e as I64, 121) + miss(n as I64, -3_812_798_742_493);
+    bad += miss(z as I64, 8) + miss(o as I64, 0);
+    T27 s = 0tP0N + 0tPNN * 0tN;
+    I64 w = 0tP0N - 1;
+    "expr {s} {w}\n";
+    bad += miss(s as I64, 3) + miss(w, 7);
+    I128 r41 = 0tPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP;
+    U64 u = 0tPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP;
+    "wide {r41} {u}\n";
+    bad += miss((r41 - 18_236_498_188_585_393_201) as I64, 0) + miss((u - 6_078_832_729_528_464_400) as I64, 0);
+    return bad;
+}

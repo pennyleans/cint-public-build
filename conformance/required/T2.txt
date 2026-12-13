@@ -29,7 +29,11 @@
 # (OQ-307 A): the 18 rows of the 9 cases of byte strings and `equal`, and the cintc row of
 # boot/refuse_byte_string, compared now that its expectation is frozen; amended 2026-10-24
 # (OQ-315 A): the 4 rows of the 2 cases of the `catch` statement; amended 2026-11-04 (OQ-338,
-# Proposed; S-1 U-1): the 36 rows of the 18 cases of the lane Q operations.
+# Proposed; S-1 U-1): the 36 rows of the 18 cases of the lane Q operations; amended
+# 2026-12-10 (OQ-488 A; unit TS): the 56 rows of the 28 cases of the ternary
+# scalars T1 and T27, held under REF-OQ-51 at card TS-1 and frozen at card TS-2, and the
+# 2 rows of ternary/wide_wrap (card TS-4) and the 4 of ternary/assert_t1 and assert_t27
+# (card TS-5).
 # SPEC-09 CONF-14, CONF-15, STAGE-01; D-15; plan tasks 2.12b, 2.13, 2.14, 2.18.
 # Requirements only. These categories are obligations, not new measured outcomes.
 # Seed requirements retain the reviewed T1 classifications of the available suite.
@@ -4461,6 +4465,14 @@ tables/sub_wrap_u512 cintc compared
 tables/sub_wrap_u8 cint-seed compared
 # Reference: tables/sub_wrap_u8 cintc SPEC-09 CONF-02, CONF-14.1; SPEC-01 IM-30, IM-31, IM-32; table program
 tables/sub_wrap_u8 cintc compared
+# Reference: ternary/assert_t1 cint-seed SPEC-09 CONF-14.4; SEED-14; unit TS (OQ-488 A): T1 and T27 are outside cint-boot-1
+ternary/assert_t1 cint-seed outside_subset
+# Reference: ternary/assert_t1 cintc SPEC-09 CONF-14.1; SPEC-04 LS-191; SPEC-01 IM-134; unit TS card TS-5 (OQ-471, OQ-488 A): frozen from cint_ref
+ternary/assert_t1 cintc compared
+# Reference: ternary/assert_t27 cint-seed SPEC-09 CONF-14.4; SEED-14; unit TS (OQ-488 A): T1 and T27 are outside cint-boot-1
+ternary/assert_t27 cint-seed outside_subset
+# Reference: ternary/assert_t27 cintc SPEC-09 CONF-14.1; SPEC-04 LS-191; SPEC-01 IM-134; unit TS card TS-5 (OQ-471, OQ-488 A): frozen from cint_ref
+ternary/assert_t27 cintc compared
 # Reference: ternary/planes_add27 cint-seed SPEC-09 CONF-14.4; SEED-14; t27 set 1: print statements, outside cint-boot-1
 ternary/planes_add27 cint-seed outside_subset
 # Reference: ternary/planes_add27 cintc SPEC-09 CONF-14.1; SPEC-05 TR-T27-1, TR-T27-2, section 10; t27 set 1 (TT-01)
@@ -4485,6 +4497,118 @@ ternary/pt4_planes cintc compared
 ternary/pt5_table cint-seed outside_subset
 # Reference: ternary/pt5_table cintc SPEC-09 CONF-14.1; SPEC-05 TR-PT5-1 to TR-PT5-4, TR-VAL-4, 9.1; t27 set 1 (TT-01)
 ternary/pt5_table cintc compared
+# Reference: ternary/scalar_digit_rule4 cint-seed SPEC-09 CONF-14.4; SEED-14; unit TS (OQ-488 A): measured C9100, outside cint-boot-1
+ternary/scalar_digit_rule4 cint-seed outside_subset
+# Reference: ternary/scalar_digit_rule4 cintc SPEC-09 CONF-14.1; SPEC-05 TR-IMPL-1; unit TS (OQ-471, OQ-488 A): B1 from card TS-5; frozen from cint_ref, card TS-2
+ternary/scalar_digit_rule4 cintc compared
+# Reference: ternary/scalar_digits cint-seed SPEC-09 CONF-14.4; SEED-14; unit TS (OQ-488 A): measured C9100, outside cint-boot-1
+ternary/scalar_digits cint-seed outside_subset
+# Reference: ternary/scalar_digits cintc SPEC-09 CONF-14.1; SPEC-05 TR-IMPL-1; unit TS (OQ-471, OQ-488 A): B1 from card TS-5; frozen from cint_ref, card TS-2
+ternary/scalar_digits cintc compared
+# Reference: ternary/scalar_fmt_01_alt cint-seed SPEC-09 CONF-14.4; SEED-14; unit TS (OQ-488 A): measured C9100, outside cint-boot-1
+ternary/scalar_fmt_01_alt cint-seed outside_subset
+# Reference: ternary/scalar_fmt_01_alt cintc SPEC-09 CONF-14.1; SPEC-05 TR-IMPL-1; unit TS (OQ-471, OQ-488 A): B1 from card TS-5; frozen from cint_ref, card TS-2
+ternary/scalar_fmt_01_alt cintc compared
+# Reference: ternary/scalar_format cint-seed SPEC-09 CONF-14.4; SEED-14; unit TS (OQ-488 A): measured C9100, outside cint-boot-1
+ternary/scalar_format cint-seed outside_subset
+# Reference: ternary/scalar_format cintc SPEC-09 CONF-14.1; SPEC-05 TR-IMPL-1; unit TS (OQ-471, OQ-488 A): B1 from card TS-5; frozen from cint_ref, card TS-2
+ternary/scalar_format cintc compared
+# Reference: ternary/scalar_fuel cint-seed SPEC-09 CONF-14.4; SEED-14; unit TS (OQ-488 A): measured C9100, outside cint-boot-1
+ternary/scalar_fuel cint-seed outside_subset
+# Reference: ternary/scalar_fuel cintc SPEC-09 CONF-14.1; SPEC-05 TR-IMPL-1; unit TS (OQ-471, OQ-488 A): B1 from card TS-5; frozen from cint_ref, card TS-2
+ternary/scalar_fuel cintc compared
+# Reference: ternary/scalar_lit_03 cint-seed SPEC-09 CONF-14.4; SEED-14; unit TS (OQ-488 A): measured C9100, outside cint-boot-1
+ternary/scalar_lit_03 cint-seed outside_subset
+# Reference: ternary/scalar_lit_03 cintc SPEC-09 CONF-14.1; SPEC-05 TR-IMPL-1; unit TS (OQ-471, OQ-488 A): B1 from card TS-5; frozen from cint_ref, card TS-2
+ternary/scalar_lit_03 cintc compared
+# Reference: ternary/scalar_literals cint-seed SPEC-09 CONF-14.4; SEED-14; unit TS (OQ-488 A): measured C9100, outside cint-boot-1
+ternary/scalar_literals cint-seed outside_subset
+# Reference: ternary/scalar_literals cintc SPEC-09 CONF-14.1; SPEC-05 TR-IMPL-1; unit TS (OQ-471, OQ-488 A): B1 from card TS-5; frozen from cint_ref, card TS-2
+ternary/scalar_literals cintc compared
+# Reference: ternary/scalar_mixed cint-seed SPEC-09 CONF-14.4; SEED-14; unit TS (OQ-488 A): measured C9100, outside cint-boot-1
+ternary/scalar_mixed cint-seed outside_subset
+# Reference: ternary/scalar_mixed cintc SPEC-09 CONF-14.1; SPEC-05 TR-IMPL-1; unit TS (OQ-471, OQ-488 A): B1 from card TS-5; frozen from cint_ref, card TS-2
+ternary/scalar_mixed cintc compared
+# Reference: ternary/scalar_rem_unsigned cint-seed SPEC-09 CONF-14.4; SEED-14; unit TS (OQ-488 A): measured C9100, outside cint-boot-1
+ternary/scalar_rem_unsigned cint-seed outside_subset
+# Reference: ternary/scalar_rem_unsigned cintc SPEC-09 CONF-14.1; SPEC-05 TR-IMPL-1; unit TS (OQ-471, OQ-488 A): B1 from card TS-5; frozen from cint_ref, card TS-2
+ternary/scalar_rem_unsigned cintc compared
+# Reference: ternary/scalar_rs_07 cint-seed SPEC-09 CONF-14.4; SEED-14; unit TS (OQ-488 A): measured C9100, outside cint-boot-1
+ternary/scalar_rs_07 cint-seed outside_subset
+# Reference: ternary/scalar_rs_07 cintc SPEC-09 CONF-14.1; SPEC-05 TR-IMPL-1; unit TS (OQ-471, OQ-488 A): B1 from card TS-5; frozen from cint_ref, card TS-2
+ternary/scalar_rs_07 cintc compared
+# Reference: ternary/scalar_rs_11 cint-seed SPEC-09 CONF-14.4; SEED-14; unit TS (OQ-488 A): measured C9100, outside cint-boot-1
+ternary/scalar_rs_11 cint-seed outside_subset
+# Reference: ternary/scalar_rs_11 cintc SPEC-09 CONF-14.1; SPEC-05 TR-IMPL-1; unit TS (OQ-471, OQ-488 A): B1 from card TS-5; frozen from cint_ref, card TS-2
+ternary/scalar_rs_11 cintc compared
+# Reference: ternary/scalar_rs_17 cint-seed SPEC-09 CONF-14.4; SEED-14; unit TS (OQ-488 A): measured C9100, outside cint-boot-1
+ternary/scalar_rs_17 cint-seed outside_subset
+# Reference: ternary/scalar_rs_17 cintc SPEC-09 CONF-14.1; SPEC-05 TR-IMPL-1; unit TS (OQ-471, OQ-488 A): B1 from card TS-5; frozen from cint_ref, card TS-2
+ternary/scalar_rs_17 cintc compared
+# Reference: ternary/scalar_rs_19 cint-seed SPEC-09 CONF-14.4; SEED-14; unit TS (OQ-488 A): measured C9100, outside cint-boot-1
+ternary/scalar_rs_19 cint-seed outside_subset
+# Reference: ternary/scalar_rs_19 cintc SPEC-09 CONF-14.1; SPEC-05 TR-IMPL-1; unit TS (OQ-471, OQ-488 A): B1 from card TS-5; frozen from cint_ref, card TS-2
+ternary/scalar_rs_19 cintc compared
+# Reference: ternary/scalar_rs_25 cint-seed SPEC-09 CONF-14.4; SEED-14; unit TS (OQ-488 A): measured C9100, outside cint-boot-1
+ternary/scalar_rs_25 cint-seed outside_subset
+# Reference: ternary/scalar_rs_25 cintc SPEC-09 CONF-14.1; SPEC-05 TR-IMPL-1; unit TS (OQ-471, OQ-488 A): B1 from card TS-5; frozen from cint_ref, card TS-2
+ternary/scalar_rs_25 cintc compared
+# Reference: ternary/scalar_storage cint-seed SPEC-09 CONF-14.4; SEED-14; unit TS (OQ-488 A): measured C9100, outside cint-boot-1
+ternary/scalar_storage cint-seed outside_subset
+# Reference: ternary/scalar_storage cintc SPEC-09 CONF-14.1; SPEC-05 TR-IMPL-1; unit TS (OQ-471, OQ-488 A): B1 from card TS-5; frozen from cint_ref, card TS-2
+ternary/scalar_storage cintc compared
+# Reference: ternary/scalar_t1_01 cint-seed SPEC-09 CONF-14.4; SEED-14; unit TS (OQ-488 A): measured C9100, outside cint-boot-1
+ternary/scalar_t1_01 cint-seed outside_subset
+# Reference: ternary/scalar_t1_01 cintc SPEC-09 CONF-14.1; SPEC-05 TR-IMPL-1; unit TS (OQ-471, OQ-488 A): B1 from card TS-5; frozen from cint_ref, card TS-2
+ternary/scalar_t1_01 cintc compared
+# Reference: ternary/scalar_t1_04 cint-seed SPEC-09 CONF-14.4; SEED-14; unit TS (OQ-488 A): measured C9100, outside cint-boot-1
+ternary/scalar_t1_04 cint-seed outside_subset
+# Reference: ternary/scalar_t1_04 cintc SPEC-09 CONF-14.1; SPEC-05 TR-IMPL-1; unit TS (OQ-471, OQ-488 A): B1 from card TS-5; frozen from cint_ref, card TS-2
+ternary/scalar_t1_04 cintc compared
+# Reference: ternary/scalar_t1_bitwise cint-seed SPEC-09 CONF-14.4; SEED-14; unit TS (OQ-488 A): measured C9100, outside cint-boot-1
+ternary/scalar_t1_bitwise cint-seed outside_subset
+# Reference: ternary/scalar_t1_bitwise cintc SPEC-09 CONF-14.1; SPEC-05 TR-IMPL-1; unit TS (OQ-471, OQ-488 A): B1 from card TS-5; frozen from cint_ref, card TS-2
+ternary/scalar_t1_bitwise cintc compared
+# Reference: ternary/scalar_t1_div_zero cint-seed SPEC-09 CONF-14.4; SEED-14; unit TS (OQ-488 A): measured C9100, outside cint-boot-1
+ternary/scalar_t1_div_zero cint-seed outside_subset
+# Reference: ternary/scalar_t1_div_zero cintc SPEC-09 CONF-14.1; SPEC-05 TR-IMPL-1; unit TS (OQ-471, OQ-488 A): B1 from card TS-5; frozen from cint_ref, card TS-2
+ternary/scalar_t1_div_zero cintc compared
+# Reference: ternary/scalar_t1_narrow_u8 cint-seed SPEC-09 CONF-14.4; SEED-14; unit TS (OQ-488 A): measured C9100, outside cint-boot-1
+ternary/scalar_t1_narrow_u8 cint-seed outside_subset
+# Reference: ternary/scalar_t1_narrow_u8 cintc SPEC-09 CONF-14.1; SPEC-05 TR-IMPL-1; unit TS (OQ-471, OQ-488 A): B1 from card TS-5; frozen from cint_ref, card TS-2
+ternary/scalar_t1_narrow_u8 cintc compared
+# Reference: ternary/scalar_t1_values cint-seed SPEC-09 CONF-14.4; SEED-14; unit TS (OQ-488 A): measured C9100, outside cint-boot-1
+ternary/scalar_t1_values cint-seed outside_subset
+# Reference: ternary/scalar_t1_values cintc SPEC-09 CONF-14.1; SPEC-05 TR-IMPL-1; unit TS (OQ-471, OQ-488 A): B1 from card TS-5; frozen from cint_ref, card TS-2
+ternary/scalar_t1_values cintc compared
+# Reference: ternary/scalar_t27_values cint-seed SPEC-09 CONF-14.4; SEED-14; unit TS (OQ-488 A): measured C9100, outside cint-boot-1
+ternary/scalar_t27_values cint-seed outside_subset
+# Reference: ternary/scalar_t27_values cintc SPEC-09 CONF-14.1; SPEC-05 TR-IMPL-1; unit TS (OQ-471, OQ-488 A): B1 from card TS-5; frozen from cint_ref, card TS-2
+ternary/scalar_t27_values cintc compared
+# Reference: ternary/scalar_tr27_02 cint-seed SPEC-09 CONF-14.4; SEED-14; unit TS (OQ-488 A): measured C9100, outside cint-boot-1
+ternary/scalar_tr27_02 cint-seed outside_subset
+# Reference: ternary/scalar_tr27_02 cintc SPEC-09 CONF-14.1; SPEC-05 TR-IMPL-1; unit TS (OQ-471, OQ-488 A): B1 from card TS-5; frozen from cint_ref, card TS-2
+ternary/scalar_tr27_02 cintc compared
+# Reference: ternary/scalar_tr27_03 cint-seed SPEC-09 CONF-14.4; SEED-14; unit TS (OQ-488 A): measured C9100, outside cint-boot-1
+ternary/scalar_tr27_03 cint-seed outside_subset
+# Reference: ternary/scalar_tr27_03 cintc SPEC-09 CONF-14.1; SPEC-05 TR-IMPL-1; unit TS (OQ-471, OQ-488 A): B1 from card TS-5; frozen from cint_ref, card TS-2
+ternary/scalar_tr27_03 cintc compared
+# Reference: ternary/scalar_tr27_07 cint-seed SPEC-09 CONF-14.4; SEED-14; unit TS (OQ-488 A): measured C9100, outside cint-boot-1
+ternary/scalar_tr27_07 cint-seed outside_subset
+# Reference: ternary/scalar_tr27_07 cintc SPEC-09 CONF-14.1; SPEC-05 TR-IMPL-1; unit TS (OQ-471, OQ-488 A): B1 from card TS-5; frozen from cint_ref, card TS-2
+ternary/scalar_tr27_07 cintc compared
+# Reference: ternary/scalar_tr27_08 cint-seed SPEC-09 CONF-14.4; SEED-14; unit TS (OQ-488 A): measured C9100, outside cint-boot-1
+ternary/scalar_tr27_08 cint-seed outside_subset
+# Reference: ternary/scalar_tr27_08 cintc SPEC-09 CONF-14.1; SPEC-05 TR-IMPL-1; unit TS (OQ-471, OQ-488 A): B1 from card TS-5; frozen from cint_ref, card TS-2
+ternary/scalar_tr27_08 cintc compared
+# Reference: ternary/scalar_tr27_11 cint-seed SPEC-09 CONF-14.4; SEED-14; unit TS (OQ-488 A): measured C9100, outside cint-boot-1
+ternary/scalar_tr27_11 cint-seed outside_subset
+# Reference: ternary/scalar_tr27_11 cintc SPEC-09 CONF-14.1; SPEC-05 TR-IMPL-1; unit TS (OQ-471, OQ-488 A): B1 from card TS-5; frozen from cint_ref, card TS-2
+ternary/scalar_tr27_11 cintc compared
+# Reference: ternary/scalar_tr27_narrow_i32 cint-seed SPEC-09 CONF-14.4; SEED-14; unit TS (OQ-488 A): measured C9100, outside cint-boot-1
+ternary/scalar_tr27_narrow_i32 cint-seed outside_subset
+# Reference: ternary/scalar_tr27_narrow_i32 cintc SPEC-09 CONF-14.1; SPEC-05 TR-IMPL-1; unit TS (OQ-471, OQ-488 A): B1 from card TS-5; frozen from cint_ref, card TS-2
+ternary/scalar_tr27_narrow_i32 cintc compared
 # Reference: ternary/tdot_i8_lanes cint-seed SPEC-09 CONF-14.4; SEED-14; t27 set 1: print statements, outside cint-boot-1
 ternary/tdot_i8_lanes cint-seed outside_subset
 # Reference: ternary/tdot_i8_lanes cintc SPEC-09 CONF-14.1; SPEC-05 TR-DOT-1, TR-DOT-4, TR-IMP-1, TR-IMP-2, Lemma L2, 9.2; t27 set 1 (TT-01)
@@ -4493,6 +4617,10 @@ ternary/tdot_i8_lanes cintc compared
 ternary/tdot_planes cint-seed outside_subset
 # Reference: ternary/tdot_planes cintc SPEC-09 CONF-14.1; SPEC-05 TR-DOT-1, TR-DOT-2, TR-DOT-7, 9.3, 12.4; t27 set 1 (TT-01)
 ternary/tdot_planes cintc compared
+# Reference: ternary/wide_wrap cint-seed SPEC-09 CONF-14.4; SEED-14; unit TS (OQ-488 A): wide and ternary types, outside cint-boot-1
+ternary/wide_wrap cint-seed outside_subset
+# Reference: ternary/wide_wrap cintc SPEC-09 CONF-14.1; SPEC-05 TR-T1-5, TR-T27-3, X-1; unit TS card TS-4 (OQ-471, OQ-488 A): constants folded by B1; frozen from cint_ref
+ternary/wide_wrap cintc compared
 # Reference: view/bytes_literal cint-seed SPEC-09 CONF-14.4; SPEC-09 5.3; measured C9100 at 21:30 (a non-ASCII source character); frozen from cint_ref, I/O services lane (OQ-307 A)
 view/bytes_literal cint-seed outside_subset
 # Reference: view/bytes_literal cintc SPEC-09 CONF-14.1; SPEC-04 LS-41, LS-42, LS-70; compiler/OPEN.md CINTC-OQ-70; frozen from cint_ref, I/O services lane (OQ-307 A)

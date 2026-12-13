@@ -1,0 +1,12 @@
+// case: ternary/scalar_fmt_01_alt
+// clause: SPEC-05 TR-FMT-2; SPEC-04 LS-205 (`#` with `t` is C1037: the prefix is always printed)
+// subset: cint-core-1 (ternary scalars)
+// entry: run; args: none
+// spec outcome: compile error C1037 at the hole
+// SPEC-05 12.2 fixture FMT-01, its last part. Unit TS, card TS-1 (docs/design/notes/2026-11-30-t27-scalar-unit.md).
+
+export I64 run() {
+    T27 a = 8;
+    "{a:#t}\n";
+    return a as I64;
+}

@@ -543,12 +543,18 @@ export I64 check_func[nf](inout lowering.Sir[_] sir, in lowering.SirFunc[nf] fun
                 if (ok && sir[i].f == 2) {
                     ok = sir[i].c == lowering.B_ADD || sir[i].c == lowering.B_SUB || sir[i].c == lowering.B_MUL;
                 }
+                if (ok && lowering.is_tern(ty)) {
+                    // T1 and T27 (unit TS; SPEC-05 TR-T1-2, TR-T27-2): add, sub and mul in every
+                    // form but result, div and rem checked; no shift or bitwise operation.
+                    ok = sir[i].c <= lowering.B_REM && sir[i].f <= 2 && (sir[i].f == 0 || sir[i].c <= lowering.B_MUL);
+                }
             case lowering.SO_UN:
                 ok = operand(sir, funcs, slots, fn, i, a, ta) && ta[0] == ty as I64 && sir[i].f == 0;
                 if (ok && sir[i].c == lowering.U_LNOT) {
                     ok = ty == lowering.T_BOOL;
                 } else if (ok) {
-                    ok = (lowering.is_int(ty) && (sir[i].c == lowering.U_NEG || sir[i].c == lowering.U_NOT)) ||
+                    ok = (lowering.is_int(ty) && (sir[i].c == lowering.U_NEG || sir[i].c == lowering.U_NOT) &&
+                        !(lowering.is_tern(ty) && sir[i].c == lowering.U_NOT)) ||
                         (lowering.is_q(ty) && sir[i].c == lowering.U_NEG);
                 }
             case lowering.SO_CMP:
@@ -570,6 +576,11 @@ export I64 check_func[nf](inout lowering.Sir[_] sir, in lowering.SirFunc[nf] fun
                 if (ok && sir[i].c == lowering.AS_SAT) {
                     // `as|` (OQ-272): Bool converts only with `as`.
                     ok = af != lowering.T_BOOL;
+                }
+                if (ok && (lowering.is_tern(ty) || lowering.is_tern(af))) {
+                    // A ternary side (unit TS; SPEC-05 TR-T1-5, TR-T27-3): the other side an
+                    // integer type, never Bool or fixed point, and no raw form.
+                    ok = lowering.is_int(ty) && lowering.is_int(af) && sir[i].c != lowering.AS_RAW;
                 }
                 if (ok && sir[i].c == lowering.AS_RAW) {
                     // as.raw (box 15 unit 4e): a fixed-point type and its storage integer.
@@ -624,16 +635,31 @@ export I64 check_func[nf](inout lowering.Sir[_] sir, in lowering.SirFunc[nf] fun
                 I64 bo = lowering.builtin_opty(sir, i) as I64;
                 I64 nv = lowering.builtin_arity(sir, i);
                 Bool qb = lowering.is_q(ty);
+                Bool tb_ = fold.builtin_ternary(sir[i].f as I64);
                 if (qb) {
                     ok = q_builtin(sir, funcs, slots, fn, i);
+                } else if (tb_) {
+                    // `sign` and the digit operations (unit TS; SPEC-05 TR-T1-4, section 4): on an
+                    // integer type or T27, `sign` and `trit` into T1, the others into the
+                    // operand's type; `rescale3_rem` on a signed type or T27 (TR-DIG-5).
+                    I64 id = sir[i].f as I64;
+                    I32 rt = bo as I32;
+                    if (id == fold.BI_SIGN || id == fold.BI_TRIT) {
+                        rt = lowering.T_T1;
+                    }
+                    ok = lowering.is_int(bo as I32) && bo != lowering.T_T1 as I64 && ty == rt &&
+                        (id != fold.BI_RESCALE3_REM || lowering.is_signed(bo as I32)) &&
+                        operand(sir, funcs, slots, fn, i, a, ta) && ta[0] == bo;
                 } else {
                     ok = ((sir[i].f >= 1 && sir[i].f <= 16) || (fold.builtin_lane(sir[i].f as I64) &&
                         sir[i].f as I64 != fold.BI_RMULH)) && lowering.is_int(ty) && lowering.is_int(bo as I32) &&
-                        operand(sir, funcs, slots, fn, i, a, ta) && ta[0] == bo;
+                        !lowering.is_tern(bo as I32) && operand(sir, funcs, slots, fn, i, a, ta) && ta[0] == bo;
                 }
                 if (ok && !qb && nv > 1) {
                     ok = operand(sir, funcs, slots, fn, i, b, tb) &&
-                        (tb[0] == bo || (lowering.builtin_rotates(sir, i) && lowering.is_int(tb[0] as I32)));
+                        (tb[0] == bo || (lowering.builtin_rotates(sir, i) && lowering.is_int(tb[0] as I32)) ||
+                         (tb_ && lowering.is_int(tb[0] as I32) && !lowering.is_tern(tb[0] as I32) &&
+                          !lowering.is_wide(tb[0] as I32)));
                 }
                 if (ok && nv > 2) {
                     ok = operand(sir, funcs, slots, fn, i, sir[i].c as I64, ta) && ta[0] == bo;

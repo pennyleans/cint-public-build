@@ -85,6 +85,8 @@ SIZE_ROWS = (
     # Box 15 default BX15-15: fixed point, outside the cint_rt rows; its record writer counts here.
     # Decision 2026-10-16 on OQ-295: set again from measured counts for fixed point of 128-bit storage.
     ("cint_fixed (rt/cint_fixed.c, rt/cint_fixed.h)", ("rt/cint_fixed.c", "rt/cint_fixed.h"), 1000, 1200),
+    # SPEC-09 edition 61 (unit TS card TS-3, rt/OPEN.md RT-OQ-84): T1 and T27, included by rt/cint_rt.c; Proposed.
+    ("cint_ternary (rt/cint_ternary.c, rt/cint_ternary.h)", ("rt/cint_ternary.c", "rt/cint_ternary.h"), 1000, 1300),
     ("cint-harness (harness/*.c, harness/*.h)", ("harness/*.c", "harness/*.h"), 600, 1000),
     ("cint CLI (cli/*.c except cli/cint_receipt.c, cli/cint_discover.c, cli/cint_cache.c and cli/cint_diag.c)",
      ("cli/*.c", "!cli/cint_receipt.c", "!cli/cint_discover.c", "!cli/cint_cache.c", "!cli/cint_diag.c"), 1500, 2500),

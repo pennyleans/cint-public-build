@@ -236,6 +236,16 @@ class LoggedToolchain(cc.Toolchain):
 
 
 def bootstrap(leg: str, out: pathlib.Path) -> pathlib.Path:
+    """The build points cint_check.RT at the retained inputs; a caller in the same process
+    (cint_python.py, cint_measure.py) gets the checkout's RT back, which its digests need."""
+    saved = cc.RT
+    try:
+        return build(leg, out)
+    finally:
+        cc.RT = saved
+
+
+def build(leg: str, out: pathlib.Path) -> pathlib.Path:
     validate_output_root(ROOT, out)
     out.mkdir(parents=True, exist_ok=True)
     work = pathlib.Path(tempfile.mkdtemp(prefix="build-", dir=out)).resolve()

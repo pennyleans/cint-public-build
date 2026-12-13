@@ -41,7 +41,8 @@ static const char *const FORM_NAMES[] = {"checked", "wrap", "sat", "result", "ra
 static const char *const BUILTIN_NAMES[] = {"", "abs", "uabs", "min", "max", "clamp", "div_trunc", "rem_trunc",
                                             "div_euclid", "rem_euclid", "div_round", "muldiv", "mul_full",
                                             "isqrt", "isqrt_round", "rotl", "rotr", "sqrt", "qmul", "mul_int",
-                                            "", "", "", "", "", "", "", "", "", "", "hadd", "rhadd", "rmulh", "rshr"};
+                                            "", "", "", "", "", "", "", "", "", "", "hadd", "rhadd", "rmulh", "rshr",
+                                            "sign", "trit", "shl3", "rescale3", "rescale3_rem"};
 static const char *const MODE_NAMES[] = {"", "floor", "ceil", "trunc", "away", "half_even", "half_away",
                                          "half_trunc", "half_up", "half_down"};
 
@@ -300,6 +301,9 @@ static int scalar_of(const uint8_t *t, si_name n, int suffix)
     unsigned v[2] = {0u, 0u};
     uint32_t p = n.at + 1u, e = n.at + n.len;
     int sc = lookup(t, n, suffix ? SCALAR_SUFFIXES : SCALAR_NAMES, SC_COUNT);
+    if (sc < 0 && (n.len == 2u || n.len == 3u) && t[n.at] == (suffix ? 't' : 'T') && t[n.at + 1u] == (n.len == 2u ? '1' : '2') &&
+        (n.len == 2u || t[n.at + 2u] == '7'))
+        return n.len == 2u ? SC_T1 : SC_T27;   /* T1 and T27 (unit TS) */
     if (sc >= 0 || n.len < 4u || t[n.at] != (suffix ? 'q' : 'Q')) return sc;
     for (int k = 0; k < 2; k++) {
         uint32_t d = p;
@@ -335,7 +339,7 @@ static int is_limbs(int sc)
 
 static int is_signed(int sc)
 {
-    return (sc >= SC_I8 && sc <= SC_I64) || (sc >= SC_I128 && sc <= SC_I1024) || sc_is_q(sc);
+    return (sc >= SC_I8 && sc <= SC_I64) || (sc >= SC_I128 && sc <= SC_I1024) || sc_is_q(sc) || sc_is_t(sc);
 }
 
 /* I8 to U64: an integer in one cell. */
@@ -353,7 +357,7 @@ static int is_arith(int sc)
 static unsigned width_of(int sc)
 {
     static const unsigned w[SC_COUNT] = {0, 1, 8, 16, 32, 64, 8, 16, 32, 64, 128, 256, 512, 1024, 128, 256, 512};
-    return sc_is_q(sc) ? sc_qwidth(sc) : w[sc];
+    return sc_is_q(sc) ? sc_qwidth(sc) : sc_is_t(sc) ? (sc == SC_T1 ? 8u : 64u) : w[sc];
 }
 
 /* The cells of a scalar: a wide integer's limbs or fixed point's of 128 bits, else one. */
@@ -403,8 +407,9 @@ static int value(rd *r, int sc, int64_t *out)
     }
     int neg = take(r, "-");
     unsigned w = width_of(sc);
-    uint64_t max = is_signed(sc) ? ((uint64_t)1 << (w - 1u)) - (neg ? 0u : 1u)
-                                 : (w == 64u ? UINT64_MAX : ((uint64_t)1 << w) - 1u);
+    uint64_t max = sc_is_t(sc)      ? (sc == SC_T1 ? 1u : UINT64_C(3812798742493))   /* -M..M (TR-T27-1) */
+                   : is_signed(sc) ? ((uint64_t)1 << (w - 1u)) - (neg ? 0u : 1u)
+                                   : (w == 64u ? UINT64_MAX : ((uint64_t)1 << w) - 1u);
     uint64_t v = 0;
     if (neg && !is_signed(sc)) return fail_at(r, s, "an unsigned value has no sign");
     int st = number(r, max, &v);
@@ -581,6 +586,8 @@ static void type_text(const rd *r, si_type ty, char *buf, size_t n)
 {
     if (ty.kind == TK_SCALAR && sc_is_q(ty.scalar)) {
         snprintf(buf, n, "Q%u.%u", sc_qwidth(ty.scalar) - sc_qfrac(ty.scalar), sc_qfrac(ty.scalar));
+    } else if (ty.kind == TK_SCALAR && sc_is_t(ty.scalar)) {
+        snprintf(buf, n, "%s", ty.scalar == SC_T1 ? "T1" : "T27");
     } else if (ty.kind == TK_SCALAR) {
         snprintf(buf, n, "%s", SCALAR_NAMES[ty.scalar]);
     } else if (ty.kind == TK_STRUCT) {
@@ -1007,6 +1014,8 @@ static int arith_name(const uint8_t *t, si_name w, si_node *n)
         if (sc_is_q(sc))   /* no result form at 128 bits (games wave G2b) */
             return f >= 0 && b <= BO_DIV && (b == BO_MUL || b == BO_DIV ? md > 0 : p.n == 3u) &&
                    (b != BO_DIV || f == FM_CHECKED || f == FM_RESULT) && !(f == FM_RESULT && is_limbs(sc));
+        if (sc_is_t(sc))   /* T1 and T27: add to rem, checked, wrapping or saturating (SPEC-05 TR-T27-2) */
+            return p.n == 3u && f >= 0 && f != FM_RESULT && b <= BO_REM && !((b == BO_DIV || b == BO_REM) && f != FM_CHECKED);
         return p.n == 3u && f >= 0 && is_arith(sc) && !((b == BO_DIV || b == BO_REM) && f == FM_SAT) &&
                !(b == BO_SHR && f == FM_RESULT);
     }
@@ -1015,7 +1024,7 @@ static int arith_name(const uint8_t *t, si_name w, si_node *n)
         n->op = OP_UN;
         n->sub = BO_NEG;
         n->t1 = (uint16_t)(sc & 0xFFFF);
-        return is_arith(sc) || sc_is_q(sc);
+        return is_arith(sc) || sc_is_q(sc) || sc_is_t(sc);
     }
     if (name_is(t, p.p[0], "not") && p.n == 2u) {
         int sc = scalar_of(t, p.p[1], 1);
@@ -1047,9 +1056,12 @@ static int arith_name(const uint8_t *t, si_name w, si_node *n)
             return f >= 0 && md >= 0 && (md > 0) == (sc_qfrac(from) > sc_qfrac(to)) &&
                    (sc_is_q(from) || is_arith(from)) && (sc_is_q(to) || is_arith(to)) &&
                    !(f == FM_RESULT && (is_limbs(from) || is_limbs(to)));
+        if (sc_is_t(from) || sc_is_t(to))   /* to or from T1 or T27, an integer or the other (unit TS) */
+            return p.n == 4u && f >= 0 && f != FM_RAW && (is_arith(from) || sc_is_t(from)) && (is_arith(to) || sc_is_t(to)) &&
+                   !(f == FM_RESULT && (is_wide(from) || is_wide(to)));
         return p.n == 4u && f >= 0 && from > 0 && is_arith(to) && (f != FM_SAT || from != SC_BOOL);
     }
-    int id = lookup(t, p.p[0], BUILTIN_NAMES, 34);   /* rmulh is `rmulh.sat.<q>.<k>.half_up` (IM-134) */
+    int id = lookup(t, p.p[0], BUILTIN_NAMES, 39);   /* rmulh is `rmulh.sat.<q>.<k>.half_up` (IM-134) */
     if (id < 1 || p.n < 3u || !name_is(t, p.p[1], id == BI_RMULH ? "sat" : "checked")) return 0;
     int sc = scalar_of(t, p.p[2], 1);
     uint32_t k = 3;
@@ -1075,6 +1087,10 @@ static int arith_name(const uint8_t *t, si_name w, si_node *n)
         int md = k < p.n ? lookup(t, p.p[k++], MODE_NAMES, 10) : -1;
         if (md < 1 || ((id == BI_RMULH || id == BI_RSHR) && md != 8)) return 0;   /* half_up (IM-191, IM-192) */
         n->mode = (uint8_t)md;
+    }
+    if (id >= BI_SIGN) {   /* sign and trit give T1; shl3, rescale3, rescale3_rem the type of x (SPEC-05 4) */
+        n->t2 = (uint16_t)(id <= BI_TRIT ? SC_T1 : sc);
+        return k == p.n && (is_arith(sc) || sc == SC_T27);
     }
     if (id >= BI_HADD && (sc < 1 || width_of(sc) > 64u)) return 0;   /* lane Q: 8 to 64 bits */
     if (sc_is_q(sc)) return k == p.n && (id == 1 || id == BI_MIN || id == BI_MAX || id >= BI_SQRT);
@@ -1132,7 +1148,7 @@ static int can_fault(const si_node *n)
         return n->form == FM_CHECKED && n->t1 != SC_BOOL;
     case OP_BUILTIN:
         return n->sub != BI_UABS && n->sub != BI_MIN && n->sub != BI_MAX && n->sub != BI_MUL_FULL &&
-               n->sub != BI_HADD && n->sub != BI_RHADD && n->sub != BI_RMULH;
+               n->sub != BI_HADD && n->sub != BI_RHADD && n->sub != BI_RMULH && n->sub != BI_SIGN;
     case OP_ICHECK: case OP_BSHAPE: case OP_CSHAPE: case OP_CALL: case OP_ASSERT: case OP_FUEL:
     case OP_PRINT_BEGIN: case OP_VSLICE: case OP_VCOPY: case OP_REDUCE: case OP_CALIAS: case OP_VALLOC: case OP_VFILL:
     case OP_FCHARGE: case OP_KCALL: case OP_MEMBER: case OP_HVIEW: case OP_HLEASE: case OP_PDEREF:
@@ -2112,7 +2128,7 @@ static int node_body(rd *r, si_node *n, si_name word)
         int arity = n->op == OP_UN || n->op == OP_AS ? 1 : 2;
         if (n->op == OP_BUILTIN) {
             arity = n->sub == 1 || n->sub == BI_UABS || n->sub == BI_ISQRT || n->sub == BI_ISQRT_ROUND ||
-                            n->sub == BI_SQRT ? 1
+                            n->sub == BI_SQRT || n->sub == BI_SIGN ? 1
                     : n->sub == BI_CLAMP || n->sub == BI_MULDIV ? 3 : 2;
             res = scalar_type(n->t2);
         }
@@ -2120,7 +2136,7 @@ static int node_body(rd *r, si_node *n, si_name word)
             st = expect(r, k == 0 ? " " : ", ");
             int shift = n->op == OP_BIN && (n->sub == BO_SHL || n->sub == BO_SHR);
             int count = k == 1 && (shift || (n->op == OP_BUILTIN && (n->sub == BI_ROTL || n->sub == BI_ROTR ||
-                                                                     n->sub == BI_RSHR)));
+                                                                     n->sub == BI_RSHR || n->sub >= BI_TRIT)));
             /* a shift's count may be wide (RT-OQ-52); a rotation's, which B1 refuses, may not */
             if (st == CINT_SIR_OK)   /* qmul's and mul_int's second operand: its own type (box 15) */
                 st = val(r, count ? (shift ? ANY_COUNT : ANY_INTEGER)

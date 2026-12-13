@@ -46,6 +46,7 @@ _SIGNED = {tag: bits for bits, tag in SIGNED_TAGS.items()}
 _WIDE_UNSIGNED = {0x25: 128, 0x26: 256, 0x27: 512}
 _UNSIGNED = {**{tag: bits for bits, tag in UNSIGNED_TAGS.items()}, **_WIDE_UNSIGNED}
 _INT_NAMES = {"I%d" % b for b in SIGNED_TAGS} | {"U%d" % b for b in _UNSIGNED.values()}
+_TERNARY_NAMES = {"T1", "T27"}   # .expect format 7 (SPEC-09 CONF-11 rule 16)
 _FAULT_NAMES = ("E_OVERFLOW", "E_DIV_ZERO", "E_BOUNDS", "E_SHAPE", "E_SHIFT", "E_NARROW", "E_ALIAS",
                 "E_STALE_HANDLE", "E_FUEL", "E_UNSUPPORTED", "E_DOMAIN", "E_DEPTH", "E_ASSERT")
 
@@ -472,13 +473,15 @@ def decode_fault_record(data, kind: str = RUN_TIME) -> dict:
 
 def render_value(type_name: str, value, bare: bool = False) -> str:
     """The typed-value form of an `.expect` file (SPEC-09 CONF-11):
-    `<Type> <decimal>`, `Bool true`, `Z <decimal>`, or in format 5 a fixed-point
-    value as `Q<i>.<f> raw <decimal>` (rule 14); with `bare`, the value alone.
-    ValueError for a value that form cannot show (ternary, arrays, views, and
-    redacted values have no `.expect` form yet)."""
+    `<Type> <decimal>`, `Bool true`, `Z <decimal>`, in format 5 a fixed-point
+    value as `Q<i>.<f> raw <decimal>` (rule 14), or in format 7 a `T1` or `T27`
+    value as `T27 <decimal>` (rule 16); with `bare`, the value alone.
+    ValueError for a value that form cannot show (arrays, views, and redacted
+    values have no `.expect` form yet)."""
     if type_name == "Bool" and isinstance(value, bool):
         text = "true" if value else "false"
-    elif (type_name == "Z" or type_name in _INT_NAMES) and isinstance(value, int) and not isinstance(value, bool):
+    elif (type_name == "Z" or type_name in _INT_NAMES or type_name in _TERNARY_NAMES) and isinstance(value, int) \
+            and not isinstance(value, bool):
         text = "%d" % value
     elif isinstance(value, Fixed) and value.elem == type_name:
         text = "raw %d" % value.raw

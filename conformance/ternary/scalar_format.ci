@@ -1,0 +1,26 @@
+// case: ternary/scalar_format
+// clause: SPEC-05 TR-FMT-1, TR-FMT-2; SPEC-04 LS-205 (`{x}` prints a ternary value in decimal; `{x:t}` the minimal balanced-ternary literal)
+// subset: cint-core-1 (ternary scalars, wide integers, print statements)
+// entry: run; args: none
+// spec outcome: value I64 0; 6 output lines
+// SPEC-05 12.2 fixture FMT-01 (its compile error is the case ternary/scalar_fmt_01_alt): `{8:t}`, `{0:t}` and `{-5:t}`
+// print 0tP0N, 0t0 and 0tNPP. Then `t` and decimal on T27, T1, I8, U64 and I128 values, with fill, alignment and
+// width.
+// Unit TS, card TS-1 (docs/design/notes/2026-11-30-t27-scalar-unit.md).
+
+export I64 run() {
+    "FMT-01 {8:t} {0:t} {-5:t}\n";
+    T27 m = 0tPPPPPPPPPPPPPPPPPPPPPPPPPPP;
+    T27 a = 8;
+    T1 t = -1;
+    T1 z = 0;
+    "T27 {m} {m:t} {-m:t} {a:t}\n";
+    "T1 {t} {t:t} {z:t} {-t:t}\n";
+    I8 lo = I8.min;
+    U64 hi = U64.max;
+    I128 w = I128.min;
+    "binary {lo:t} {hi:t} {w:t}\n";
+    "pad [{a:>8t}] [{a:<8t}] [{a:_^9t}] [{t:>4}]\n";
+    "sign [{a:+}] [{-m:+}] [{a:08}]\n";
+    return 0;
+}

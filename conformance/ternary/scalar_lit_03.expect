@@ -1,0 +1,7 @@
+case ternary/scalar_lit_03
+clause SPEC-05 TR-LIT-1; SPEC-01 IM-23 (a `0t` literal outside its context type is a compile error)
+format 7
+source compile-error
+outcome compile-error
+diagnostic.code C2003
+diagnostic.position ternary/scalar_lit_03.ci:9:12

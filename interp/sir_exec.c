@@ -44,6 +44,7 @@
 #include "cint_state.h"
 #include "cint_wide.h"
 #include "cint_fixed.h"
+#include "cint_ternary.h"
 #include "sir.h"
 
 #define EX_ENTRIES 256u   /* observer entries of one program: one trampoline each */
@@ -204,7 +205,7 @@ static const char *const SLICE[SC_COUNT] = {"", "slice.checked.bool", "slice.che
 static unsigned width(int sc)
 {
     static const unsigned w[SC_COUNT] = {0, 1, 8, 16, 32, 64, 8, 16, 32, 64, 128, 256, 512, 1024, 128, 256, 512};
-    return sc_is_q(sc) ? sc_qwidth(sc) : w[sc];
+    return sc_is_q(sc) ? sc_qwidth(sc) : sc_is_t(sc) ? (sc == SC_T1 ? 8u : 64u) : w[sc];   /* a ternary carrier's */
 }
 
 /* The storage integer of a fixed-point scalar (box 15), I8 to I64, or I128 (OQ-292); another
@@ -219,13 +220,25 @@ static int storage(int sc)
  * bits (rt/cint_fixed.h), as compiled C passes them (back_c.ci, tag_name). */
 static uint32_t tag_of(int sc)
 {
-    return sc_is_q(sc) ? CINT_QT(TAGS[storage(sc)], sc_qfrac(sc)) : TAGS[sc];
+    return sc_is_q(sc) ? CINT_QT(TAGS[storage(sc)], sc_qfrac(sc)) : sc_is_t(sc) ? (sc == SC_T1 ? CINT_TAG_T1 : CINT_TAG_T27)
+                                                                   : TAGS[sc];
+}
+
+/* The tag a print statement passes for scalar sc: a ternary value prints as its carrier, as compiled
+ * C prints it (back_c.ci; SPEC-05 TR-FMT-1). */
+static uint32_t print_tag(int sc)
+{
+    return sc_is_t(sc) ? (sc == SC_T1 ? CINT_TAG_I8 : CINT_TAG_I64) : tag_of(sc);
 }
 
 /* The operation `<pre>.<t>` (index.checked, slice.checked) of element scalar sc, a fixed-point one's
  * in buf (box 15). */
 static const char *check_name(char *buf, const char *const *pre, int sc)
 {
+    if (sc_is_t(sc)) {   /* T1 and T27 (unit TS) */
+        snprintf(buf, 32, "%.14s%s", pre[SC_BOOL], sc == SC_T1 ? "t1" : "t27");
+        return buf;
+    }
     if (!sc_is_q(sc)) return pre[sc];
     snprintf(buf, 32, "%.14sq%u_%u", pre[SC_BOOL], width(sc) - sc_qfrac(sc), sc_qfrac(sc));
     return buf;
@@ -251,7 +264,7 @@ static unsigned limbs(int sc)
 
 static int is_signed(int sc)
 {
-    return (sc >= SC_I8 && sc <= SC_I64) || sc_is_q(sc);
+    return (sc >= SC_I8 && sc <= SC_I64) || sc_is_q(sc) || sc_is_t(sc);
 }
 
 /* The pattern of type sc whose low bits are those of b. */
@@ -346,6 +359,8 @@ EX_TYPES(EX_ARITH, 0)
         bool ok = true;                                                                        \
         switch (from) {                                                                        \
             EX_TYPES_IN(EX_FROM, D)                                                             \
+            EX_FROM(D, SC_T1, t1, int8_t, S)                                                    \
+            EX_FROM(D, SC_T27, t27, int64_t, S)                                                 \
         default:                                                                               \
             r = (CD)(v != 0u ? 1 : 0); /* from Bool, as compiled C writes it */                \
         }                                                                                      \
@@ -448,9 +463,12 @@ static int arith(cint_ctx *ctx, cint_site s, const si_node *n, const uint64_t *v
     }
 }
 
+static int tconv(cint_ctx *ctx, cint_site s, const si_node *n, uint64_t v, uint64_t *out);
+
 static int conv(cint_ctx *ctx, cint_site s, const si_node *n, uint64_t v, uint64_t *out)
 {
     int from = n->t1 == SC_BOOL ? 0 : n->t1, wrap = n->form == FM_RESULT ? FM_WRAP : n->form;   /* as.result wraps */
+    if (sc_is_t(n->t2)) return tconv(ctx, s, n, v, out);
     switch (n->t2) {
     case SC_I8: return conv_i8(ctx, s, from, wrap, v, out);
     case SC_I16: return conv_i16(ctx, s, from, wrap, v, out);
@@ -468,6 +486,11 @@ static int conv(cint_ctx *ctx, cint_site s, const si_node *n, uint64_t v, uint64
 static uint64_t result_form(cint_ctx *ctx, cint_site s, const si_node *n, const uint64_t *v, cint_count k,
                             uint64_t *out)
 {
+    if (n->op == OP_AS && sc_is_t(n->t2)) {   /* into T1 or T27: their range, as compiled C tests it */
+        (void)conv(ctx, s, n, v[0], out);
+        return cint_t_within(is_signed(n->t1) ? CINT_T_MAG_S(cint_rt_sext(v[0], 64u)) : v[0],
+                             n->t2 == SC_T1 ? 1u : (uint64_t)CINT_T27_MAX) ? 0u : CINT_ARITH_NARROW;
+    }
     if (n->op == OP_AS) {
         (void)conv(ctx, s, n, v[0], out);
         return cint_rt_fits(v[0], is_signed(n->t1), tag_of(n->t2)) ? 0u : CINT_ARITH_NARROW;
@@ -496,6 +519,116 @@ static int compare(const si_node *n, uint64_t a, uint64_t b)
     case CM_GT: return gt;
     default: return !lt;
     }
+}
+
+/* ------------------------------------------------------------------ ternary (unit TS) */
+
+/* T1 and T27 (SPEC-05 sections 3 and 4; rt/cint_ternary.h): an operator on a ternary type, a
+ * conversion with a ternary side, `sign` and the digit operations, each through the helper that
+ * compiled C calls (back_c.ci, c_tern and the narrow paths). 1, or 0 when it faulted; -1 for a
+ * form compiled C has no helper for. */
+#define EX_TARITH(T, CT)                                                                       \
+    static int tarith_##T(cint_ctx *ctx, cint_site s, const si_node *n, const uint64_t *v, uint64_t *out) \
+    {                                                                                          \
+        CT x = (CT)cint_rt_sext(v[0], 64u), y = (CT)cint_rt_sext(v[1], 64u), r = 0;            \
+        bool ok = true;                                                                        \
+        switch (n->op == OP_UN ? 63 : n->sub * 3 + n->form) {                                  \
+        case 63: ok = cint_neg_##T(ctx, s, x, &r); break;                                      \
+        case BO_ADD * 3 + FM_CHECKED: ok = cint_add_##T(ctx, s, x, y, &r); break;              \
+        case BO_SUB * 3 + FM_CHECKED: ok = cint_sub_##T(ctx, s, x, y, &r); break;              \
+        case BO_MUL * 3 + FM_CHECKED: ok = cint_mul_##T(ctx, s, x, y, &r); break;              \
+        case BO_DIV * 3 + FM_CHECKED: ok = cint_div_##T(ctx, s, x, y, &r); break;              \
+        case BO_REM * 3 + FM_CHECKED: ok = cint_rem_##T(ctx, s, x, y, &r); break;              \
+        case BO_ADD * 3 + FM_WRAP: r = cint_add_wrap_##T(x, y); break;                         \
+        case BO_SUB * 3 + FM_WRAP: r = cint_sub_wrap_##T(x, y); break;                         \
+        case BO_MUL * 3 + FM_WRAP: r = cint_mul_wrap_##T(x, y); break;                         \
+        case BO_ADD * 3 + FM_SAT: r = cint_add_sat_##T(x, y); break;                           \
+        case BO_SUB * 3 + FM_SAT: r = cint_sub_sat_##T(x, y); break;                           \
+        case BO_MUL * 3 + FM_SAT: r = cint_mul_sat_##T(x, y); break;                           \
+        default: return -1;                                                                    \
+        }                                                                                      \
+        *out = EX_OUT_S(r);                                                                    \
+        return ok;                                                                             \
+    }
+EX_TARITH(t1, int8_t)
+EX_TARITH(t27, int64_t)
+
+/* as.checked, as.wrap and as.sat into T1 or T27, from I8 to U64 or the other ternary type. */
+#define EX_TCONV(D, CD, OTHER, OSC, OCT)                                                       \
+    static int tconv_##D(cint_ctx *ctx, cint_site s, int from, int wrap, uint64_t v, uint64_t *out) \
+    {                                                                                          \
+        CD r = 0;                                                                              \
+        bool ok = true;                                                                        \
+        switch (from) {                                                                        \
+            EX_TYPES_IN(EX_FROM, D)                                                             \
+            EX_FROM(D, OSC, OTHER, OCT, S)                                                      \
+        default: return -1;                                                                    \
+        }                                                                                      \
+        *out = EX_OUT_S(r);                                                                    \
+        return ok;                                                                             \
+    }
+EX_TCONV(t1, int8_t, t27, SC_T27, int64_t)
+EX_TCONV(t27, int64_t, t1, SC_T1, int8_t)
+
+static int tconv(cint_ctx *ctx, cint_site s, const si_node *n, uint64_t v, uint64_t *out)
+{
+    int wrap = n->form == FM_RESULT ? FM_WRAP : n->form;   /* as.result wraps */
+    return n->t2 == SC_T1 ? tconv_t1(ctx, s, n->t1, wrap, v, out) : tconv_t27(ctx, s, n->t1, wrap, v, out);
+}
+
+/* `sign` and the digit operations on I8 to U64 and T27 (cint_sign_<t>, cint_trit_<t>, ...; SPEC-05
+ * 4), rescale3_rem on the signed types and T27 only; k the position, a cint_count of its own type. */
+#define EX_TDIGIT(T, CT, K, REM)                                                               \
+    static int tdigit_##T(cint_ctx *ctx, cint_site s, int id, uint64_t a, cint_count k, uint64_t *out) \
+    {                                                                                          \
+        CT x = EX_IN_##K(CT, a), r = 0;                                                        \
+        int8_t t = 0;                                                                          \
+        bool ok = true;                                                                        \
+        switch (id) {                                                                          \
+        case BI_SIGN: *out = EX_OUT_S(cint_sign_##T(x)); return 1;                             \
+        case BI_TRIT: ok = cint_trit_##T(ctx, s, x, k, &t); *out = EX_OUT_S(t); return ok;     \
+        case BI_SHL3: ok = cint_shl3_##T(ctx, s, x, k, &r); break;                             \
+        case BI_RESCALE3: ok = cint_rescale3_##T(ctx, s, x, k, &r); break;                     \
+        default: REM(T)                                                                        \
+        }                                                                                      \
+        *out = EX_OUT_##K(r);                                                                  \
+        return ok;                                                                             \
+    }
+#define EX_REM(T) ok = cint_rescale3_rem_##T(ctx, s, x, k, &r); break;
+#define EX_NOREM(T) return -1;
+EX_TDIGIT(i8, int8_t, S, EX_REM)
+EX_TDIGIT(i16, int16_t, S, EX_REM)
+EX_TDIGIT(i32, int32_t, S, EX_REM)
+EX_TDIGIT(i64, int64_t, S, EX_REM)
+EX_TDIGIT(u8, uint8_t, U, EX_NOREM)
+EX_TDIGIT(u16, uint16_t, U, EX_NOREM)
+EX_TDIGIT(u32, uint32_t, U, EX_NOREM)
+EX_TDIGIT(u64, uint64_t, U, EX_NOREM)
+EX_TDIGIT(t27, int64_t, S, EX_REM)
+
+static int tdigit(cint_ctx *ctx, cint_site s, const si_node *n, uint64_t a, cint_count k, uint64_t *out)
+{
+    switch (n->t1) {
+    case SC_I8: return tdigit_i8(ctx, s, n->sub, a, k, out);
+    case SC_I16: return tdigit_i16(ctx, s, n->sub, a, k, out);
+    case SC_I32: return tdigit_i32(ctx, s, n->sub, a, k, out);
+    case SC_I64: return tdigit_i64(ctx, s, n->sub, a, k, out);
+    case SC_U8: return tdigit_u8(ctx, s, n->sub, a, k, out);
+    case SC_U16: return tdigit_u16(ctx, s, n->sub, a, k, out);
+    case SC_U32: return tdigit_u32(ctx, s, n->sub, a, k, out);
+    case SC_U64: return tdigit_u64(ctx, s, n->sub, a, k, out);
+    case SC_T27: return tdigit_t27(ctx, s, n->sub, a, k, out);
+    default: return -1;
+    }
+}
+
+/* Whether node n is tnode's: an operator on T1 or T27, a conversion with a ternary side, `sign` or a
+ * digit operation on any operand type. Comparisons, loads and stores of a carrier are its integer's. */
+static int tern_node(const si_node *n)
+{
+    if (n->op == OP_BUILTIN) return n->sub >= BI_SIGN;
+    if (n->op == OP_AS) return sc_is_t(n->t1) || sc_is_t(n->t2);
+    return (n->op == OP_BIN || n->op == OP_UN) && sc_is_t(n->t1);
 }
 
 /* ------------------------------------------------------------------ fixed point */
@@ -1160,7 +1293,7 @@ static int host_call(cint_sir_image *x, cint_ctx *ctx, ex_frame *fr, const si_no
         int sc = ps[p].ty.scalar;
         unsigned w = elem_bytes(sc);
         if (ps[p].ty.kind == TK_SCALAR) {
-            cint_rt_arg_scalar(&hv[p], TAGS[sc], vget(fr, o + p));
+            cint_rt_arg_scalar(&hv[p], tag_of(sc), vget(fr, o + p));
             if (p < 3u) args[p] = vget(fr, o + p);
             continue;
         }
@@ -1168,12 +1301,12 @@ static int host_call(cint_sir_image *x, cint_ctx *ctx, ex_frame *fr, const si_no
         if ((buf[p] = malloc((size_t)ref[p].shape[0] * w + 1u)) == NULL) st = -1;
         for (int64_t k = 0; st == 1 && k < ref[p].shape[0]; k++)
             state_store(buf[p] + (size_t)k * w, sc, ref[p].base[at1(&ref[p], k)]);
-        cint_rt_arg_view(&hv[p], TAGS[sc], buf[p], 0, ref[p].shape[0], 1, ps[p].ty.out ? CINT_VIEW_WRITE : CINT_VIEW_READ);
+        cint_rt_arg_view(&hv[p], tag_of(sc), buf[p], 0, ref[p].shape[0], 1, ps[p].ty.out ? CINT_VIEW_WRITE : CINT_VIEW_READ);
     }
     uint64_t step = x->step++, r = 0;
     if (st == 1 && x->trace != NULL)
         trace(x, CINT_SIR_EV_CALL, step, s, m, n, args, e->nparam < 3u ? e->nparam : 3u, NULL, 0u);
-    cint_rt_result_init(&hr, e->result.kind == TK_SCALAR ? TAGS[e->result.scalar] : 0u);
+    cint_rt_result_init(&hr, e->result.kind == TK_SCALAR ? tag_of(e->result.scalar) : 0u);
     if (st == 1 && !cint_rt_host_call(ctx, s, n->cfn, hv, e->nparam, &hr, e->errors)) st = 0;
     for (uint32_t p = 0; st == 1 && p < e->nparam; p++) {
         unsigned w = elem_bytes(ps[p].ty.scalar);
@@ -1931,6 +2064,55 @@ static int wide_node(cint_sir_image *x, cint_ctx *ctx, ex_frame *fr, const si_no
     return st;
 }
 
+/* A tern_node node, as compiled C runs it (back_c.ci, c_tern and the narrow paths): a wide side
+ * through cint_rt_as_ternary_wide, cint_rt_as_wide_ternary, cint_rt_sign_wide or
+ * cint_rt_digit_wide, with no site for a wrapping or saturating conversion. One step. 1, or 0
+ * when it faulted. */
+static int tnode(cint_sir_image *x, cint_ctx *ctx, ex_frame *fr, const si_node *n, const si_opd *o, cint_site s)
+{
+    int bi = n->op == OP_BUILTIN, two = n->op == OP_BIN || (bi && n->sub != BI_SIGN), st = 1;
+    uint64_t v[2] = {0u, 0u}, r = 0u, step = x->step++;
+    uint64_t *out = n->wide ? fr->w + fr->wat[n->dst] : &r;
+    const uint64_t *wx = is_wide(n->t1) ? wget(fr, o) : NULL;
+    cint_count kc = bi && n->sub != BI_SIGN ? count_at(fr, n, o + 1) : count_of(SC_U64, 0u);
+    v[0] = wx != NULL ? wx[0] : vget(fr, o);   /* a wide operand's low limb, as a trace shows it */
+    if (two) v[1] = vget(fr, o + 1);
+    if (n->op == OP_AS && (wx != NULL || n->wide)) {
+        uint32_t form = n->form == FM_WRAP ? CINT_T_AS_WRAP : n->form == FM_SAT ? CINT_T_AS_SAT : CINT_T_AS;
+        cint_site fs = form == CINT_T_AS ? s : (cint_site){0u, 0u};
+        int64_t tw = 0;
+        if (wx != NULL) {
+            st = cint_rt_as_ternary_wide(ctx, fs, form, tag_of(n->t2), tag_of(n->t1), wx, &tw);
+            r = (uint64_t)tw;
+        } else {
+            st = cint_rt_as_wide_ternary(ctx, fs, form, tag_of(n->t2), tag_of(n->t1), cint_rt_sext(v[0], 64u), out);
+        }
+    } else if (n->op == OP_AS) {
+        if (n->form == FM_RESULT) {
+            fr->etag = result_form(ctx, s, n, v, kc, &r);
+        } else {
+            st = conv(ctx, s, n, v[0], &r);
+        }
+    } else if (bi && wx != NULL && n->sub == BI_SIGN) {
+        r = EX_OUT_S(cint_rt_sign_wide(tag_of(n->t1), wx));
+    } else if (bi && wx != NULL) {
+        uint64_t tw = 0u;
+        st = cint_rt_digit_wide(ctx, s, (uint32_t)(n->sub - BI_TRIT) + CINT_T_TRIT, tag_of(n->t1), wx, kc,
+                                n->sub == BI_TRIT ? &tw : out);
+        if (n->sub == BI_TRIT) r = EX_OUT_S((int8_t)tw);
+    } else if (bi) {
+        st = tdigit(ctx, s, n, v[0], kc, &r);
+    } else {
+        st = n->t1 == SC_T1 ? tarith_t1(ctx, s, n, v, &r) : tarith_t27(ctx, s, n, v, &r);
+    }
+    if (!n->wide) fr->t[n->dst] = r;
+    if (x->trace != NULL) {
+        trace(x, CINT_SIR_EV_OP, step, s, &x->p->mods[fr->mi], n, v, 1u + (uint32_t)two, st == 1 ? out : NULL,
+              n->form == FM_RESULT ? fr->etag : 0u);
+    }
+    return st;
+}
+
 /* The body of fr's function, after an entry function's leading charge. 1 when it
  * returned, 0 when it faulted (the context holds the record), -1 when memory ran out. */
 static int run_body(cint_sir_image *x, cint_ctx *ctx, ex_frame *fr, uint64_t *result)
@@ -2072,6 +2254,10 @@ static int run_body(cint_sir_image *x, cint_ctx *ctx, ex_frame *fr, uint64_t *re
             uint32_t nv = n->nopd < 3u ? n->nopd : 3u;
             if (q_limbs(n)) {
                 st = qlimbs(x, ctx, fr, n, o, s);
+                break;
+            }
+            if (tern_node(n)) {   /* T1, T27, sign and the digit operations (unit TS) */
+                st = tnode(x, ctx, fr, n, o, s);
                 break;
             }
             if (n->wide || is_wide(n->t1)) {
@@ -2316,8 +2502,8 @@ static int run_body(cint_sir_image *x, cint_ctx *ctx, ex_frame *fr, uint64_t *re
                                                 (uint64_t)n->fmt[3]);
                 break;
             }
-            st = n->fmt[0] == 0 ? cint_rt_print_value(ctx, tag_of(n->ty.scalar), v[0])
-                                : cint_rt_print_format(ctx, tag_of(n->ty.scalar), v[0], (uint32_t)n->fmt[0],
+            st = n->fmt[0] == 0 ? cint_rt_print_value(ctx, print_tag(n->ty.scalar), v[0])
+                                : cint_rt_print_format(ctx, print_tag(n->ty.scalar), v[0], (uint32_t)n->fmt[0],
                                                        (uint32_t)n->fmt[1], (uint64_t)n->fmt[2], (uint64_t)n->fmt[3]);
             break;
         case OP_PRINT_END:

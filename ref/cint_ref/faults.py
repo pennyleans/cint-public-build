@@ -223,6 +223,10 @@ _SIGNED_TAGS = {0x11: 8, 0x12: 16, 0x13: 32, 0x14: 64, 0x15: 128, 0x16: 256, 0x1
 _UNSIGNED_TAGS = {0x21: 8, 0x22: 16, 0x23: 32, 0x24: 64, 0x25: 128, 0x26: 256, 0x27: 512}  # IM-146, BX15-02
 _TAG_OF = {"I%d" % w: t for t, w in _SIGNED_TAGS.items()}
 _TAG_OF.update({"U%d" % w: t for t, w in _UNSIGNED_TAGS.items()})
+# SPEC-05 TR-T27-6, SER-03: T1 as a one-byte I8 carrier, T27 as an eight-byte I64
+# carrier; a carrier outside the ternary range is refused (TR-VAL-2).
+_TERNARY_TAGS = {0x41: ("T1", 8, 1), 0x42: ("T27", 64, (3 ** 27 - 1) // 2)}
+_TAG_OF.update({name: t for t, (name, _, _) in _TERNARY_TAGS.items()})
 _Q_TYPE = re.compile(r"Q([1-9][0-9]*)\.(0|[1-9][0-9]*)\Z")
 
 
@@ -278,6 +282,11 @@ def encode_value(v, z_max: int = Z_MAX) -> bytes:
     tag = _TAG_OF.get(v.type)
     if tag is None:
         raise ValueError("no canonical encoding for type %r in cint_ref" % (v.type,))
+    if tag in _TERNARY_TAGS:
+        _, w, m = _TERNARY_TAGS[tag]
+        if not -m <= v.value <= m:
+            raise ValueError("%s is outside its type" % v.render())
+        return bytes([tag]) + (v.value & ((1 << w) - 1)).to_bytes(w // 8, "little")
     w = _SIGNED_TAGS.get(tag) or _UNSIGNED_TAGS[tag]
     lo, hi = (-(1 << (w - 1)), (1 << (w - 1)) - 1) if tag in _SIGNED_TAGS else (0, (1 << w) - 1)
     if not lo <= v.value <= hi:
@@ -394,8 +403,9 @@ class _Reader:
 
 def _descriptor(rd: _Reader, where: str, nested: bool = False):
     """One type descriptor (IM-146). Returns (tag, payload size in bytes, or None
-    for a Z, whose length follows). Tags 41 to 44 and 71 are refused: their
-    payloads are owned by SPEC-05 or need a struct layout (ref/OPEN.md REF-OQ-36)."""
+    for a Z, whose length follows). Tags 41 (T1) and 42 (T27) carry SPEC-05 TR-T27-6
+    payloads; tags 43, 44 and 71 are refused: their payloads are owned by SPEC-05
+    or need a struct layout (ref/OPEN.md REF-OQ-36)."""
     tag = rd.u(1)
     if tag == 0x01:
         return tag, 1
@@ -405,6 +415,8 @@ def _descriptor(rd: _Reader, where: str, nested: bool = False):
         return tag, _SIGNED_TAGS[tag] // 8
     if tag in _UNSIGNED_TAGS:
         return tag, _UNSIGNED_TAGS[tag] // 8
+    if tag in _TERNARY_TAGS:
+        return tag, _TERNARY_TAGS[tag][1] // 8
     if tag == 0x31:
         storage, f = rd.u(1), rd.u(2)
         if storage not in (0x11, 0x12, 0x13, 0x14, 0x15) or f > _SIGNED_TAGS[storage] - 1:
@@ -464,6 +476,12 @@ def _value(rd: _Reader, where: str, z_max: int):
         return Value("I%d" % _SIGNED_TAGS[tag], int.from_bytes(payload, "little", signed=True))
     if tag in _UNSIGNED_TAGS:
         return Value("U%d" % _UNSIGNED_TAGS[tag], int.from_bytes(payload, "little"))
+    if tag in _TERNARY_TAGS:
+        name, _, m = _TERNARY_TAGS[tag]
+        n = int.from_bytes(payload, "little", signed=True)
+        if not -m <= n <= m:
+            raise ValueError("%s: a %s carrier %d outside the ternary range (SPEC-05 TR-VAL-2)" % (where, name, n))
+        return Value(name, n)
     if tag == 0x31:
         w, f = 8 * len(payload), int.from_bytes(rd.data[start + 2:start + 4], "little")
         return Value("Q%d.%d" % (w - f, f), int.from_bytes(payload, "little", signed=True))

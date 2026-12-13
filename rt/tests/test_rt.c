@@ -1472,6 +1472,40 @@ static void test_hand(void)
             }
             CHECK(np == 44 && bad == 0, "cint_rt_fits agrees with the old formula on every boundary pattern");
         }
+        {
+            /* cint_rt_sext and cint_rt_asr against the forms with a test of the sign that they
+             * replaced (RT-OQ-83): every width 1 to 64 on the patterns beside each power of two,
+             * every 16-bit pattern at widths 8 and 16, and every count 0 to 63 on those patterns
+             * read as I64. */
+            uint64_t pat[200];
+            unsigned np = 0, w, i, k, bad = 0;
+            for (i = 0; i < 64; i++) {
+                pat[np++] = ((uint64_t)1 << i) - 1u;
+                pat[np++] = (uint64_t)1 << i;
+                pat[np++] = (uint64_t)0 - ((uint64_t)1 << i);
+            }
+            pat[np++] = 0x5a5a5a5a5a5a5a5au;
+            pat[np++] = 0xa5a5a5a5a5a5a5a5u;
+            for (w = 1; w <= 64; w++) {
+                uint64_t mask = cint_rt_mask(w), sign = (uint64_t)1 << (w - 1u);
+                for (i = 0; i < np; i++) {
+                    uint64_t p = pat[i] & mask;
+                    int64_t ref = (p & sign) == 0u ? (int64_t)p : -(int64_t)(mask - p) - 1;
+                    if (cint_rt_sext(pat[i], w) != ref) bad++;
+                }
+            }
+            for (i = 0; i < 65536u; i++) {
+                if (cint_rt_sext(i, 16u) != (int16_t)(uint16_t)i) bad++;
+                if (cint_rt_sext(i, 8u) != (int8_t)(uint8_t)(i & 0xffu)) bad++;
+            }
+            for (k = 0; k < 64; k++) {
+                for (i = 0; i < np; i++) {
+                    int64_t x = cint_rt_sext(pat[i], 64u);
+                    if (cint_rt_asr(x, k) != (x >= 0 ? x >> k : ~(~x >> k))) bad++;
+                }
+            }
+            CHECK(np == 194 && bad == 0, "cint_rt_sext and cint_rt_asr agree with their old forms");
+        }
     }
     {
         /* SPEC-01 4.4 table rows for / and %. */

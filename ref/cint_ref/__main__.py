@@ -103,7 +103,7 @@ def _add_run_options(p, with_names):
         p.add_argument("--case")
         p.add_argument("--clause")
         p.add_argument("--stdout", metavar="FILE", help="also write the program's output bytes to FILE")
-        p.add_argument("--format", type=int, choices=(1, 2, 3, 4, 5), default=1, help="the .expect format (CONF-11)")
+        p.add_argument("--format", type=int, choices=(1, 2, 3, 4, 5, 7), default=1, help="the .expect format (CONF-11)")
 
 
 def _outcome(ns):

@@ -14,7 +14,7 @@ from __future__ import annotations
 import math
 
 from .faults import Fault
-from .types import BOOL, IntType, Value, int_type, unsigned_of
+from .types import BOOL, IntType, Value, int_type, trit_capacity, unsigned_of
 
 __all__ = ["op", "Value", "Fault", "OpenCase", "ROUND_MODES", "round_div", "op_id", "rshr_raw"]
 
@@ -279,7 +279,66 @@ def op(name: str, form: str, type_: str, *operands, mode: str | None = None,
         v = math.isqrt(a.value) if name == "isqrt" else _isqrt_round(a.value, mode)
         return _checked(t, v, operation, (a,))
 
+    if name in DIGIT_OPS:
+        return _digit(name, form, type_, operands)
+
+    if name == "sign":
+        # SPEC-05 TR-T1-4: -1, 0 or +1 as a T1; never faults.
+        _need(form == "checked", "sign has only the checked form")
+        (a,) = (_typed(x, type_) for x in _arity(operands, 1))
+        _same(t, a)
+        return Value("T1", (a.value > 0) - (a.value < 0))
+
     raise ValueError("unknown operation: %r" % (name,))
+
+
+# SPEC-05 section 4 (TR-DIG-2 to TR-DIG-6; spelling Specified by revision 6, OQ-472).
+DIGIT_OPS = ("trit", "shl3", "rescale3", "rescale3_rem")
+
+
+def R(n: int) -> int:
+    """SPEC-05 1.2: (3^n - 1) / 2, the largest magnitude of n balanced trits."""
+    return (3 ** n - 1) // 2
+
+
+def rescale3_value(x: int, k: int) -> int:
+    """TR-DIG-4: the unique q with x - q 3^k in [-R(k), R(k)]; 3^k is odd, so x / 3^k
+    rounded to the nearest integer never ties."""
+    return (x + R(k)) // 3 ** k
+
+
+def balanced_trit(x: int, i: int) -> int:
+    """TR-DIG-2: trit i of the balanced representation of x (TR-DIG-1)."""
+    q = rescale3_value(x, i)
+    r = q % 3
+    return -1 if r == 2 else r
+
+
+def _digit(name, form, type_, operands):
+    """`trit(x, i)`, `shl3(x, k)`, `rescale3(x, k)` and `rescale3_rem(x, k)` on `x` of an
+    I-type, a U-type or `T27`; the position is a shift count (TR-DIG-0). A position outside
+    `0 <= i < K` (`trit`) or `0 <= k <= K` (the others) faults `E_SHIFT` with the operands
+    and, as for a binary shift (SPEC-01 4.6), the upper bound as `limit` (TR-DIG-6)."""
+    _need(form == "checked", "%s has only the checked form" % name)
+    t = int_type(type_)
+    x_raw, k_raw = _arity(operands, 2)
+    x = _typed(x_raw, type_)
+    k = _typed(k_raw, "I64")
+    _same(t, x)
+    _need(k.type != BOOL, "a digit position must be an integer")
+    operation = op_id(name, "checked", [type_])
+    top = trit_capacity(type_) - (1 if name == "trit" else 0)
+    if not 0 <= k.value <= top:
+        return Fault("E_SHIFT", operation, (x, k), None, Value("I64", top))
+    if name == "trit":
+        return Value("T1", balanced_trit(x.value, k.value))
+    if name == "shl3":
+        return _checked(t, x.value * 3 ** k.value, operation, (x, k))
+    q = rescale3_value(x.value, k.value)
+    if name == "rescale3":
+        return _checked(t, q, operation, (x, k))
+    _need(t.signed, "rescale3_rem is defined on signed types and T27 (SPEC-05 TR-DIG-5)")
+    return _checked(t, x.value - q * 3 ** k.value, operation, (x, k))
 
 
 def _divide(name: str, a: int, b: int):

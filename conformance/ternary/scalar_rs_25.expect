@@ -1,0 +1,20 @@
+case ternary/scalar_rs_25
+clause SPEC-05 section 2 (K of I128 is 81), TR-DIG-4, TR-DIG-6 (the digit operations on a wide type)
+format 7
+source reference
+outcome fault
+stdout-bytes 8
+stdout-sha256 323b2e3f0b30d5aad2a21e9235b0504eaaa37dbca4d87c6b4a15db6b588ccf56
+fuel-consumed 3
+fault.code E_SHIFT
+fault.operation rescale3.checked.i128
+fault.operand I128 1
+fault.operand I64 82
+fault.exact none
+fault.limit I64 81
+fault.position ternary/scalar_rs_25.ci:9:12
+fault.revision self
+fault.source-map self
+fault.address none
+fault.stack-depth 1
+fault.stack ternary/scalar_rs_25.ci:16:14

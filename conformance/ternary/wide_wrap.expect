@@ -1,0 +1,9 @@
+case ternary/wide_wrap
+clause SPEC-05 TR-T1-5, TR-T27-3 and X-1 (`as%` from a wide type is balres of the whole value modulo 3^n, not of its low 64 bits)
+format 2
+source reference
+outcome value
+stdout-bytes 57
+stdout-sha256 d3a8b7ec51f9542e7144b95fb0a5ce2a9dc015b5341c12ab40c3e2fa4cf44541
+return I64 0
+fuel-consumed 1

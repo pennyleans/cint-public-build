@@ -1,0 +1,128 @@
+// case: ternary/scalar_digits
+// clause: SPEC-05 TR-DIG-0 to TR-DIG-6, section 2 (`trit`, `shl3`, `rescale3` and `rescale3_rem` on T27 and on I-types and U-types, wide types included)
+// subset: cint-core-1 (ternary scalars, wide integers, print statements)
+// entry: run; args: none
+// spec outcome: value I64 0 (every result is the one SPEC-05 12.2 gives); 24 output lines
+// SPEC-05 12.2 fixtures RS-01 to RS-06, RS-08 to RS-10, RS-12 to RS-14, RS-16, RS-18, RS-20 to RS-24, the first part
+// of RS-25, and RS-26; then TR-DIG-3's `shl3(0, 27)`, P2 and P3 of 4.2 on T27, and the wide types I1024 and U512 at
+// their capacities K = 647 and 324. Every call has operands of run-time values except the RS-26 and literal-typing
+// lines. The return value counts results that differ from the values the program restates.
+// Unit TS, card TS-1 (docs/design/notes/2026-11-30-t27-scalar-unit.md).
+
+I64 miss(I64 got, I64 want) {
+    if (got == want) {
+        return 0;
+    }
+    return 1;
+}
+
+I64 rs(I64 x, I64 k) {
+    return rescale3(x, k);
+}
+
+T27 rst(T27 x, I64 k) {
+    return rescale3(x, k);
+}
+
+U64 rsu(U64 x, I64 k) {
+    return rescale3(x, k);
+}
+
+export I64 run() {
+    I64 bad = 0;
+    I64 v = rs(5, 1);
+    "RS-01 {v}\n";
+    bad += miss(v, 2);
+    v = rs(-5, 1);
+    "RS-02 {v}\n";
+    bad += miss(v, -2);
+    v = rs(14, 2);
+    "RS-03 {v}\n";
+    bad += miss(v, 2);
+    v = rs(-14, 2);
+    "RS-04 {v}\n";
+    bad += miss(v, -2);
+    T27 m = 0tPPPPPPPPPPPPPPPPPPPPPPPPPPP;
+    T27 t = rst(m, 26);
+    "RS-05 {t}\n";
+    bad += miss(t as I64, 1);
+    t = rst(m, 27);
+    "RS-06 {t}\n";
+    bad += miss(t as I64, 0);
+    v = rs(I64.max, 40);
+    "RS-08 {v}\n";
+    bad += miss(v, 1);
+    v = rs(I64.min, 40);
+    "RS-09 {v}\n";
+    bad += miss(v, -1);
+    v = rs(I64.min, 41);
+    "RS-10 {v}\n";
+    bad += miss(v, 0);
+    U64 u = rsu(U64.max, 41);
+    "RS-12 {u}\n";
+    bad += miss(u as I64, 1);
+    I8 b = 122;
+    I8 q = rescale3(b, 5);
+    "RS-13 {q}\n";
+    bad += miss(q as I64, 1);
+    I64 big = I64.max;
+    I64 r = rescale3_rem(big, 40);
+    "RS-14 {r}\n";
+    bad += miss(r, -2_934_293_422_202_152_994);
+    T27 one = 1;
+    t = shl3(one, 26);
+    "RS-16 {t}\n";
+    bad += miss(t as I64, 2_541_865_828_329);
+    T27 eight = 8;
+    T1 d0 = trit(eight, 0);
+    T1 d1 = trit(eight, 1);
+    T1 d2 = trit(eight, 2);
+    "RS-18 {d0} {d1} {d2}\n";
+    bad += miss(d0 as I64, -1) + miss(d1 as I64, 0) + miss(d2 as I64, 1);
+    T1 d40 = trit(big, 40);
+    "RS-20 {d40}\n";
+    bad += miss(d40 as I64, 1);
+    U64 two63 = 9_223_372_036_854_775_808;
+    u = rsu(two63, 40);
+    "RS-21 {u}\n";
+    bad += miss(u as I64, 1);
+    u = rsu(U64.max, 40);
+    "RS-22 {u}\n";
+    bad += miss(u as I64, 2);
+    u = rsu(6_078_832_729_528_464_400, 40);
+    "RS-23 {u}\n";
+    bad += miss(u as I64, 0);
+    u = rsu(6_078_832_729_528_464_401, 40);
+    "RS-24 {u}\n";
+    bad += miss(u as I64, 1);
+    I128 w1 = 1;
+    I128 w = rescale3(w1, 81);
+    "RS-25 {w}\n";
+    bad += miss(w as I64, 0);
+    T27 e = shl3(1, 26);
+    T1 lit = trit(8, 2);
+    I64 dflt = rescale3(100, 2) + 1;
+    "RS-26 {e} {lit} {dflt}\n";
+    bad += miss(e as I64, 2_541_865_828_329) + miss(lit as I64, 1) + miss(dflt, 12);
+    T27 zero = 0;
+    t = shl3(zero, 27);
+    T27 rem = rescale3_rem(m, 26);
+    T27 back = shl3(rst(m, 13), 13) + rescale3_rem(m, 13);
+    T27 p3 = rst(-m, 27);
+    "TR-DIG {t} {rem} {back} {p3}\n";
+    bad += miss(t as I64, 0) + miss(rem as I64, 1_270_932_914_164) + miss((back - m) as I64, 0) + miss(p3 as I64, 0);
+    I1024 x = I1024.min;
+    I1024 hi = rescale3(x, 646);
+    I1024 top = rescale3(x, 647);
+    T1 tx = trit(x, 646);
+    I1024 h = x / 2;
+    I1024 s = shl3(rescale3(h, 600), 600) + rescale3_rem(h, 600);
+    "I1024 {hi} {top} {tx} {s == h}\n";
+    bad += miss(hi as I64, -1) + miss(top as I64, 0) + miss(tx as I64, -1);
+    U512 y = U512.max;
+    U512 yh = rescale3(y, 323);
+    T1 ty = trit(y, 323);
+    "U512 {yh} {ty}\n";
+    bad += miss(yh as I64, 1) + miss(ty as I64, 1);
+    return bad;
+}

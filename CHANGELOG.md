@@ -2,6 +2,30 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), with one section added: **Compiler coverage**, the conformance counts for the release and the cases that moved from unsupported to compared. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, a minor version may break anything.
 
+## [0.3.0] - 2026-12-12
+
+cint 0.3.0 is an experimental pre-release. Anything added since 0.2.16 may change in a later 0.3 release. On GitHub, 0.2.20 stays marked as the latest release.
+
+### Added
+
+- The balanced ternary scalars `T1` and `T27`, of 1 and 27 trits: checked, wrapping and saturating arithmetic, conversions to and from every integer type, `sign`, balanced ternary literals such as `0tP0N`, `{x:t}` formatting, and the digit operations `trit`, `shl3`, `rescale3` and `rescale3_rem`, with unpacked arrays `T1[n]` and `T27[n]` and their views. `cpu-c17` and `cpu-sir-interp` run them; kernels, `cpu-qbe` and `gpu-cuda` refuse them with diagnostic C9102. A `T1` or `T27` value that arrives from the host, a checkpoint or a buffer registration is checked at the boundary and refused with `E_NARROW` when it is out of range.
+- SPEC-05P.1, *Ternary scalars*, the first public edition of the ternary specification.
+- 31 conformance cases in `conformance/ternary/`, with expectations in format 7, an independent reference in `conformance/tools/t27_scalar_ref.py`, and the list of required cases `conformance/required/t27-scalar.txt`.
+
+### Changed
+
+- SPEC-01P.4 adds the tags of `T1` and `T27` to the canonical encodings, and SPEC-09P.8 adds expectation format 7 and the C9102 refusal of ternary types. SPEC-04P.6 adds the two types and reserves the name `trit`, so a program that declares a variable or function named `trit` no longer compiles.
+- `rt/cint_rt.h` adds the ternary tags and branch-free sign tests, so a configuration that pins its SHA-256 must renew the pin.
+- `cint --version` reports 0.3.0.
+
+### Fixed
+
+- `tools/cint_python.py` writes its receipt on a run that bootstraps `cint`. Before, such a run stopped with a path error and a second run was needed.
+
+### Compiler coverage
+
+The suite holds 997 programs and 1,868,240 records, and no frozen expectation of an earlier case changed. On Linux x86-64 with GCC 13.3, `cpu-c17` compiles 785 programs and agrees with the reference on the 1,868,028 records it compares; the other 212 records are expected compile-time refusals. With QBE 1.3, `cpu-qbe` compiles 744 programs and agrees on the 1,867,940 records it compares; the 23 ternary cases it does not support are listed in `conformance/unsupported.txt`.
+
 ## [0.2.20] - 2026-11-22
 
 ### Added

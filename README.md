@@ -1,9 +1,9 @@
 <p align="center">
   <a href="https://integerc.dev/"><img src="https://integerc.dev/cint-wordmark.svg" width="320" alt="cint"></a>
   <br>
-  <a href="https://github.com/pennyleans/cint-public-build/releases/tag/v0.2.20"><img src="https://img.shields.io/badge/release-v0.2.20-blue" alt="Release v0.2.20"></a>
-  <a href="https://github.com/pennyleans/cint-public-build/blob/v0.2.20/docs/spec/SPEC-09P.7-TOOLCHAIN.md#measured-agreement"><img src="https://img.shields.io/badge/release%20CI-47%2F47%20passing-brightgreen" alt="Release CI: 47 of 47 checks passing"></a>
-  <a href="https://github.com/pennyleans/cint-public-build/blob/v0.2.20/docs/spec/SPEC-09P.7-TOOLCHAIN.md#measured-agreement"><img src="https://img.shields.io/badge/conformance-0%20disagreements-brightgreen" alt="Release conformance: 0 disagreements in the C17 and QBE comparisons"></a>
+  <a href="https://github.com/pennyleans/cint-public-build/releases/tag/v0.3.0"><img src="https://img.shields.io/badge/pre--release-v0.3.0-orange" alt="Pre-release v0.3.0"></a>
+  <a href="https://github.com/pennyleans/cint-public-build/blob/v0.3.0/docs/spec/SPEC-09P.8-TOOLCHAIN.md#measured-agreement"><img src="https://img.shields.io/badge/release%20CI-48%2F48%20passing-brightgreen" alt="Release CI: 48 of 48 checks passing"></a>
+  <a href="https://github.com/pennyleans/cint-public-build/blob/v0.3.0/docs/spec/SPEC-09P.8-TOOLCHAIN.md#measured-agreement"><img src="https://img.shields.io/badge/conformance-0%20disagreements-brightgreen" alt="Release conformance: 0 disagreements in the C17 and QBE comparisons"></a>
   <a href="#supported-platforms"><img src="https://img.shields.io/badge/CPU-x86--64-blue" alt="Supported processor architecture: x86-64"></a>
   <a href="#supported-platforms"><img src="https://img.shields.io/badge/CPU-Arm64-blue" alt="Supported processor architecture: Arm64"></a>
 </p>

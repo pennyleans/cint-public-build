@@ -1,0 +1,7 @@
+case ternary/scalar_t1_bitwise
+clause SPEC-05 TR-T1-2, X-10 (bitwise operators are not defined on T1)
+format 7
+source compile-error
+outcome compile-error
+diagnostic.code C2103
+diagnostic.position ternary/scalar_t1_bitwise.ci:9:12

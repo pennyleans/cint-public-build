@@ -76,6 +76,14 @@ export const I64 TY_I1024 = 0x18;
 export const I64 TY_U128 = 0x25;
 export const I64 TY_U256 = 0x26;
 export const I64 TY_U512 = 0x27;
+// The ternary scalars of unit TS (SPEC-05 3.1, 3.2; SPEC-01 IM-146 tags 41 and 42): T1 in
+// [-1, 1] and T27 in [-M, M], M = (3^27 - 1) / 2. A value's bits are its carrier's, the signed
+// integer of 8 (T1) or 64 (T27) bits, so ty_width and ty_signed give them; max_mag and
+// min_mag give the bounds, and wrapping is the balanced residue modulo 3 or 3^27 (t_wrap).
+export const I64 TY_T1 = 0x41;
+export const I64 TY_T27 = 0x42;
+export const U64 T27_M = 3812798742493;
+const U64 T27_P = 7625597484987;
 
 // Fault codes (SPEC-01 9.1) that constant evaluation of the scalar surface can meet.
 export const I64 F_NONE = 0;
@@ -173,6 +181,14 @@ export const I64 BI_HADD = 30;
 export const I64 BI_RHADD = 31;
 export const I64 BI_RMULH = 32;
 export const I64 BI_RSHR = 33;
+// Unit TS (SPEC-05 TR-T1-4 and section 4): `sign` of an integer or T27, T1; `trit(x, i)`, T1;
+// `shl3`, `rescale3` and `rescale3_rem` (signed and T27 only), the type of x. The four digit
+// operations take a position typed as a shift count (TR-DIG-0).
+export const I64 BI_SIGN = 34;
+export const I64 BI_TRIT = 35;
+export const I64 BI_SHL3 = 36;
+export const I64 BI_RESCALE3 = 37;
+export const I64 BI_RESCALE3_REM = 38;
 
 // ---------------------------------------------------------------- structs
 
@@ -235,13 +251,86 @@ export I64 ty_width(I64 ty) {
         case TY_I256, TY_U256: return 256;
         case TY_I512, TY_U512: return 512;
         case TY_I1024: return 1024;
+        case TY_T1: return 8;
+        case TY_T27: return 64;
         case TY_BOOL: return 1;
         default: return 0;
     }
 }
 
 export Bool ty_signed(I64 ty) {
-    return (ty >= TY_I8 && ty <= TY_I1024) || ty_q(ty);
+    return (ty >= TY_I8 && ty <= TY_I1024) || ty_q(ty) || ty_ternary(ty);
+}
+
+// Whether ty is T1 or T27 (unit TS).
+export Bool ty_ternary(I64 ty) {
+    return ty == TY_T1 || ty == TY_T27;
+}
+
+// a * b modulo p for p below 2^44, by doubling, so no product passes 2^45.
+U64 mul_mod(U64 a, U64 b, U64 p) {
+    U64 r = 0;
+    U64 x = a % p;
+    U64 y = b;
+    while (y != 0) {
+        if ((y & 1) != 0) {
+            r = (r + x) % p;
+        }
+        x = (x + x) % p;
+        y = y >> 1;
+    }
+    return r;
+}
+
+// The balanced residue of a residue r modulo 3^n of ternary type ty (SPEC-05 X-1): r, or
+// r - 3^n when r passes the type's maximum.
+U64 t_balance(I64 ty, U64 r) {
+    U64 p = 3;
+    U64 h = 1;
+    if (ty == TY_T27) {
+        p = T27_P;
+        h = T27_M;
+    }
+    if (r > h) {
+        return 0 -% (p - r);
+    }
+    return r;
+}
+
+// The value of ternary type ty congruent to the exact value (-1)^neg (hi * 2^64 + lo) modulo
+// 3^n: the wrapping form of SPEC-05 TR-T1-3 and TR-T27-2 (balres).
+export U64 t_wrap(I64 ty, Bool neg, U64 hi, U64 lo) {
+    U64 p = 3;
+    if (ty == TY_T27) {
+        p = T27_P;
+    }
+    // 2^64 modulo p is (2^64 - 1) % p + 1, reduced.
+    U64 two64 = (ALL % p + 1) % p;
+    U64 r = (mul_mod(hi % p, two64, p) + lo % p) % p;
+    if (neg && r != 0) {
+        r = p - r;
+    }
+    return t_balance(ty, r);
+}
+
+// The value of ternary type ty congruent to the exact value (-1)^neg ex modulo 3^n, ex the
+// magnitude of ex_used limbs in ws (low limb first): t_wrap over every limb.
+U64 t_wrap_ex(in Wide[_] ws, I64 ty, Bool neg) {
+    U64 p = 3;
+    if (ty == TY_T27) {
+        p = T27_P;
+    }
+    U64 two64 = (ALL % p + 1) % p;
+    U64 r = 0;
+    I64 k = ws[0].ex_used;
+    while (k > 0) {
+        k -= 1;
+        r = (mul_mod(r, two64, p) + ws[0].ex[k] % p) % p;
+    }
+    if (neg && r != 0) {
+        r = p - r;
+    }
+    return t_balance(ty, r);
 }
 
 // Whether ty is one of the wide integer types, I128 to I1024 and U128 to U512.
@@ -306,6 +395,15 @@ export I64 q_storage(I64 ty) {
 
 // The value of type `ty` whose low bits are those of v: v modulo 2^w (SPEC-01 4.1, wrapping).
 export U64 ty_wrap(I64 ty, U64 v) {
+    if (ty_ternary(ty)) {
+        // v is a signed carrier's value; a caller with an unsigned source uses t_wrap.
+        Bool neg = (v >> 63) == 1;
+        U64 m = v;
+        if (neg) {
+            m = 0 -% v;
+        }
+        return t_wrap(ty, neg, 0, m);
+    }
     U64 mask = ty_mask(ty);
     U64 t = v & mask;
     if (ty_signed(ty) && (t & ~(mask >> 1)) != 0) {
@@ -316,6 +414,12 @@ export U64 ty_wrap(I64 ty, U64 v) {
 
 // The magnitudes of the type's maximum and minimum, and their bits.
 U64 max_mag(I64 ty) {
+    if (ty == TY_T1) {
+        return 1;
+    }
+    if (ty == TY_T27) {
+        return T27_M;
+    }
     if (ty_signed(ty)) {
         return ty_mask(ty) >> 1;
     }
@@ -323,6 +427,9 @@ U64 max_mag(I64 ty) {
 }
 
 U64 min_mag(I64 ty) {
+    if (ty_ternary(ty)) {
+        return max_mag(ty);
+    }
     if (ty_signed(ty)) {
         return (ty_mask(ty) >> 1) + 1;
     }
@@ -334,6 +441,9 @@ export U64 ty_max(I64 ty) {
 }
 
 export U64 ty_min(I64 ty) {
+    if (ty_ternary(ty)) {
+        return 0 -% max_mag(ty);
+    }
     if (ty_signed(ty)) {
         return ~(ty_mask(ty) >> 1);
     }
@@ -425,6 +535,11 @@ void settle[r](inout Folded[r] f, I64 ty) {
             bits = 0 -% lo;
         }
         value(f, ty, bits);
+        f[0].has_exact = false;
+        return;
+    }
+    if (f[0].form == FORM_WRAP && ty_ternary(ty)) {
+        value(f, ty, t_wrap(ty, neg, hi, lo));
         f[0].has_exact = false;
         return;
     }
@@ -626,6 +741,10 @@ export void fold_convert[r](inout Folded[r] f, I64 form, I64 from, U64 a, I64 to
     Bool neg = is_neg(from, a);
     U64 m = magnitude(from, a);
     Bool fits = (!neg && m <= max_mag(to)) || (neg && m <= min_mag(to));
+    if (form == FORM_WRAP && !fits && ty_ternary(to)) {
+        value(f, to, t_wrap(to, neg, 0, m));
+        return;
+    }
     if (fits || form == FORM_WRAP) {
         value(f, to, ty_wrap(to, a));
         return;
@@ -672,7 +791,7 @@ export Bool fold_compare(I64 cmp, I64 ty, U64 a, U64 b) {
 
 // The number of value arguments of built-in id, a rotation's count included.
 export I64 builtin_values(I64 id) {
-    if (id == BI_ABS || id == BI_UABS || id == BI_ISQRT || id == BI_ISQRT_ROUND || id == BI_SQRT) {
+    if (id == BI_ABS || id == BI_UABS || id == BI_ISQRT || id == BI_ISQRT_ROUND || id == BI_SQRT || id == BI_SIGN) {
         return 1;
     }
     if (id == BI_CLAMP || id == BI_MULDIV) {
@@ -691,7 +810,18 @@ export Bool builtin_mode(I64 id) {
 // call of it takes its type from its context (SPEC-04 4.2 rule 4.7).
 export Bool builtin_same(I64 id) {
     return id != BI_UABS && id != BI_MULDIV && id != BI_MUL_FULL && !builtin_result(id) && id != BI_QMUL &&
-        id != BI_MUL_INT && id != BI_RMULH;
+        id != BI_MUL_INT && id != BI_RMULH && id != BI_SIGN && id != BI_TRIT;
+}
+
+// Whether built-in id is a digit operation of SPEC-05 section 4, whose last value is a digit
+// position typed as a shift count (TR-DIG-0).
+export Bool builtin_digit(I64 id) {
+    return id >= BI_TRIT && id <= BI_RESCALE3_REM;
+}
+
+// Whether built-in id is `sign` or a digit operation (unit TS).
+export Bool builtin_ternary(I64 id) {
+    return id >= BI_SIGN && id <= BI_RESCALE3_REM;
 }
 
 // Whether built-in id is a result-returning form (box 12).
@@ -700,10 +830,10 @@ export Bool builtin_result(I64 id) {
 }
 
 // Whether built-in id can fault (SPEC-01 9.2): uabs, min, max, mul_full, mul_wrap, mul_sat,
-// hadd, rhadd and rmulh cannot; rshr faults on its count only.
+// hadd, rhadd, rmulh and sign cannot; rshr faults on its count only.
 export Bool builtin_faults(I64 id) {
     return id != BI_UABS && id != BI_MIN && id != BI_MAX && id != BI_MUL_FULL && id != BI_QMUL_WRAP &&
-        id != BI_QMUL_SAT && !(id >= BI_HADD && id <= BI_RMULH);
+        id != BI_QMUL_SAT && !(id >= BI_HADD && id <= BI_RMULH) && id != BI_SIGN;
 }
 
 // Whether built-in id is a lane Q operation (SPEC-01 IM-190 to IM-192).
@@ -822,7 +952,7 @@ export void fold_builtin[r](inout Folded[r] f, I64 id, I64 mode, I64 ty, I64 rty
         return;
     }
     f[0].mode = mode;
-    Bool rot = id == BI_ROTL || id == BI_ROTR || id == BI_RSHR;
+    Bool rot = id == BI_ROTL || id == BI_ROTR || id == BI_RSHR || builtin_digit(id);
     operand(f, ty, a);
     if (rot) {
         operand(f, kty, b);
@@ -929,6 +1059,17 @@ export void fold_builtin[r](inout Folded[r] f, I64 id, I64 mode, I64 ty, I64 rty
             } else {
                 value(f, ty, ty_wrap(ty, shift_right(ty, a, rk) +% (shift_right(ty, a, rk - 1) & 1)));
             }
+        case BI_SIGN:
+            // SPEC-05 TR-T1-4: -1, 0 or 1, a T1.
+            if (na) {
+                value(f, TY_T1, ALL);
+            } else if (ma != 0) {
+                value(f, TY_T1, 1);
+            } else {
+                value(f, TY_T1, 0);
+            }
+        case BI_TRIT, BI_SHL3, BI_RESCALE3, BI_RESCALE3_REM:
+            fold_digit(f, id, ty, na, ma, kty, b);
         case BI_ISQRT, BI_ISQRT_ROUND:
             if (na) {
                 f[0].fault = F_DOMAIN;
@@ -958,6 +1099,135 @@ export void fold_builtin[r](inout Folded[r] f, I64 id, I64 mode, I64 ty, I64 rty
                 value(f, ty, ty_wrap(ty, (a <<% sh) | (a >> (w - sh))));
             }
     }
+}
+
+// Unit TS: the trit capacity K of an integer type or T27 (SPEC-05 section 2): the most trits
+// whose balanced values all fit, 6 for I8 and U8 up to 41 for I64 and 42 for U64; 0 for another
+// type, and for the wide types, whose digit operations fold.ci leaves to run time.
+export I64 trit_cap(I64 ty) {
+    switch (ty) {
+        case TY_I8, TY_U8: return 6;
+        case TY_I16, TY_U16: return 11;
+        case TY_I32, TY_U32: return 21;
+        case TY_I64: return 41;
+        case TY_U64: return 42;
+        case TY_T27: return 27;
+        default: return 0;
+    }
+}
+
+// 3^k for 0 <= k <= 40, the powers below 2^64.
+export U64 pow3(I64 k) {
+    U64 p = 1;
+    for i in 0..k {
+        p = p * 3;
+    }
+    return p;
+}
+
+// The digit operations of SPEC-05 section 4 on x = (-1)^na ma of type ty (8 to 64 bits, or
+// T27) at position k of type kty, the bits b: a position outside 0 to K - 1 for `trit`, 0 to K
+// for the others, is E_SHIFT with limit I64 that bound (TR-DIG-6). `trit` is the balanced
+// digit k of x, a T1; `shl3` is x * 3^k, checked (E_OVERFLOW with its exact product, or fault
+// -1 when that product passes 128 bits); `rescale3` deletes k trits, rounding the magnitude
+// to the nearest multiple of 3^k (its remainder against R(k) = (3^k - 1) / 2, never 2r against
+// 3^k, 9.4); `rescale3_rem` is what it deletes, x - shl3(rescale3(x, k), k).
+void fold_digit[r](inout Folded[r] f, I64 id, I64 ty, Bool na, U64 ma, I64 kty, U64 b) {
+    I64 top = trit_cap(ty);
+    if (id != BI_TRIT) {
+        top += 1;
+    }
+    if (is_neg(kty, b) || magnitude(kty, b) >= (top as U64)) {
+        f[0].fault = F_SHIFT;
+        set_limit(f, TY_I64, (top - 1) as U64);
+        return;
+    }
+    I64 k = magnitude(kty, b) as I64;
+    if (id == BI_TRIT) {
+        // Balanced digits of the magnitude; a negative x has every digit negated.
+        U64 m = ma;
+        U64 d = 0;
+        for i in 0..k + 1 {
+            d = m % 3;
+            m = m / 3;
+            if (d == 2) {
+                m += 1;
+            }
+        }
+        if (d == 2) {
+            d = ALL;
+        }
+        if (na && d != 0) {
+            d = 0 -% d;
+        }
+        value(f, TY_T1, d);
+        return;
+    }
+    if (id == BI_SHL3) {
+        if (ma == 0) {
+            value(f, ty, 0);
+            return;
+        }
+        if (k > 40) {
+            // m * 3^k passes every bound here; its exact needs m * 3^40 * 3^(k - 40) below
+            // 2^128.
+            exact_mul(f, na, ma, pow3(40));
+            U64 hi = f[0].exact_hi;
+            U64 lo = f[0].exact_lo;
+            for j in 40..k {
+                if (hi > 0x5555555555555554) {
+                    f[0].fault = -1;
+                    return;
+                }
+                U64 lo2 = lo +% lo;
+                U64 c1 = 0;
+                if (lo2 < lo) {
+                    c1 = 1;
+                }
+                U64 lo3 = lo2 +% lo;
+                U64 c2 = 0;
+                if (lo3 < lo2) {
+                    c2 = 1;
+                }
+                hi = hi * 3 + c1 + c2;
+                lo = lo3;
+            }
+            set_exact(f, na, hi, lo);
+        } else {
+            exact_mul(f, na, ma, pow3(k));
+        }
+        settle(f, ty);
+        return;
+    }
+    // rescale3 and rescale3_rem: q = floor((m + R(k)) / 3^k) on the magnitude.
+    U64 q = 0;
+    U64 rm = ma;
+    Bool up = false;
+    if (k <= 40) {
+        U64 p = pow3(k);
+        q = ma / p;
+        rm = ma % p;
+        if (rm > (p - 1) / 2) {
+            q += 1;
+            up = true;
+        }
+    } else if (k == 41 && ma > 18236498188585393201) {
+        // R(41) = (3^41 - 1) / 2 is below 2^64 and 3^41 is not: q is 1 past it.
+        q = 1;
+    }
+    if (id == BI_RESCALE3) {
+        set_exact(f, na, 0, q);
+        settle(f, ty);
+        return;
+    }
+    // The remainder m - q * 3^k, of magnitude at most R(k): x's sign when m rounds down, the
+    // other when it rounds up (only signed types and T27 reach here, so k <= 40 when up).
+    if (up) {
+        set_exact(f, !na, 0, pow3(k) - rm);
+    } else {
+        set_exact(f, na, 0, rm);
+    }
+    settle(f, ty);
 }
 
 // The 64-bit pattern v of type ty shifted right by k, 0 <= k <= 63: arithmetic for a signed
@@ -1579,6 +1849,28 @@ export U64 lit_bits[b](in U8[b] lits, I64 at, I64 nbytes) {
     return v;
 }
 
+// The balanced residue modulo 3^n of ternary type ty of the stored Z (its minimal two's
+// complement bytes, little-endian): the bytes as an unsigned number, less 256^nbytes for a
+// negative one.
+U64 lit_wrap[b](in U8[b] lits, I64 at, I64 nbytes, I64 ty) {
+    U64 p = 3;
+    if (ty == TY_T27) {
+        p = T27_P;
+    }
+    U64 r = 0;
+    U64 scale = 1;
+    I64 k = nbytes - 1;
+    while (k >= 0) {
+        r = (mul_mod(r, 256, p) + (lits[at + k] as U64)) % p;
+        scale = mul_mod(scale, 256, p);
+        k -= 1;
+    }
+    if (nbytes > 0 && lits[at + nbytes - 1] >= 0x80) {
+        r = (r + p - scale) % p;
+    }
+    return t_balance(ty, r);
+}
+
 // Whether the stored Z is a value of type ty (the C2003 range check of a literal).
 export Bool lit_fits[b](in U8[b] lits, I64 at, I64 nbytes, I64 ty) {
     if (nbytes == 0) {
@@ -1617,6 +1909,10 @@ export Bool lit_fits[b](in U8[b] lits, I64 at, I64 nbytes, I64 ty) {
 export void fold_lit_convert[r, b](inout Folded[r] f, I64 form, in U8[b] lits, I64 at, I64 nbytes, I64 to) {
     begin(f, OP_UNASSIGNED, form, TY_Z, to);
     U64 low = lit_bits(lits, at, nbytes);
+    if (form == FORM_WRAP && ty_ternary(to) && !lit_fits(lits, at, nbytes, to)) {
+        value(f, to, lit_wrap(lits, at, nbytes, to));
+        return;
+    }
     if (lit_fits(lits, at, nbytes, to) || form == FORM_WRAP) {
         value(f, to, ty_wrap(to, low));
         return;
@@ -1708,6 +2004,19 @@ export void render_type[b](inout emit.Writer[_] w, inout U8[b] dst, I64 ty, Bool
     }
     if (ty == TY_Z) {
         emit.w_byte(w, dst, 'Z');
+        return;
+    }
+    if (ty_ternary(ty)) {
+        if (lowercase) {
+            emit.w_byte(w, dst, 't');
+        } else {
+            emit.w_byte(w, dst, 'T');
+        }
+        if (ty == TY_T1) {
+            emit.w_byte(w, dst, '1');
+        } else {
+            emit.w_text(w, dst, "27");
+        }
         return;
     }
     if (ty_signed(ty) && lowercase) {
@@ -1846,6 +2155,11 @@ export void render_builtin[b](inout emit.Writer[_] w, inout U8[b] dst, I64 id) {
         case BI_RHADD: emit.w_text(w, dst, "rhadd");
         case BI_RMULH: emit.w_text(w, dst, "rmulh");
         case BI_RSHR: emit.w_text(w, dst, "rshr");
+        case BI_SIGN: emit.w_text(w, dst, "sign");
+        case BI_TRIT: emit.w_text(w, dst, "trit");
+        case BI_SHL3: emit.w_text(w, dst, "shl3");
+        case BI_RESCALE3: emit.w_text(w, dst, "rescale3");
+        case BI_RESCALE3_REM: emit.w_text(w, dst, "rescale3_rem");
         default: emit.w_text(w, dst, "rotr");
     }
 }
@@ -3205,6 +3519,10 @@ export void fold_wide_convert[r](inout Folded[r] f, inout Wide[_] ws, inout Wide
         if (ty_wide(to)) {
             put_ex_at(ws, wv, to, ia);
             value(f, to, wide_low(ws, wv, ia));
+        } else if (ty_ternary(to)) {
+            // Balanced residue modulo 3^n reads every limb of the source, not its low 64 bits.
+            ws[0].sp = ia;
+            value(f, to, t_wrap_ex(ws, to, na));
         } else {
             ws[0].sp = ia;
             value(f, to, ty_wrap(to, wide_low(ws, wv, ia)));
@@ -3252,6 +3570,11 @@ export void fold_wide_builtin[r](inout Folded[r] f, inout Wide[_] ws, inout Wide
     }
     begin(f, OP_BUILTIN + id, FORM_CHECKED, ty, ty2);
     f[0].mode = mode;
+    if (builtin_ternary(id)) {
+        // `sign` and the digit operations of a wide constant are not folded (C9102; unit TS).
+        f[0].fault = -1;
+        return;
+    }
     if (id == BI_MUL_FULL && !ty_wide(ty)) {
         operand(f, ty, a);
         operand(f, ty, b);

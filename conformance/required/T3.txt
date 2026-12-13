@@ -18,7 +18,8 @@
 # boot/refuse_byte_string, compared now that its cintc expectation is frozen; amended
 # 2026-10-24 (OQ-315 A): the 4 rows of the 2 cases of the `catch` statement; amended
 # 2026-11-04 (OQ-338, Proposed; S-1 U-1): the 36 rows of the 18 cases of the lane Q
-# operations, kernel/lane_q_half_sweep unsupported BACK-05 on gpu-cuda (capability fixed), and kernel/lane_q_i16_halving (capability builtin).
+# operations, kernel/lane_q_half_sweep unsupported BACK-05 on gpu-cuda (capability fixed), and kernel/lane_q_i16_halving (capability builtin); amended 2026-12-11 (OQ-499
+# A, l's card 08:20 ET; amends OQ-488 A): the 62 rows of the 31 unit TS cases (conformance/ternary/).
 # Required case list of stage T3 (SPEC-09 CONF-15, CONF-17; slice 2 decision patch D-14).
 # One line per case and backend: <case> <compiler> <category> [<detail>], where the
 # detail is the limit identifier of an unsupported case or the Open item of a held case,
@@ -158,6 +159,12 @@
 # extents, compared on both backends. No other row changes.
 # 2026-11-02 (OQ-325 A; CINTC-OQ-79): 10 rows for the 5 conformance/module/ cases of
 # cross-module calls, compared on both backends. No other row changes.
+# 2026-12-11 (OQ-499 A; unit TS, OQ-488 A named T2, T4 and T2-boot only): 62 rows for the 31
+# conformance/ternary/ cases of unit TS (assert_t1, assert_t27, scalar_*, wide_wrap),
+# compared on both backends. Measured on Linux at e0e2d300 with --stage T3 --only ternary/
+# (B1 of compiler source identity ea917679; gcc -O0, portable helpers), on cpu-c17 and on
+# gpu-cuda with the stand-in: 39 records compared on each, none disagreeing. No other row
+# changes.
 anchors/abs.checked.i64.001 cintc compared
 anchors/abs.checked.i64.001 cintc/gpu-cuda compared
 anchors/abs.checked.i64.002 cintc compared
@@ -2234,6 +2241,10 @@ tables/sub_wrap_u512 cintc compared
 tables/sub_wrap_u512 cintc/gpu-cuda compared
 tables/sub_wrap_u8 cintc compared
 tables/sub_wrap_u8 cintc/gpu-cuda compared
+ternary/assert_t1 cintc compared
+ternary/assert_t1 cintc/gpu-cuda compared
+ternary/assert_t27 cintc compared
+ternary/assert_t27 cintc/gpu-cuda compared
 ternary/planes_add27 cintc compared
 ternary/planes_add27 cintc/gpu-cuda compared
 ternary/planes_adders cintc compared
@@ -2246,10 +2257,68 @@ ternary/pt4_planes cintc compared
 ternary/pt4_planes cintc/gpu-cuda compared
 ternary/pt5_table cintc compared
 ternary/pt5_table cintc/gpu-cuda compared
+ternary/scalar_digit_rule4 cintc compared
+ternary/scalar_digit_rule4 cintc/gpu-cuda compared
+ternary/scalar_digits cintc compared
+ternary/scalar_digits cintc/gpu-cuda compared
+ternary/scalar_fmt_01_alt cintc compared
+ternary/scalar_fmt_01_alt cintc/gpu-cuda compared
+ternary/scalar_format cintc compared
+ternary/scalar_format cintc/gpu-cuda compared
+ternary/scalar_fuel cintc compared
+ternary/scalar_fuel cintc/gpu-cuda compared
+ternary/scalar_lit_03 cintc compared
+ternary/scalar_lit_03 cintc/gpu-cuda compared
+ternary/scalar_literals cintc compared
+ternary/scalar_literals cintc/gpu-cuda compared
+ternary/scalar_mixed cintc compared
+ternary/scalar_mixed cintc/gpu-cuda compared
+ternary/scalar_rem_unsigned cintc compared
+ternary/scalar_rem_unsigned cintc/gpu-cuda compared
+ternary/scalar_rs_07 cintc compared
+ternary/scalar_rs_07 cintc/gpu-cuda compared
+ternary/scalar_rs_11 cintc compared
+ternary/scalar_rs_11 cintc/gpu-cuda compared
+ternary/scalar_rs_17 cintc compared
+ternary/scalar_rs_17 cintc/gpu-cuda compared
+ternary/scalar_rs_19 cintc compared
+ternary/scalar_rs_19 cintc/gpu-cuda compared
+ternary/scalar_rs_25 cintc compared
+ternary/scalar_rs_25 cintc/gpu-cuda compared
+ternary/scalar_storage cintc compared
+ternary/scalar_storage cintc/gpu-cuda compared
+ternary/scalar_t1_01 cintc compared
+ternary/scalar_t1_01 cintc/gpu-cuda compared
+ternary/scalar_t1_04 cintc compared
+ternary/scalar_t1_04 cintc/gpu-cuda compared
+ternary/scalar_t1_bitwise cintc compared
+ternary/scalar_t1_bitwise cintc/gpu-cuda compared
+ternary/scalar_t1_div_zero cintc compared
+ternary/scalar_t1_div_zero cintc/gpu-cuda compared
+ternary/scalar_t1_narrow_u8 cintc compared
+ternary/scalar_t1_narrow_u8 cintc/gpu-cuda compared
+ternary/scalar_t1_values cintc compared
+ternary/scalar_t1_values cintc/gpu-cuda compared
+ternary/scalar_t27_values cintc compared
+ternary/scalar_t27_values cintc/gpu-cuda compared
+ternary/scalar_tr27_02 cintc compared
+ternary/scalar_tr27_02 cintc/gpu-cuda compared
+ternary/scalar_tr27_03 cintc compared
+ternary/scalar_tr27_03 cintc/gpu-cuda compared
+ternary/scalar_tr27_07 cintc compared
+ternary/scalar_tr27_07 cintc/gpu-cuda compared
+ternary/scalar_tr27_08 cintc compared
+ternary/scalar_tr27_08 cintc/gpu-cuda compared
+ternary/scalar_tr27_11 cintc compared
+ternary/scalar_tr27_11 cintc/gpu-cuda compared
+ternary/scalar_tr27_narrow_i32 cintc compared
+ternary/scalar_tr27_narrow_i32 cintc/gpu-cuda compared
 ternary/tdot_i8_lanes cintc compared
 ternary/tdot_i8_lanes cintc/gpu-cuda compared
 ternary/tdot_planes cintc compared
 ternary/tdot_planes cintc/gpu-cuda compared
+ternary/wide_wrap cintc compared
+ternary/wide_wrap cintc/gpu-cuda compared
 view/bytes_literal cintc compared
 view/bytes_literal cintc/gpu-cuda compared
 view/call_slices_disjoint cintc compared

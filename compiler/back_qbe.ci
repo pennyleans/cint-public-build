@@ -1309,6 +1309,12 @@ export I64 check_qbe(in U8[_] src, in scan.Token[_] toks, in lowering.Sir[_] sir
         why[0] = CAP_MODULE;
         return CAP_MODULE;
     }
+    if (back_c.uses_tern(sir, slots, ls)) {
+        // T1, T27, `sign` and the digit operations are cpu-c17's only (SPEC-05 TR-IMPL-1,
+        // OQ-474 A; unit TS).
+        why[0] = CAP_TYPE;
+        return CAP_TYPE;
+    }
     // Module-level structs and views, and arrays of other than scalars, are not written yet.
     I64 first_local = ls[0].nslot;
     for fn in 0..ls[0].nfunc {

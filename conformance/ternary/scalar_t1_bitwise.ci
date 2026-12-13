@@ -1,0 +1,15 @@
+// case: ternary/scalar_t1_bitwise
+// clause: SPEC-05 TR-T1-2, X-10 (bitwise operators are not defined on T1)
+// subset: cint-core-1 (ternary scalars)
+// entry: run; args: none
+// spec outcome: compile error C2103 at the `&`'s left operand
+// Unit TS, card TS-1 (docs/design/notes/2026-11-30-t27-scalar-unit.md).
+
+T1 both(T1 a, T1 b) {
+    return a & b;
+}
+
+export I64 run() {
+    T1 r = both(1, 1);
+    return r as I64;
+}

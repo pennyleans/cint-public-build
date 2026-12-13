@@ -318,7 +318,7 @@ class _Encoder:
             return
         if f.type == "Bool":
             ok = f.bits == 1
-        elif isinstance(f.type, str) and f.type in INT_TYPES:
+        elif isinstance(f.type, str) and f.type in INT_TYPES and f.type not in ("T1", "T27"):
             ok = 1 <= f.bits <= _width(f.type)
         else:
             ok = False      # an array or struct field (LS-82), or a form LS-81 gives no bit field

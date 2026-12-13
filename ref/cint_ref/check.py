@@ -75,7 +75,7 @@ from . import fixed, fmt, views
 from . import parser as P
 from .arith import ROUND_MODES
 from .faults import CompileError, Diagnostic, Fault, FaultSignal, Position, Refused, error
-from .types import BOOL, INT_TYPES, int_type, is_int_type
+from .types import BOOL, INT_TYPES, int_type, is_int_type, is_ternary
 
 VOID = "void"
 Z = "Z"
@@ -131,6 +131,7 @@ len extent size lower copy fill equal swap abs uabs min max clamp div_trunc rem_
 div_euclid rem_euclid divmod div_round muldiv mul_full isqrt isqrt_round add_result
 sub_result mul_result div_result rem_result shl_result rotl rotr mul div mul_wrap mul_sat
 sqrt qmul mul_int hadd rhadd rshr rmulh sum fold_checked sum_wrap sum_sat count wrap_bits rescale3 rescale3_rem shl3 sign
+trit
 tdot random format utf8 embed to_device to_host dot transpose reverse reshape
 """.split())
 # The names box 09 adds to the prelude (rulings R4 and R6); a module parsed without the
@@ -180,7 +181,17 @@ BUILTIN_SIGS = {
     "mul_sat": ("T", 2, False, True), "sqrt": ("T", 1, False, "optional"),
     # Lane Q (SPEC-01 IM-190, IM-192): integers and fixed point of 8 to 64 bits; `rshr` takes a count.
     "hadd": ("T", 2, False, False), "rhadd": ("T", 2, False, False), "rshr": ("T", 2, False, False),
+    # SPEC-05 section 4 and TR-T1-4 (spelling Specified by revision 6, OQ-472): the digit
+    # operations take a digit position typed as a shift count (TR-DIG-0); `trit` and `sign`
+    # return T1, so their `x` is never typed by the context ("1": I64 by rule 6).
+    "shl3": ("T", 2, False, False), "rescale3": ("T", 2, False, False), "rescale3_rem": ("T", 2, False, False),
+    "trit": ("1", 2, False, False), "sign": ("1", 1, False, False),
 }
+# The ternary built-ins of SPEC-05 section 4 and TR-T1-4.
+DIGIT_BUILTINS = frozenset({"trit", "shl3", "rescale3", "rescale3_rem"})
+TERNARY_BUILTINS = DIGIT_BUILTINS | {"sign"}
+# The operators SPEC-05 TR-T1-2 and TR-T27-2 leave undefined on T1 and T27 (C2103, X-10).
+NOT_TERNARY_OPS = frozenset({"<<", "<<%", ">>", "&", "|", "^", "~"})
 # The scalar built-ins defined on fixed point (SPEC-01 IM-60 to IM-67), and those on fixed point only.
 Q_BUILTINS = frozenset({"abs", "min", "max", "mul", "div", "mul_wrap", "mul_sat", "sqrt"})
 Q_ONLY_BUILTINS = frozenset({"mul", "div", "mul_wrap", "mul_sat", "sqrt"})
@@ -613,6 +624,9 @@ class Checker:
             elem = ALLOC_ERROR
         else:
             error("C3006", ref.pos, "unknown type `%s`" % ref.name)
+        if self.ctx == "kernel" and is_ternary(elem):
+            raise Refused("a %s place in a kernel body: kernels take T1 and T27 from box 20 (OQ-474; SPEC-05 9.5)"
+                          % elem, ref.pos)
         if ref.shape is None:
             return elem
         return self.shape_type(elem, ref.dims or [ref.shape], where, ref)
@@ -1180,6 +1194,11 @@ class Checker:
             for p in k.params:
                 at = getattr(p, "start", p.pos)
                 t = self.resolve_type(p.type, "kparam")
+                if is_ternary(t.elem if isinstance(t, ArrayType) else t):
+                    # No kernel takes T1 or T27 until box 20; cintc gives C9102 (OQ-474, TS-Q4 A;
+                    # SPEC-05 9.5, TR-IMPL-1).
+                    raise Refused("a kernel parameter of type %s: kernels take T1 and T27 from box 20 (OQ-474; "
+                                  "SPEC-05 9.5)" % type_name(t), at)
                 if isinstance(t, ArrayType):
                     if not is_num(t.elem):
                         error("C5028", at, "a kernel array parameter has an integer element type, not %s "
@@ -1542,9 +1561,17 @@ class Checker:
                 error("C2103", e.start, "`%s` is not defined on the fixed-point type %s (SPEC-01 IM-60, IM-66)" % (op, t))
             return
         self.require_int(t, e)
+        if is_ternary(t) and op in NOT_TERNARY_OPS:
+            error("C2103", e.start, "`%s` is not defined on %s; use `shl3` and `rescale3` (SPEC-05 TR-T1-2, "
+                  "TR-T27-2)" % (op, t))
 
     def infer(self, e):
         t = getattr(self, "_infer_" + type(e).__name__)(e)
+        if self.ctx == "kernel" and is_ternary(t):
+            # No kernel computes with T1 or T27 until box 20; cintc gives C9102 (OQ-474, TS-Q4 A;
+            # SPEC-05 9.5, TR-IMPL-1).
+            raise Refused("a %s value in a kernel body: kernels take T1 and T27 from box 20 (OQ-474; SPEC-05 9.5)"
+                          % t, e.start)
         if isinstance(t, ErrorUnion) and not getattr(e, "_consumed", False):
             # SPEC-04 LS-95: `try`, `catch` and `_ =` consume an error union, and nothing else does.
             error("C2040", e.start, "the error union %s is not consumed by `try`, `catch` or `_ =` (SPEC-04 LS-95)"
@@ -1723,7 +1750,7 @@ class Checker:
         error("C3007", e.start, "the type name `%s` is not a value" % e.name)
 
     def _infer_TypeProp(self, e):
-        if e.type_name in INT_TYPES and e.prop in ("min", "max"):
+        if e.type_name in INT_TYPES and e.prop in ("min", "max") and not is_ternary(e.type_name):
             e.ty = e.type_name
             return e.ty
         if Q_SPELLING.match(e.type_name):
@@ -1771,6 +1798,8 @@ class Checker:
             return None
         if not (is_q(t) and e.op == "-"):
             self.require_int(t, e.operand)
+        if is_ternary(t) and e.op not in ("-", "-%"):
+            self.require_op(e.op, t, e.operand)
         e.ty = t
         return t
 
@@ -1782,9 +1811,11 @@ class Checker:
                 self.settle(e.right, "I64")
             else:
                 self.require_int(tk, e.right)
+            if tk is not None and is_ternary(tk):
+                self.require_op(e.op, tk, e.right)
             if tl is None:
                 return None
-            self.require_int(tl, e.left)
+            self.require_op(e.op, tl, e.left)
             e.ty = tl
             return tl
         tl = self.infer(e.left)
@@ -1916,6 +1947,11 @@ class Checker:
                           "whether error sets convert (ref/OPEN.md REF-OQ-44)", e.start)
         if src == BOOL and e.op != "as":
             error("C2008", e.start, "Bool converts to integers only with `as`")
+        if (is_ternary(src) or is_ternary(target)) and (src == BOOL or is_q(src) or is_q(target)):
+            # SPEC-05 TR-T1-5 and TR-T27-3 convert between ternary and integer types only.
+            raise Refused("a conversion from %s to %s: SPEC-05 TR-T1-5 and TR-T27-3 give conversions between "
+                          "ternary and integer types only (ref/OPEN.md REF-OQ-51)" % (type_name(src), type_name(target)),
+                          e.start)
         e.src_type = src
         e.target_type = target
         if e.op == "as?":
@@ -2265,6 +2301,10 @@ class Checker:
         else:
             if not is_num(elem):
                 error("C2103", arrays[0].start, "`%s` is defined on integer elements, not on %s" % (name, type_name(elem)))
+            if is_ternary(elem) or is_ternary(target):
+                raise Refused("`%s` on %s: SPEC-05 defines the operator families, conversions, `sign` and the digit "
+                              "operations on ternary values, and no clause gives this built-in (ref/OPEN.md REF-OQ-51)"
+                              % (name, elem if is_ternary(elem) else target), e.start)
             result = target or elem
             if target is not None and is_q(elem) != is_q(target):
                 raise Refused("`%s` of %s elements into %s: SPEC-02 R-4 and SPEC-01 IM-87 give no rule between an "
@@ -2332,6 +2372,10 @@ class Checker:
         if not isinstance(t, ArrayType):
             error("C2103", first.start, "`equal` needs an array or a view, found %s"
                   % (type_name(t) if t is not None else "a literal"))
+        if is_ternary(t.elem):
+            raise Refused("`equal` on %s: SPEC-05 defines the operator families, conversions, `sign` and the digit "
+                          "operations on ternary values, and no clause gives this built-in (ref/OPEN.md REF-OQ-51)"
+                          % t.elem, e.start)
         if not (is_num(t.elem) or t.elem == BOOL):
             error("C2103", first.start, "`equal` is defined on integer, fixed-point and Bool elements, not on %s"
                   % type_name(t.elem))
@@ -2735,7 +2779,7 @@ class Checker:
             mode = ma.name
         values = [a.value for a in args]
         count = None
-        if e.callee in ("rotl", "rotr", "rshr"):
+        if e.callee in ("rotl", "rotr", "rshr") or e.callee in DIGIT_BUILTINS:
             count = values.pop()
             tk = self.infer(count)
             if tk is None:
@@ -2822,6 +2866,9 @@ class Checker:
                   % e.callee)
         elif not is_int_type(op_t):
             error("C2103", e.start, "`%s` needs integer arguments" % e.callee)
+        elif is_ternary(op_t):
+            raise Refused("`%s` on %s: no clause gives the result forms of SPEC-01 IM-28 on ternary values "
+                          "(ref/OPEN.md REF-OQ-51)" % (e.callee, op_t), e.start)
         e.kind = "result"
         e.op = RESULT_BUILTINS[e.callee]
         e.values = values
@@ -2831,6 +2878,12 @@ class Checker:
         return e.ty
 
     def _builtin_result(self, e, op_t):
+        if e.callee in TERNARY_BUILTINS:
+            return self._ternary_result(e, op_t)
+        if is_ternary(op_t):
+            raise Refused("`%s` on %s: SPEC-05 defines the operator families, conversions, `sign` and the digit "
+                          "operations on ternary values, and no clause gives this built-in (ref/OPEN.md REF-OQ-51)"
+                          % (e.callee, op_t), e.start)
         if e.callee in LANEQ_PRELUDE:
             # SPEC-01 IM-190, IM-192: integers and fixed point of 8 to 64 bits, result `T`.
             width = fixed.q_type(op_t).width if is_q(op_t) else int_type(op_t).width if is_int_type(op_t) else 0
@@ -2868,6 +2921,20 @@ class Checker:
         e.ty = {"T": op_t, "U": "U%d" % t.width, "W": "%s%d" % ("I" if t.signed else "U", 2 * t.width), "R": e.target}[kind]
         return e.ty
 
+    def _ternary_result(self, e, op_t):
+        """`sign(x)` (SPEC-05 TR-T1-4) and the digit operations of SPEC-05 section 4 on `x` of an
+        I-type, a U-type or `T27`; `rescale3_rem` on signed types and `T27` (TR-DIG-5). Any
+        other operand type is C2103 (X-10). `trit` and `sign` return `T1`."""
+        if not is_int_type(op_t) or op_t == "T1":
+            error("C2103", e.start, "`%s` is defined on I-types, U-types and T27, not on %s (SPEC-05 %s)"
+                  % (e.callee, type_name(op_t), "TR-T1-4" if e.callee == "sign" else "section 4"))
+        if e.callee == "rescale3_rem" and not int_type(op_t).signed:
+            error("C2103", e.start, "`rescale3_rem` is defined on signed types and T27, not on %s: the deleted part "
+                  "may be negative (SPEC-05 TR-DIG-5)" % op_t)
+        e.operand_type = op_t
+        e.ty = "T1" if e.callee in ("trit", "sign") else op_t
+        return e.ty
+
     # -- settling untyped expressions ----------------------------------------------------
     def settle_rule4(self, e, t):
         """Settle `e` from the other operand of a binary operator (SPEC-01 IM-21 rule 4).
@@ -2878,9 +2945,14 @@ class Checker:
         operand that passes its context to such a shift therefore settles to I64
         (rule 6), and an operand of another type is C2001 (`I8 + I64`).
         """
-        if _untyped_shift(e) is not None:
+        u = _untyped_shift(e)
+        if u is not None:
             self.settle(e, "I64")
             if t != "I64":
+                if isinstance(u, P.Call):
+                    error("C2001", e.start, "expected %s, found I64: the `x` of `%s` takes the type of the call's "
+                          "context by SPEC-01 IM-21 rules 1 to 3, never from the other operand, and is I64 here "
+                          "(SPEC-05 TR-DIG-0)" % (type_name(t), u.callee))
                 error("C2001", e.start, "expected %s, found I64: the left operand of a literal-only shift is "
                       "typed I64 here, never by the other operand (SPEC-04 LS-57)" % type_name(t))
             return
@@ -2905,13 +2977,12 @@ class Checker:
         elif isinstance(e, P.Unary):
             if not (is_q(t) and e.op == "-"):
                 self.require_int(t, e)
+            if is_ternary(t) and e.op not in ("-", "-%"):
+                self.require_op(e.op, t, e)
             self.settle(e.operand, t)
             e.ty = t
         elif isinstance(e, P.Binary):
-            if e.op in SHIFTS:
-                self.require_int(t, e)
-            else:
-                self.require_op(e.op, t, e)
+            self.require_op(e.op, t, e)
             self.settle(e.left, t)
             if e.op not in SHIFTS:
                 self.settle(e.right, t)
@@ -3350,6 +3421,10 @@ class Checker:
                 fmt.check(spec, et, h.conv, h.lanes)
             except fmt.SpecError as x:
                 error(x.code, h.pos, x.message)
+            if is_ternary(et) and (h.conv is not None or (spec is not None and spec.kind not in (None, "d", "t"))):
+                # SPEC-05 TR-FMT-1 and TR-FMT-2 give decimal and `t`; a ternary value has no bits.
+                raise Refused("printing a %s value other than in decimal or with `t`: SPEC-05 TR-FMT-1 and TR-FMT-2 "
+                              "give no other form (ref/OPEN.md REF-OQ-51)" % et, h.pos)
             if spec is not None and spec.width is not None and spec.width >= 1 << 63:
                 raise Refused("a format width of 2^63 or more does not fit I64, and its text passes the 1 GiB "
                               "of a print statement (rt/OPEN.md RT-OQ-23): cint_ref does not implement it", h.pos)
@@ -3655,7 +3730,10 @@ def children(e):
 
 
 def _untyped_shift(e):
-    """The first literal-only shift that an untyped expression `e` passes its context type to."""
+    """The first literal-only shift, or digit operation of SPEC-05 section 4 with an untyped
+    `x` (TR-DIG-0), that an untyped expression `e` passes its context type to."""
+    if isinstance(e, P.Call) and getattr(e, "kind", None) == "builtin" and e.callee in DIGIT_BUILTINS:
+        return e
     if isinstance(e, P.Binary):
         if e.op in SHIFTS:
             return e

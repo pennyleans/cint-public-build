@@ -44,6 +44,8 @@ class CintLint(unittest.TestCase):
             "rt/cint_wide.h": "\n",
             "rt/cint_fixed.c": "\n",
             "rt/cint_fixed.h": "\n",
+            "rt/cint_ternary.c": "\n",
+            "rt/cint_ternary.h": "\n",
             "seed/scan.c": "int v = 10ULL;\n",
             "harness/cint_harness.c": "char c = '.';\n",
             "cli/cint_main.c": "int main(void) { return 0; }\n",
@@ -186,6 +188,16 @@ class CintLint(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("WARN size cint_fixed", out)
         self.assertRefused("rt/cint_fixed.h", "\n" * 701, "FAIL size cint_fixed")
+
+    def test_ternary_runtime_has_its_own_row(self):
+        # SPEC-09 edition 61 (unit TS card TS-3, rt/OPEN.md RT-OQ-84): T1 and T27, target 1,000, ceiling 1,300.
+        self.write("rt/cint_ternary.c", "\n" * 300)
+        self.write("rt/cint_ternary.h", "\n" * 700)
+        code, out = self.run_lint()
+        self.assertEqual(code, 0, out)
+        self.assertIn("PASS size cint_ternary (rt/cint_ternary.c, rt/cint_ternary.h): 1,000 lines (target 1,000, "
+                      "ceiling 1,300)", out)
+        self.assertRefused("rt/cint_ternary.c", "\n" * 601, "FAIL size cint_ternary")
 
     def test_host_header_has_its_own_row(self):
         # Decision 2026-10-08 on OQ-229: rt/cint_rt_host.h, outside the cint_rt.h row.

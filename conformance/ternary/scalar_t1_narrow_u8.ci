@@ -1,0 +1,15 @@
+// case: ternary/scalar_t1_narrow_u8
+// clause: SPEC-05 TR-T1-5, TR-T27-6 (`t as U8` faults E_NARROW when t is -1)
+// subset: cint-core-1 (ternary scalars)
+// entry: run; args: none
+// spec outcome: fault E_NARROW at the `as`, operation as.checked.t1.u8, operand T1 -1, exact -1, limit U8 0
+// Unit TS, card TS-1 (docs/design/notes/2026-11-30-t27-scalar-unit.md).
+
+U8 widen(T1 t) {
+    return t as U8;
+}
+
+export I64 run() {
+    U8 r = widen(-1);
+    return r as I64;
+}

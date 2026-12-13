@@ -66,6 +66,7 @@
 #include "cint_state_internal.h"
 #define CINT_MEM_STATE 1  /* a context's arenas and pools (rt/cint_mem.h) */
 #include "cint_mem.h"
+#include "cint_ternary.h"  /* T1 and T27 carriers (SPEC-05 TR-VAL-2) */
 
 #if defined(_WIN32)
 #include <fcntl.h>
@@ -126,13 +127,15 @@ static uint32_t le32(const uint8_t *p)
     return (uint32_t)p[0] | (uint32_t)p[1] << 8u | (uint32_t)p[2] << 16u | (uint32_t)p[3] << 24u;
 }
 
-/* Bool, or I8 to U64: the bytes of the value; 0 for any other tag. */
+/* Bool, I8 to U64, or T1 and T27 (their carriers, an I8 and an I64; SPEC-05 TR-T1-6,
+ * TR-T27-4, SER-03): the bytes of the value; 0 for any other tag. */
 uint32_t cint_state_width_of(uint32_t tag)
 {
     if (tag == CINT_TAG_BOOL) {
         return 1u;
     }
-    if ((tag >= CINT_TAG_I8 && tag <= CINT_TAG_I64) || (tag >= CINT_TAG_U8 && tag <= CINT_TAG_U64)) {
+    if ((tag >= CINT_TAG_I8 && tag <= CINT_TAG_I64) || (tag >= CINT_TAG_U8 && tag <= CINT_TAG_U64) ||
+        tag == CINT_TAG_T1 || tag == CINT_TAG_T27) {
         return cint_rt_tag_width(tag) / 8u;
     }
     return 0u;
@@ -146,6 +149,22 @@ static uint32_t value_width(uint32_t tag)
 {
     return (tag >= 0x15u && tag <= 0x18u) || (tag >= 0x25u && tag <= 0x27u) ? cint_rt_tag_width(tag) / 8u
                                                                               : cint_state_width_of(tag);
+}
+
+/* Whether the payload at p of a value of type tag is refused: a Bool byte above 1, or a T1 or T27
+ * carrier outside its range (SPEC-05 TR-VAL-2: a checkpoint restore refuses it). */
+static bool payload_bad(uint32_t tag, const uint8_t *p)
+{
+    uint64_t bits = 0u;
+    uint32_t n = cint_state_width_of(tag);
+    if (tag == CINT_TAG_BOOL) {
+        return p[0] > 1u;
+    }
+    if ((tag & 0xf0u) != 0x40u) {
+        return false;
+    }
+    for (uint32_t i = n; i > 0u; i--) bits = bits << 8u | p[i - 1u];
+    return !cint_rt_carrier_ok(tag, (uint64_t)cint_rt_sext(bits, n * 8u));
 }
 
 bool cint_state_utf8_ok(const uint8_t *s, size_t n)
@@ -302,7 +321,7 @@ void cint_state_rd_value(cint_state_rd *r, cint_tvalue *v, bool scalar)
         }
     } else if ((scalar ? cint_state_width_of(tag) : value_width(tag)) != 0u) {
         const uint8_t *p = cint_state_rd_take(r, value_width(tag));
-        if (p != NULL && tag == CINT_TAG_BOOL && p[0] > 1u) {
+        if (p != NULL && payload_bad(tag, p)) {
             r->bad = true;
         }
     } else {
@@ -586,7 +605,7 @@ static bool ty_get(const ty_plan *p, const ty_part *x, const uint8_t **in, uint8
             }
             continue;
         }
-        if ((x->tag == CINT_TAG_BOOL && v[0] > 1u) || (x->tag == CINT_TAG_HANDLE && !handle_ok(v))) {
+        if (payload_bad(x->tag, v) || (x->tag == CINT_TAG_HANDLE && !handle_ok(v))) {
             return false;
         }
         memcpy(at, v, n);
@@ -611,7 +630,7 @@ static bool ty_ok(const ty_plan *p, const ty_part *x, const uint8_t **in)
             }
             continue;
         }
-        if ((x->tag == CINT_TAG_BOOL && (*in)[0] > 1u) || (x->tag == CINT_TAG_HANDLE && !handle_ok(*in))) {
+        if (payload_bad(x->tag, *in) || (x->tag == CINT_TAG_HANDLE && !handle_ok(*in))) {
             return false;
         }
         *in += global_width(x->tag);
@@ -702,8 +721,8 @@ static void rd_global(cint_state_rd *r, cint_tvalue *v, const uint8_t **elements
         memcpy(v->bytes, r->p + start, r->at - start);
     }
     *elements = !r->bad && n <= (uint64_t)(r->n - r->at) / w ? cint_state_rd_take(r, n * w) : NULL;
-    for (uint64_t i = 0u; *elements != NULL && tag == CINT_TAG_BOOL && i < n; i++) {
-        r->bad = r->bad || (*elements)[i] > 1u;
+    for (uint64_t i = 0u; *elements != NULL && (tag == CINT_TAG_BOOL || (tag & 0xf0u) == 0x40u) && i < n; i++) {
+        r->bad = r->bad || payload_bad(tag, *elements + i * w);
     }
     r->bad = r->bad || *elements == NULL;
     *count = n;

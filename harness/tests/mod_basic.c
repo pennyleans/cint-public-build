@@ -12,6 +12,7 @@
  *   7  export I64 deep(I64 n) { if (n <= 0) { return 0; } return 1 + deep(n - 1); }
  *   8  export I64 mix(I8 a, U16 b, I32 c, U64 d) { return a + (b as I64) + c; }
  *   9  export U64 id_u64(U64 x) { return x; }
+ *  10  export T27 id_t27(T27 x) { return x; }
  *
  * and module 1, harness/lib.ci, which the harness reaches from a case list:
  *
@@ -261,8 +262,37 @@ static cint_status entry_twice(cint_ctx *ctx, int64_t fuel, int64_t depth, const
     return cint_rt_entry_end(ctx);
 }
 
+/* A T27 entry (SPEC-05 TR-T27-4): the harness refuses an argument outside -M..M before the
+ * call (TR27-10), and writes the value in format 7 only (CONF-11 rule 16). */
+static const uint32_t sig_id_t27[3] = {CINT_TAG_T27, 1u, CINT_TAG_T27};
+static cint_status entry_id_t27(cint_ctx *ctx, int64_t fuel, int64_t depth, const uint64_t *args,
+                                uint64_t *result)
+{
+    uint64_t x = args[0];
+    cint_status st = cint_rt_entry_begin(ctx, site(1u), fuel, depth);
+    if (st != CINT_OK) {
+        return st;
+    }
+    *result = x;
+    return cint_rt_entry_end(ctx);
+}
+
+/* A T27 entry that returns M + 1, a carrier outside T27: a contract breach, as bad_ret's. */
+static const uint32_t sig_bad_t27[2] = {CINT_TAG_T27, 0u};
+static cint_status entry_bad_t27(cint_ctx *ctx, int64_t fuel, int64_t depth, const uint64_t *args,
+                                 uint64_t *result)
+{
+    cint_status st = cint_rt_entry_begin(ctx, site(1u), fuel, depth);
+    (void)args;
+    if (st != CINT_OK) {
+        return st;
+    }
+    *result = UINT64_C(3812798742494);
+    return cint_rt_entry_end(ctx);
+}
+
 /* Module order, then declaration order (X-2). */
-static const cint_observer_entry entries[12] = {
+static const cint_observer_entry entries[14] = {
     {0u, 1u, "f", sig_f, entry_f},
     {0u, 3u, "add", sig_add, entry_add},
     {0u, 4u, "neg8", sig_neg8, entry_neg8},
@@ -274,7 +304,9 @@ static const cint_observer_entry entries[12] = {
     {0u, 6u, "id_u64", sig_id_u64, entry_id_u64},
     {0u, 5u, "seven", NULL, entry_seven},
     {0u, 7u, "bad_ret", sig_bad_ret, entry_bad_ret},
+    {0u, 6u, "id_t27", sig_id_t27, entry_id_t27},
+    {0u, 7u, "bad_t27", sig_bad_t27, entry_bad_t27},
     {1u, 5u, "twice", sig_twice, entry_twice},
 };
-FIXTURE_EXPORT const cint_observer cint_observer_desc = {12u, 0u, &program, entries};
+FIXTURE_EXPORT const cint_observer cint_observer_desc = {14u, 0u, &program, entries};
 FIXTURE_EXPORT const uint32_t cint_program_abi = CINT_ABI_VERSION;

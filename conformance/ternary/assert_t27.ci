@@ -1,0 +1,13 @@
+// case: ternary/assert_t27
+// clause: SPEC-04 LS-191; SPEC-01 IM-134 (a failed comparison of T27 values faults E_ASSERT with both operands)
+// subset: cint-core-1 (ternary scalars)
+// entry: run; args: none
+// spec outcome: fault E_ASSERT at 11:12 (the comparison), operation assert.checked.bool, operands T27 -5 and T27 0
+// Unit TS, card TS-5.
+
+export I64 run() {
+    T27 x = 1;
+    x = x - 6;
+    assert(x == 0);
+    return 0;
+}

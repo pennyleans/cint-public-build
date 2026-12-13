@@ -27,7 +27,8 @@ existing file. Format 3 (BX12-21) is for a case whose entry returns an error,
 which no earlier format can write (CONF-11 rule 12); format 4 (box 09 ruling R9)
 is for a case whose fault is raised by a kernel dispatch; format 5 (box 15
 ruling BX15-03) is for a case that writes a `U128` to `U512` or fixed-point value
-(rule 14).
+(rule 14); format 7 (unit TS) is for a case that writes a `T1` or `T27` value
+(rule 16). Format 6 is the float lane's.
 
 A `boot/` refusal case with a `seed outcome` header line is a program of
 `cint-core-1` that the seed must refuse (SPEC-09 BOOT-01, SEED-06). Its
@@ -169,13 +170,13 @@ def seed_expect(text, h, case_id):
 
 
 def expect_format(path):
-    """The CONF-11 format of an existing `.expect` file: 2 to 5 when its third line is
-    `format 2` to `format 5`, else 1; None when the file does not exist."""
+    """The CONF-11 format of an existing `.expect` file: 2 to 5 or 7 when its third line is
+    `format 2` to `format 5` or `format 7`, else 1; None when the file does not exist."""
     if not os.path.exists(path):
         return None
     with open(path, "rb") as fh:
         lines = fh.read().split(b"\n", 3)
-    if len(lines) > 3 and lines[2] in (b"format 2", b"format 3", b"format 4", b"format 5"):
+    if len(lines) > 3 and lines[2] in (b"format 2", b"format 3", b"format 4", b"format 5", b"format 7"):
         return int(lines[2][len(b"format "):])
     return 1
 
@@ -208,7 +209,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("cases", nargs="*")
     ap.add_argument("--check", action="store_true")
-    ap.add_argument("--format", type=int, choices=(1, 2, 3, 4, 5), default=1,
+    ap.add_argument("--format", type=int, choices=(1, 2, 3, 4, 5, 7), default=1,
                     help="the .expect format of a case that has no file yet (CONF-11)")
     ns = ap.parse_args(argv)
     paths = ns.cases or sorted(p for c in CATEGORIES for p in glob.glob(os.path.join(CONFORMANCE, c, "*.ci")))

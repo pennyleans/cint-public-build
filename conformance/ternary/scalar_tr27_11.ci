@@ -1,0 +1,15 @@
+// case: ternary/scalar_tr27_11
+// clause: SPEC-05 TR-T27-2, X-10 (`<<` is not defined on T27; a compile error, not a fault)
+// subset: cint-core-1 (ternary scalars)
+// entry: run; args: none
+// spec outcome: compile error C2103 at the `<<`'s left operand
+// SPEC-05 12.2 fixture TR27-11. Unit TS, card TS-1 (docs/design/notes/2026-11-30-t27-scalar-unit.md).
+
+T27 shift(T27 x) {
+    return x << 1;
+}
+
+export I64 run() {
+    T27 r = shift(1);
+    return r as I64;
+}

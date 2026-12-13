@@ -26,7 +26,7 @@
 
 /* The tool version and runtime contract a receipt's identity and `cint --version` name. From the next tag,
  * the commit a tag cint-v<x.y.z> names sets TOOL_VERSION to <x.y.z> (decision 2026-11-02, OQ-324 B). */
-#define TOOL_VERSION "0.2.20"
+#define TOOL_VERSION "0.3.0"
 #define RUNTIME_CONTRACT "cint-rt-3"
 
 /* Byte buffers and canonical JSON (SPEC-09 RCPT-02, SPEC-04 LS-289). */
@@ -60,7 +60,7 @@ typedef struct cli_module {
 const char *module_key(const cli_module *m, char *buf, size_t n);
 
 /* The most runtime_source rows a toolchain file may have; the receipt's runtime identity names every one. */
-#define CLI_MAX_RT 32u
+#define CLI_MAX_RT 40u
 
 typedef struct toolchain {
     char *leg, *cc, *cc_version, *include, *runtime_object, *host, *compiler_sources, *executable_sha256;

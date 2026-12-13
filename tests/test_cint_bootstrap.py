@@ -5,6 +5,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -163,6 +164,18 @@ class Bootstrap(unittest.TestCase):
                 with self.subTest(out=out), self.assertRaises(ValueError):
                     boot.validate_output_root(root, out)
             boot.validate_output_root(root, pathlib.Path(temp) / "build")
+
+    def test_bootstrap_gives_the_checkout_runtime_root_back(self):
+        # cint_python.py bootstraps in process, then digests rt/ under the checkout.
+        rt = boot.cc.RT
+        with tempfile.TemporaryDirectory() as temp, \
+                mock.patch.object(boot, "snapshot_inputs", return_value={"compiler": [], "runtime": []}), \
+                mock.patch.object(boot, "compiler_closure", return_value=[]), \
+                mock.patch.object(boot, "LoggedToolchain") as toolchain:
+            toolchain.return_value.compile.side_effect = boot.cc.BuildError("stop")
+            with self.assertRaises(boot.cc.BuildError):
+                boot.bootstrap("gcc", pathlib.Path(temp) / "boot")
+        self.assertEqual(boot.cc.RT, rt)
 
 
 if __name__ == "__main__":

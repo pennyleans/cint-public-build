@@ -1,0 +1,100 @@
+// case: ternary/scalar_storage
+// clause: SPEC-05 TR-IMPL-1 items 1 and 2 (OQ-473 A: T1 and T27 as locals, parameters, results, struct fields, module-level variables, error-union payloads, unpacked arrays and views)
+// subset: cint-core-1 (ternary scalars, module-level variables, arrays and views, error unions, print statements)
+// entry: run; args: none
+// spec outcome: value I64 0; 5 output lines; state.global lines for `total` (T27 -8) and `last` (T1 -1)
+// Each place a ternary value may live in cint-core-1 under ruling OQ-473 A, written and read back: a struct of a
+// T27 and a T1 field, a T27[5] array summed through an `in T27[_]` view, a T1[27] array filled through an
+// `inout T1[_]` view with the balanced digits of a T27 value and summed back, a `switch` over a T1 value, and an
+// `ArithError!T27` result through `try`. The return value counts the results that differ from the values the
+// program restates.
+// Unit TS, card TS-1 (docs/design/notes/2026-11-30-t27-scalar-unit.md).
+
+I64 miss(I64 got, I64 want) {
+    if (got == want) {
+        return 0;
+    }
+    return 1;
+}
+
+struct Cell {
+    T27 v;
+    T1 s;
+}
+
+T27 total = 0;
+T1 last = 0;
+
+T27 total_of(in T27[_] xs) {
+    T27 acc = 0;
+    for k in 0..len(xs) {
+        acc = acc + xs[k];
+    }
+    return acc;
+}
+
+void digits(inout T1[_] ts, T27 x) {
+    for i in 0..len(ts) {
+        ts[i] = trit(x, i);
+    }
+}
+
+T27 value(in T1[_] ts) {
+    T27 acc = 0;
+    T27 place = 1;
+    for i in 0..len(ts) {
+        acc = acc + place * (ts[i] as T27);
+        if (i < 26) {
+            place = place * 3;
+        }
+    }
+    return acc;
+}
+
+I64 name(T1 t) {
+    I64 r = 9;
+    switch (t) {
+        case -1:
+            r = 100;
+        case 0:
+            r = 200;
+        case 1:
+            r = 300;
+    }
+    return r;
+}
+
+ArithError!T27 halve(I64 y) {
+    T27 v = try (y as? T27);
+    return v / 2;
+}
+
+Cell make(T27 v) {
+    return Cell(v, sign(v));
+}
+
+export I64 run() {
+    I64 bad = 0;
+    Cell c = make(-1_000_000_007);
+    "struct {c.v} {c.s}\n";
+    bad += miss(c.v as I64, -1_000_000_007) + miss(c.s as I64, -1);
+    T27[5] xs = [1, -2, 3, -4, -6];
+    total = total_of(xs);
+    last = sign(total);
+    "module {total} {last}\n";
+    bad += miss(total as I64, -8) + miss(last as I64, -1);
+    T1[27] ts;
+    T27 w = 0tPN0PN0PN0PN0PN0PN0PN0PN0PN0;
+    digits(ts, w);
+    T27 back = value(ts);
+    "array {ts[0]} {ts[1]} {ts[2]} {ts[26]} {w} {back}\n";
+    bad += miss(ts[0] as I64, 0) + miss(ts[1] as I64, -1) + miss(ts[2] as I64, 1) + miss(ts[26] as I64, 1) + miss((back - w) as I64, 0);
+    I64 n = name(ts[0]) + name(ts[1]) + name(ts[26]);
+    "switch {n}\n";
+    bad += miss(n, 600);
+    T27 h = halve(-9) catch 0;
+    T27 f = halve(3_812_798_742_494) catch 7;
+    "union {h} {f}\n";
+    bad += miss(h as I64, -5) + miss(f as I64, 7);
+    return bad;
+}

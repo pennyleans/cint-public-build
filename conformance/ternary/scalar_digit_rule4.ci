@@ -1,0 +1,15 @@
+// case: ternary/scalar_digit_rule4
+// clause: SPEC-05 TR-DIG-0; SPEC-01 IM-21 (the literal `x` of `shl3` takes the context type by rules 1 to 3 only, so here it is I64)
+// subset: cint-core-1 (ternary scalars)
+// entry: run; args: none
+// spec outcome: compile error C2001 at the call `shl3(1, 2)`, typed I64, beside a T27 operand
+// Unit TS, card TS-1 (docs/design/notes/2026-11-30-t27-scalar-unit.md).
+
+T27 bump(T27 a) {
+    return a + shl3(1, 2);
+}
+
+export I64 run() {
+    T27 r = bump(1);
+    return r as I64;
+}

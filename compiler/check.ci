@@ -257,7 +257,8 @@ I64 first_value(in parse.Node[_] nodes, in resolve.Sem[_] sem, I64 x) {
 I64 typed_values(in resolve.Sem[_] sem, I64 x) {
     I64 id = sem[x].lit_at;
     I64 n = fold.builtin_values(id);
-    if (id == fold.BI_ROTL || id == fold.BI_ROTR || id == fold.BI_SHL_RESULT || id == fold.BI_RSHR) {
+    if (id == fold.BI_ROTL || id == fold.BI_ROTR || id == fold.BI_SHL_RESULT || id == fold.BI_RSHR ||
+            fold.builtin_digit(id)) {
         n -= 1;
     }
     return n;
@@ -485,7 +486,8 @@ Bool unsupported[n, q, r](in U8[n] src, in scan.Token[_] toks, in parse.Node[_] 
                 // and `epsilon` (box 15 unit 4e).
                 return false;
             }
-            return resolve.int_class(toks[tok].aux & 255) == 0 ||
+            // T1 and T27 have no `min` or `max` property; `cint_ref` refuses one (REF-OQ-51).
+            return resolve.int_class(toks[tok].aux & 255) == 0 || fold.ty_ternary(resolve.int_class(toks[tok].aux & 255)) ||
                 !(spells(src, toks, p, "min") || spells(src, toks, p, "max"));
         case parse.N_TYPE:
             if (resolve.mem_node(toks, nodes, x)) {
@@ -1150,6 +1152,10 @@ Bool untyped_shift[s](in parse.Node[_] nodes, in resolve.Sem[_] sem, inout parse
         } else if (k == parse.N_COND) {
             more0 = nodes[e].b as I64;
             more1 = nodes[e].c as I64;
+        } else if (is_builtin(nodes, sem, e) && fold.builtin_digit(sem[e].lit_at)) {
+            // A digit operation's `x` takes the call's context by rules 1 to 3 only (SPEC-05
+            // TR-DIG-0; `cint_ref` _untyped_shift).
+            return true;
         } else if (is_builtin(nodes, sem, e)) {
             sp = push_values(nodes, sem, wk, cs[0].cap, sp, e);
         }
@@ -1186,6 +1192,17 @@ I64 push_values(in parse.Node[_] nodes, in resolve.Sem[_] sem, inout parse.Frame
 // the wrapping and saturating `+`, `-` and `*` (SPEC-01 IM-60 to IM-62, IM-65; `%` is not
 // defined, IM-66, nor a shift or a bitwise operator).
 Bool op_on(I32 op, I64 t) {
+    if (fold.ty_ternary(t)) {
+        // SPEC-05 TR-T1-2, TR-T27-2 and X-10: no shift or bitwise operator (`cint_ref`
+        // NOT_TERNARY_OPS).
+        switch (op) {
+            case scan.OP_SHL, scan.OP_SHR, scan.OP_SHL_WRAP, scan.OP_BAND, scan.OP_BOR, scan.OP_BXOR, scan.OP_TILDE,
+                    scan.OP_SHL_ASSIGN, scan.OP_SHR_ASSIGN, scan.OP_SHL_WRAP_ASSIGN, scan.OP_BAND_ASSIGN,
+                    scan.OP_BOR_ASSIGN, scan.OP_BXOR_ASSIGN:
+                return false;
+            default: return true;
+        }
+    }
     if (resolve.is_int(t)) {
         return true;
     }
@@ -1208,6 +1225,19 @@ Bool op_on(I32 op, I64 t) {
 // operand type that is neither, for a rotation of a signed type, and for a lane Q operation
 // on a type wider than 64 bits (SPEC-01 IM-190, IM-192).
 I64 builtin_on(I64 id, I64 t) {
+    if (fold.builtin_ternary(id)) {
+        // `sign` and the digit operations (`cint_ref` _ternary_result): on I-types, U-types and
+        // T27; `rescale3_rem` on signed types and T27 (SPEC-05 TR-T1-4, section 4, TR-DIG-5).
+        if (!resolve.is_int(t) || t == fold.TY_T1 || (id == fold.BI_RESCALE3_REM && !fold.ty_signed(t))) {
+            return resolve.C_NO_OPERATOR;
+        }
+        return 0;
+    }
+    if (fold.ty_ternary(t)) {
+        // No other built-in is defined on T1 or T27; `cint_ref` refuses one (ref/OPEN.md
+        // REF-OQ-51).
+        return resolve.C_UNSUPPORTED;
+    }
     if (fold.builtin_lane(id) && (resolve.is_int(t) || fold.ty_q(t)) && fold.ty_width(t) > 64) {
         return resolve.C_NO_OPERATOR;
     }
@@ -1273,6 +1303,8 @@ Bool settle_check[s, r](in scan.Token[_] toks, in parse.Node[_] nodes, in resolv
         } else if (is_literal(nodes, e)) {
             code = literal_on(toks, nodes, sem, e, t);
         } else if (k == parse.N_UNARY && !resolve.is_int(t) && !(fold.ty_q(t) && op == scan.OP_SUB)) {
+            code = resolve.C_NO_OPERATOR;
+        } else if (k == parse.N_UNARY && fold.ty_ternary(t) && op != scan.OP_SUB && op != scan.OP_SUB_WRAP) {
             code = resolve.C_NO_OPERATOR;
         } else if (k == parse.N_BINARY && ((is_shift(op) && !resolve.is_int(t)) || !op_on(op, t))) {
             code = resolve.C_NO_OPERATOR;
@@ -1966,6 +1998,10 @@ void h_infer[s, r](in U8[_] src, in scan.Token[_] toks, in parse.Node[_] nodes, 
             } else if (t != resolve.TY_NONE && !resolve.is_int(t) && !(fold.ty_q(t) && nodes[x].op == scan.OP_SUB)) {
                 resolve.fail(toks, diag, rs, use_code(sem, a, resolve.C_NO_OPERATOR), first(nodes, a));
                 return;
+            } else if (fold.ty_ternary(t) && nodes[x].op != scan.OP_SUB && nodes[x].op != scan.OP_SUB_WRAP) {
+                // SPEC-05 TR-T1-2, TR-T27-2: `~` is not defined on T1 or T27.
+                resolve.fail(toks, diag, rs, resolve.C_NO_OPERATOR, first(nodes, a));
+                return;
             }
             sem[x].ty = t;
             if (is_const(sem, a)) {
@@ -1987,11 +2023,12 @@ void h_infer[s, r](in U8[_] src, in scan.Token[_] toks, in parse.Node[_] nodes, 
                         return;
                     }
                 }
-                if (tr != resolve.TY_NONE && !resolve.is_int(tr)) {
+                if (tr != resolve.TY_NONE && (!resolve.is_int(tr) || fold.ty_ternary(tr))) {
                     resolve.fail(toks, diag, rs, use_code(sem, b, resolve.C_NO_OPERATOR), first(nodes, b));
                     return;
                 }
-                if (tl != resolve.TY_NONE && !resolve.is_int(tl)) {
+                if (tl != resolve.TY_NONE && (!resolve.is_int(tl) || fold.ty_ternary(tl))) {
+                    // SPEC-05 X-10: a shift of T1 or T27 is C2103; `shl3` and `rescale3` scale.
                     resolve.fail(toks, diag, rs, use_code(sem, a, resolve.C_NO_OPERATOR), first(nodes, a));
                     return;
                 }
@@ -2173,6 +2210,11 @@ void h_infer[s, r](in U8[_] src, in scan.Token[_] toks, in parse.Node[_] nodes, 
             } else if (resolve.is_mem(src_ty)) {
                 // A handle, arena or pool converts to nothing: no clause gives the diagnostic
                 // (box 12; compiler/OPEN.md CINTC-OQ-15).
+                resolve.fail(toks, diag, rs, resolve.C_UNSUPPORTED, at);
+            } else if ((fold.ty_ternary(src_ty) || fold.ty_ternary(to)) &&
+                    (src_ty == fold.TY_BOOL || fold.ty_q(src_ty) || fold.ty_q(to))) {
+                // SPEC-05 TR-T1-5 and TR-T27-3 convert between ternary and integer types only;
+                // `cint_ref` refuses the others (ref/OPEN.md REF-OQ-51).
                 resolve.fail(toks, diag, rs, resolve.C_UNSUPPORTED, at);
             } else if ((fold.ty_limbs(src_ty) || fold.ty_limbs(to)) && (src_ty == fold.TY_BOOL ||
                     (nodes[x].op != parse.CONV_AS && nodes[x].op != scan.OP_AS_WRAP && nodes[x].op != scan.OP_AS_SAT))) {
@@ -2485,7 +2527,7 @@ void h_builtin[s, r](in U8[_] src, in scan.Token[_] toks, in parse.Node[_] nodes
         return;
     }
     // `rshr`'s count is inferred and settled as a rotation's (SPEC-04 LS-329).
-    Bool rot = id == fold.BI_ROTL || id == fold.BI_ROTR || id == fold.BI_RSHR;
+    Bool rot = id == fold.BI_ROTL || id == fold.BI_ROTR || id == fold.BI_RSHR || fold.builtin_digit(id);
     I64 nv = typed_values(sem, x);
     if (wk[f].d < 0) {
         I64 argc = 0;
@@ -2839,6 +2881,26 @@ void builtin_result[r](in scan.Token[_] toks, in parse.Node[_] nodes, inout reso
         inout limits.CompilerDiag[r] diag, inout resolve.RState[_] rs, I64 x, I64 t, I64 target) {
     I64 id = sem[x].lit_at;
     I64 at = first(nodes, x);
+    if (fold.builtin_ternary(id) || fold.ty_ternary(t)) {
+        // `sign` and the digit operations (`cint_ref` _ternary_result; SPEC-05 TR-T1-4, section
+        // 4): `trit` and `sign` are T1, the others of the type of x; a digit position of a wide
+        // type is outside this implementation, as a rotation's count is (rt/OPEN.md RT-OQ-52).
+        // Any other built-in on T1 or T27 is C9102 (builtin_on).
+        I64 code = builtin_on(id, t);
+        if (code == 0 && fold.builtin_digit(id) && fold.ty_wide(sem[builtin_value(nodes, sem, x, 1)].ty)) {
+            code = resolve.C_UNSUPPORTED;
+        }
+        if (code != 0) {
+            resolve.fail(toks, diag, rs, code, at);
+            return;
+        }
+        sem[x].opty = t;
+        sem[x].ty = t;
+        if (id == fold.BI_SIGN || id == fold.BI_TRIT) {
+            sem[x].ty = fold.TY_T1;
+        }
+        return;
+    }
     if (fold.builtin_result(id) && fold.ty_q(t)) {
         // On fixed point (SPEC-01 IM-188, SPEC-04 LS-145; OQ-273, OQ-278): `add_result` and
         // `sub_result` on the raw values, `mul_result` and `div_result` with the call's mode,
@@ -6003,7 +6065,7 @@ void h_eval[s, l, r, nw](in U8[_] src, in scan.Token[_] toks, in parse.Node[_] n
             }
             I64 oty = builtin_opty(sem, x);
             I64 kty = fold.TY_I64;
-            if (id == fold.BI_ROTL || id == fold.BI_ROTR || id == fold.BI_RSHR) {
+            if (id == fold.BI_ROTL || id == fold.BI_ROTR || id == fold.BI_RSHR || fold.builtin_digit(id)) {
                 kty = ety(sem, builtin_value(nodes, sem, x, 1));
             }
             U64 v0 = sem[builtin_value(nodes, sem, x, 0)].bits;
@@ -6949,6 +7011,12 @@ Bool format_ok[r](in U8[_] src, in parse.Node[_] nodes, inout limits.CompilerDia
         code = format_rule_q(sp, has);
     } else {
         code = format_rule(sp, has, et);
+        if (code == 0 && has && fold.ty_ternary(et) && sp[parse.FS_KIND] != 0 && sp[parse.FS_KIND] != 'd' &&
+                sp[parse.FS_KIND] != 't') {
+            // SPEC-05 TR-FMT-1 and TR-FMT-2 print a ternary value in decimal or with `t`; it has
+            // no bits, and `cint_ref` refuses another kind (REF-OQ-51).
+            code = resolve.C_UNSUPPORTED;
+        }
     }
     if (code == 0 && has && sp[parse.FS_WIDE] != 0) {
         code = resolve.C_UNSUPPORTED;
@@ -8047,6 +8115,11 @@ Bool kernel_param_ok(in scan.Token[_] toks, in parse.Node[_] nodes, in resolve.S
         inout limits.CompilerDiag[_] diag, inout resolve.RState[_] rs, I64 p) {
     I64 t = sem[p].ty;
     I64 at = nodes[p].start as I64;
+    if (fold.ty_ternary(t) || (resolve.is_array(t) && fold.ty_ternary(resolve.array_elem(t)))) {
+        // No kernel takes T1 or T27 until box 20 (OQ-474, TS-Q4 A; SPEC-05 9.5).
+        resolve.fail(toks, diag, rs, resolve.C_UNSUPPORTED, at);
+        return false;
+    }
     if (resolve.is_array(t)) {
         if (!resolve.is_num(resolve.array_elem(t))) {
             resolve.fail(toks, diag, rs, C_KERNEL_TYPE, at);

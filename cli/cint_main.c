@@ -342,6 +342,12 @@ static void rd_value(rd *r, fvalue *v, unsigned zmax)
                (tag >= 0x21u && tag <= 0x28u)) {
         const uint8_t *p = rd_take(r, tag == CINT_TAG_BOOL ? 1u : 1u << ((tag & 0x0Fu) - 1u));
         if (p != NULL && tag == CINT_TAG_BOOL && *p > 1u) r->bad = 1;
+    } else if (tag == 0x41u || tag == 0x42u) {   /* T1 and T27 (SPEC-05 TR-T27-6): an I8 and an I64 carrier */
+        const uint8_t *p = rd_take(r, tag == 0x41u ? 1u : 8u);
+        uint64_t bits = 0u, lim = tag == 0x41u ? 1u : UINT64_C(3812798742493);
+        for (unsigned i = 0u; p != NULL && i < (tag == 0x41u ? 1u : 8u); i++) bits |= (uint64_t)p[i] << (8u * i);
+        if (p != NULL && tag == 0x41u && (bits & 0x80u) != 0u) bits |= ~UINT64_C(0xff);
+        if (p != NULL && bits + lim > 2u * lim) r->bad = 1;
     } else if (tag == 0x31u) {   /* fixed point (IM-146 tag 31): the storage tag, f as U16, the raw integer */
         unsigned st = (unsigned)rd_u(r, 1), f = (unsigned)rd_u(r, 2);
         if (st < 0x11u || st > 0x15u || f >= 8u << ((st & 0x0Fu) - 1u)) r->bad = 1;
@@ -479,11 +485,14 @@ size_t value_text(const fvalue *v, char text[1700], int with_type)
         if (with_type) at = (size_t)snprintf(text, 1700, "Q%u.%u ", (unsigned)(8u * n) - f, f);
         memcpy(text + at, "raw ", 4u);
         at += 4u;
+    } else if (tag == 0x41u || tag == 0x42u) {   /* "T27 3812798742493": the decimal value of the carrier */
+        if (with_type) at = (size_t)snprintf(text, 1700, "%s ", tag == 0x41u ? "T1" : "T27");
     } else if (with_type) {
         int k = snprintf(text, 1700, "%c%u ", tag < 0x20u ? 'I' : 'U', 8u << ((tag & 15u) - 1u));
         at = (size_t)k;
     }
-    negative = n > 0u && (tag == CINT_TAG_Z || tag < 0x20u || tag == 0x31u) && (v->bytes[off + n - 1u] & 0x80u) != 0u;
+    negative = n > 0u && (tag == CINT_TAG_Z || tag < 0x20u || tag == 0x31u || tag == 0x41u || tag == 0x42u) &&
+               (v->bytes[off + n - 1u] & 0x80u) != 0u;
     memcpy(mag, v->bytes + off, n);
     for (unsigned i = 0, carry = 1u; negative && i < n; i++) {   /* the magnitude of a negative value */
         unsigned u = (unsigned)(uint8_t)~mag[i] + carry;

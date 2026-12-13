@@ -51,7 +51,7 @@ One run:
    is neither classified nor reported absent. A case with a program is
    selected by its program's name, and an anchor without a `cint-boot-1`
    form, which has none, by its own. --set NAME runs a conformance set
-   (`SETS`, for example t27-1, the cases of conformance/ternary/), selected
+   (`SETS`, for example t27-1, the 8 cases of conformance/ternary/ of t27 set 1), selected
    as --only selects them, against its own list; the receipt records the set
    in place of the stage.
 2. Build on this leg: `cint-seed` (seed/*.c), the runtime object
@@ -624,7 +624,9 @@ BACKEND_TOKENS = (GPU_TOKEN, QBE_TOKEN)
 INTERP_TOKEN = "cintc/cpu-sir-interp"
 # Conformance sets beside the stages, each with its own required list (t27 scoping note 7.2,
 # TT-04): the set's name and the --only texts that select its cases.
-SETS = {"t27-1": ("ternary/",)}
+SETS = {"t27-1": ("ternary/planes_", "ternary/pt4_", "ternary/pt5_", "ternary/tdot_"),
+        # Unit TS, card TS-1: the ternary scalar cases (required list Draft).
+        "t27-scalar": ("ternary/scalar_",)}
 COMPUTED = "computed"               # anchor and table records: cint_ref computes each expectation
 LIMIT_RE = re.compile(r"[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\Z")
 
@@ -2534,7 +2536,8 @@ def main(argv=None) -> int:
         "runtime_library_sha256": files_digest([RT / "cint_rt.c", RT / "cint_rt_internal.h",
                                                  RT / "cint_host.c", RT / "cint_fs.c", RT / "cint_console.c", RT / "cint_program.c", RT / "cint_qbe.c", RT / "cint_qbe_wide.c", RT / "cint_qbe_fixed.c", RT / "cint_mem.c", RT / "cint_mem.h",
                                                  RT / "cint_wide.c", RT / "cint_wide.h",
-                                                 RT / "cint_fixed.c", RT / "cint_fixed.h"]),
+                                                 RT / "cint_fixed.c", RT / "cint_fixed.h",
+                                                 RT / "cint_ternary.c", RT / "cint_ternary.h"]),
         "schema": "cint-conformance-receipt-2",
         "scope": "quick" if ns.quick else "full",
         "seed_sha256": files_digest(sorted(SEED.glob("*.c")) + sorted(SEED.glob("*.h"))),

@@ -1,0 +1,7 @@
+case ternary/scalar_digit_rule4
+clause SPEC-05 TR-DIG-0; SPEC-01 IM-21 (the literal `x` of `shl3` takes the context type by rules 1 to 3 only, so here it is I64)
+format 7
+source compile-error
+outcome compile-error
+diagnostic.code C2001
+diagnostic.position ternary/scalar_digit_rule4.ci:9:16

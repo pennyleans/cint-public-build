@@ -1,0 +1,15 @@
+// case: ternary/scalar_t1_01
+// clause: SPEC-05 TR-T1-2, TR-T27-6 (checked `+` on T1 is range-checked against [-1, 1])
+// subset: cint-core-1 (ternary scalars)
+// entry: run; args: none
+// spec outcome: fault E_OVERFLOW at the `+`, operation add.checked.t1, operands T1 1 and T1 1, exact 2, limit T1 1
+// SPEC-05 12.2 fixture T1-01. Unit TS, card TS-1 (docs/design/notes/2026-11-30-t27-scalar-unit.md).
+
+T1 add(T1 a, T1 b) {
+    return a + b;
+}
+
+export I64 run() {
+    T1 r = add(1, 1);
+    return r as I64;
+}

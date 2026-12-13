@@ -1,0 +1,7 @@
+case ternary/scalar_fmt_01_alt
+clause SPEC-05 TR-FMT-2; SPEC-04 LS-205 (`#` with `t` is C1037: the prefix is always printed)
+format 7
+source compile-error
+outcome compile-error
+diagnostic.code C1037
+diagnostic.position ternary/scalar_fmt_01_alt.ci:10:7

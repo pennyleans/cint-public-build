@@ -1,0 +1,9 @@
+case ternary/scalar_t27_values
+clause SPEC-05 TR-T27-1, TR-T27-2, TR-T27-3 (the operator families and conversions of T27 at and near M)
+format 7
+source reference
+outcome value
+stdout-bytes 415
+stdout-sha256 519821f21df8b4943b53d1dc8487bb35024e52426d063be8ad898ce3aaeb614f
+return I64 0
+fuel-consumed 52

@@ -1,0 +1,15 @@
+// case: ternary/scalar_tr27_08
+// clause: SPEC-05 TR-T27-3, TR-T27-6 (`y as T27` faults when |y| > M)
+// subset: cint-core-1 (ternary scalars)
+// entry: run; args: none
+// spec outcome: fault E_NARROW at the `as`, operation as.checked.i64.t27, operand I64 3812798742494, exact 3812798742494, limit T27 3812798742493
+// SPEC-05 12.2 fixture TR27-08. Unit TS, card TS-1 (docs/design/notes/2026-11-30-t27-scalar-unit.md).
+
+T27 narrow(I64 y) {
+    return y as T27;
+}
+
+export I64 run() {
+    T27 r = narrow(3_812_798_742_494);
+    return r as I64;
+}

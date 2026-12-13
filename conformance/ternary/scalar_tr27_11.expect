@@ -1,0 +1,7 @@
+case ternary/scalar_tr27_11
+clause SPEC-05 TR-T27-2, X-10 (`<<` is not defined on T27; a compile error, not a fault)
+format 7
+source compile-error
+outcome compile-error
+diagnostic.code C2103
+diagnostic.position ternary/scalar_tr27_11.ci:9:12

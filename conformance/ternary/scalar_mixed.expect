@@ -1,0 +1,7 @@
+case ternary/scalar_mixed
+clause SPEC-05 TR-PRIN-4 (ternary types never convert implicitly to or from other numeric types)
+format 7
+source compile-error
+outcome compile-error
+diagnostic.code C2001
+diagnostic.position ternary/scalar_mixed.ci:11:17

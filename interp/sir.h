@@ -37,6 +37,16 @@ static inline unsigned sc_qwidth(int sc)
     return sc < SC_Q + 8 ? 8u : sc < SC_Q + 24 ? 16u : sc < SC_Q + 56 ? 32u : sc < SC_Q + 120 ? 64u : 128u;
 }
 
+/* T1 and T27 (SPEC-05 TR-T1-6, TR-T27-4; unit TS) follow the fixed-point codes: a value is its
+ * carrier, an I8 in -1..1 or an I64 in -M..M, sign-extended in one cell (rt/cint_ternary.h). */
+#define SC_T1 (SC_Q + 248)
+#define SC_T27 (SC_Q + 249)
+
+static inline int sc_is_t(int sc)
+{
+    return sc == SC_T1 || sc == SC_T27;
+}
+
 /* The fraction bits of a scalar: 0 for an integer. */
 static inline unsigned sc_qfrac(int sc)
 {
@@ -164,6 +174,8 @@ enum { FM_CHECKED, FM_WRAP, FM_SAT, FM_RESULT, FM_RAW };
 enum { BI_SQRT = 17, BI_QMUL, BI_MUL_INT };
 /* The lane Q built-ins (SPEC-01 IM-190 to IM-192; S-1 U-1), compiler/fold.ci's numbers. */
 enum { BI_HADD = 30, BI_RHADD, BI_RMULH, BI_RSHR };
+/* `sign` and the digit operations of the ternary unit (SPEC-05 TR-T1-4, section 4; compiler/fold.ci). */
+enum { BI_SIGN = 34, BI_TRIT, BI_SHL3, BI_RESCALE3, BI_RESCALE3_REM };
 /* OP_CMP sub-operations. */
 enum { CM_EQ, CM_NE, CM_LT, CM_LE, CM_GT, CM_GE };
 

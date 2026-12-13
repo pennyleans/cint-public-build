@@ -103,6 +103,8 @@
 # --opt 2 --helpers builtin --compiler b1 --backend cpu-qbe --no-receipt (QBE 1.2).
 # SIMD-7 (2026-11-14, SPEC-09I.53 BACK-18): back_qbe writes kernels and their dispatches, so
 # the 53 lines of capability entry "a kernel is never admitted" left this list.
+# Unit TS (2026-12-12): back_qbe refuses a program with a T1 or T27 value (OQ-474 A, the C
+# backend only); the 23 ternary cases it refuses are listed for cintc/cpu-qbe.
 anchors/div_euclid_checked_i64 cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability symbol a public cx name of the module is longer than the 79 bytes QBE reads, which BACK-18 never shortens
 anchors/div_round_checked_i64_away cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability symbol a public cx name of the module is longer than the 79 bytes QBE reads, which BACK-18 never shortens
 anchors/div_round_checked_i64_ceil cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability symbol a public cx name of the module is longer than the 79 bytes QBE reads, which BACK-18 never shortens
@@ -150,6 +152,29 @@ tables/kernel_shl_checked_i64 cintc/gpu-cuda E_UNSUPPORTED BACK-05 capability sh
 tables/kernel_shl_wrap_i64 cintc/gpu-cuda E_UNSUPPORTED BACK-05 capability shift the cuda profile refuses shifts until their kernel cases pass (box 11 note 4.4)
 tables/kernel_shr_checked_i64 cintc/gpu-cuda E_UNSUPPORTED BACK-05 capability shift the cuda profile refuses shifts until their kernel cases pass (box 11 note 4.4)
 tables/kernel_sub_sat_i64 cintc/gpu-cuda E_UNSUPPORTED BACK-05 capability sat the cuda profile refuses saturating arithmetic until its kernel cases pass (box 11 note 4.4)
+ternary/assert_t1 cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no T1 or T27 value (OQ-474 A: unit TS has the C backend only)
+ternary/assert_t27 cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no T1 or T27 value (OQ-474 A: unit TS has the C backend only)
+ternary/scalar_digits cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no T1 or T27 value (OQ-474 A: unit TS has the C backend only)
+ternary/scalar_format cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no T1 or T27 value (OQ-474 A: unit TS has the C backend only)
+ternary/scalar_fuel cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no T1 or T27 value (OQ-474 A: unit TS has the C backend only)
+ternary/scalar_literals cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no T1 or T27 value (OQ-474 A: unit TS has the C backend only)
+ternary/scalar_rs_07 cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no T1 or T27 value (OQ-474 A: unit TS has the C backend only)
+ternary/scalar_rs_11 cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no T1 or T27 value (OQ-474 A: unit TS has the C backend only)
+ternary/scalar_rs_17 cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no T1 or T27 value (OQ-474 A: unit TS has the C backend only)
+ternary/scalar_rs_19 cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no T1 or T27 value (OQ-474 A: unit TS has the C backend only)
+ternary/scalar_rs_25 cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no T1 or T27 value (OQ-474 A: unit TS has the C backend only)
+ternary/scalar_storage cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability module back_qbe writes no T1 or T27 value (OQ-474 A: unit TS has the C backend only)
+ternary/scalar_t1_01 cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no T1 or T27 value (OQ-474 A: unit TS has the C backend only)
+ternary/scalar_t1_04 cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no T1 or T27 value (OQ-474 A: unit TS has the C backend only)
+ternary/scalar_t1_div_zero cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no T1 or T27 value (OQ-474 A: unit TS has the C backend only)
+ternary/scalar_t1_narrow_u8 cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no T1 or T27 value (OQ-474 A: unit TS has the C backend only)
+ternary/scalar_t1_values cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no T1 or T27 value (OQ-474 A: unit TS has the C backend only)
+ternary/scalar_t27_values cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no T1 or T27 value (OQ-474 A: unit TS has the C backend only)
+ternary/scalar_tr27_02 cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no T1 or T27 value (OQ-474 A: unit TS has the C backend only)
+ternary/scalar_tr27_03 cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no T1 or T27 value (OQ-474 A: unit TS has the C backend only)
+ternary/scalar_tr27_07 cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no T1 or T27 value (OQ-474 A: unit TS has the C backend only)
+ternary/scalar_tr27_08 cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no T1 or T27 value (OQ-474 A: unit TS has the C backend only)
+ternary/scalar_tr27_narrow_i32 cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no T1 or T27 value (OQ-474 A: unit TS has the C backend only)
 view/copy_shape_assignment cint-seed C9102 SEED-OQ-06 the seed refuses whole-array assignment
 view/copy_shape_empty_source cint-seed C9102 SEED-OQ-06 the seed refuses whole-array assignment
 view/copy_shape_zero_elements cint-seed C9102 SEED-OQ-06 the seed refuses whole-array assignment

@@ -197,7 +197,7 @@ class DecoderObligations(unittest.TestCase):
 
     def test_unknown_tags_and_misplaced_tags(self):
         limit_at = CONF01_V2.index(bytes.fromhex("0114ffffffffffffff7f19"))
-        for tag in (0x00, 0x02, 0x19, 0x25, 0x41, 0x43, 0x71, 0x61, 0x7F, 0xFF):
+        for tag in (0x00, 0x02, 0x19, 0x25, 0x43, 0x44, 0x71, 0x61, 0x7F, 0xFF):
             self.reject(CONF01_V2[:limit_at + 1] + bytes([tag]) + CONF01_V2[limit_at + 2:])
 
     def test_invalid_bool_and_q_descriptors(self):

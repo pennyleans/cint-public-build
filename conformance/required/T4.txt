@@ -17,7 +17,9 @@
 # boot/refuse_byte_string, compared now that its cintc expectation is frozen; amended
 # 2026-10-24 (OQ-315 A): the 4 rows of the 2 cases of the `catch` statement; amended
 # 2026-11-04 (OQ-338, Proposed; S-1 U-1): the 36 rows of the 18 cases of the lane Q
-# operations.
+# operations; amended 2026-12-10 (OQ-488 A; unit TS): the 56 rows of the 28 cases
+# of the ternary scalars T1 and T27, the 2 of ternary/wide_wrap (card TS-4) and the 4 of
+# ternary/assert_t1 and assert_t27 (card TS-5), B1's rows of T2.txt on both executors.
 # Required case list of stage T4 (SPEC-09 CONF-15, and CONF-15 for T4; box 13 note section 9,
 # unit 10). One line per case and executor: <case> <compiler> <category> [<detail>], where the
 # detail is the limit identifier of an unsupported case or the Open item of a held case, and
@@ -2200,6 +2202,10 @@ tables/sub_wrap_u512 cintc compared
 tables/sub_wrap_u512 cintc/cpu-sir-interp compared
 tables/sub_wrap_u8 cintc compared
 tables/sub_wrap_u8 cintc/cpu-sir-interp compared
+ternary/assert_t1 cintc compared
+ternary/assert_t1 cintc/cpu-sir-interp compared
+ternary/assert_t27 cintc compared
+ternary/assert_t27 cintc/cpu-sir-interp compared
 ternary/planes_add27 cintc compared
 ternary/planes_add27 cintc/cpu-sir-interp compared
 ternary/planes_adders cintc compared
@@ -2212,10 +2218,68 @@ ternary/pt4_planes cintc compared
 ternary/pt4_planes cintc/cpu-sir-interp compared
 ternary/pt5_table cintc compared
 ternary/pt5_table cintc/cpu-sir-interp compared
+ternary/scalar_digit_rule4 cintc compared
+ternary/scalar_digit_rule4 cintc/cpu-sir-interp compared
+ternary/scalar_digits cintc compared
+ternary/scalar_digits cintc/cpu-sir-interp compared
+ternary/scalar_fmt_01_alt cintc compared
+ternary/scalar_fmt_01_alt cintc/cpu-sir-interp compared
+ternary/scalar_format cintc compared
+ternary/scalar_format cintc/cpu-sir-interp compared
+ternary/scalar_fuel cintc compared
+ternary/scalar_fuel cintc/cpu-sir-interp compared
+ternary/scalar_lit_03 cintc compared
+ternary/scalar_lit_03 cintc/cpu-sir-interp compared
+ternary/scalar_literals cintc compared
+ternary/scalar_literals cintc/cpu-sir-interp compared
+ternary/scalar_mixed cintc compared
+ternary/scalar_mixed cintc/cpu-sir-interp compared
+ternary/scalar_rem_unsigned cintc compared
+ternary/scalar_rem_unsigned cintc/cpu-sir-interp compared
+ternary/scalar_rs_07 cintc compared
+ternary/scalar_rs_07 cintc/cpu-sir-interp compared
+ternary/scalar_rs_11 cintc compared
+ternary/scalar_rs_11 cintc/cpu-sir-interp compared
+ternary/scalar_rs_17 cintc compared
+ternary/scalar_rs_17 cintc/cpu-sir-interp compared
+ternary/scalar_rs_19 cintc compared
+ternary/scalar_rs_19 cintc/cpu-sir-interp compared
+ternary/scalar_rs_25 cintc compared
+ternary/scalar_rs_25 cintc/cpu-sir-interp compared
+ternary/scalar_storage cintc compared
+ternary/scalar_storage cintc/cpu-sir-interp compared
+ternary/scalar_t1_01 cintc compared
+ternary/scalar_t1_01 cintc/cpu-sir-interp compared
+ternary/scalar_t1_04 cintc compared
+ternary/scalar_t1_04 cintc/cpu-sir-interp compared
+ternary/scalar_t1_bitwise cintc compared
+ternary/scalar_t1_bitwise cintc/cpu-sir-interp compared
+ternary/scalar_t1_div_zero cintc compared
+ternary/scalar_t1_div_zero cintc/cpu-sir-interp compared
+ternary/scalar_t1_narrow_u8 cintc compared
+ternary/scalar_t1_narrow_u8 cintc/cpu-sir-interp compared
+ternary/scalar_t1_values cintc compared
+ternary/scalar_t1_values cintc/cpu-sir-interp compared
+ternary/scalar_t27_values cintc compared
+ternary/scalar_t27_values cintc/cpu-sir-interp compared
+ternary/scalar_tr27_02 cintc compared
+ternary/scalar_tr27_02 cintc/cpu-sir-interp compared
+ternary/scalar_tr27_03 cintc compared
+ternary/scalar_tr27_03 cintc/cpu-sir-interp compared
+ternary/scalar_tr27_07 cintc compared
+ternary/scalar_tr27_07 cintc/cpu-sir-interp compared
+ternary/scalar_tr27_08 cintc compared
+ternary/scalar_tr27_08 cintc/cpu-sir-interp compared
+ternary/scalar_tr27_11 cintc compared
+ternary/scalar_tr27_11 cintc/cpu-sir-interp compared
+ternary/scalar_tr27_narrow_i32 cintc compared
+ternary/scalar_tr27_narrow_i32 cintc/cpu-sir-interp compared
 ternary/tdot_i8_lanes cintc compared
 ternary/tdot_i8_lanes cintc/cpu-sir-interp compared
 ternary/tdot_planes cintc compared
 ternary/tdot_planes cintc/cpu-sir-interp compared
+ternary/wide_wrap cintc compared
+ternary/wide_wrap cintc/cpu-sir-interp compared
 view/bytes_literal cintc compared
 view/bytes_literal cintc/cpu-sir-interp compared
 view/call_slices_disjoint cintc compared

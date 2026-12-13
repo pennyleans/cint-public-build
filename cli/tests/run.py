@@ -1378,6 +1378,21 @@ export fs.FsError!void main(Grants g, in U8[_] args) {
         fault = self.one_json(self.fake_record(self.fault_record(exact=maximum)), "CINT-FAULT-1", 1)
         self.assertEqual(fault["exact"], {"t": "Z", "v": str(1 << 2048)})
 
+    def test_runtime_fault_decoder_ternary_values(self):
+        # T1 (tag 0x41, an I8 carrier) and T27 (tag 0x42, an I64 carrier) in a fault record
+        # (SPEC-05 TR-T27-6): values within -1..1 and -M..M read back with their type; any
+        # other carrier is a malformed record.
+        m = 3812798742493
+        t27 = lambda v: b"\x42" + struct.pack("<q", v)
+        t1 = lambda v: b"\x41" + struct.pack("<b", v)
+        record = self.fault_record([t27(m), t27(1), t1(-1)], operation=b"add.checked.t27")
+        fault = self.one_json(self.fake_record(record), "CINT-FAULT-1", 1)
+        self.assertEqual(fault["operands"], [{"t": "T27", "v": str(m)}, {"t": "T27", "v": "1"},
+                                             {"t": "T1", "v": "-1"}])
+        for value in (t27(m + 1), t27(-m - 1), t1(2), t1(-2), b"\x42" + b"\x00" * 7):
+            with self.subTest(value=value.hex()):
+                self.tool_error(self.fake_record(self.fault_record([value])), 7)
+
     def test_runtime_fault_decoder_rejects_trailing_bytes(self):
         self.tool_error(self.fake_record(self.fault_record() + b"x"), 7)
 

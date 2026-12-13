@@ -13,8 +13,11 @@
 
 size_t cint_rt_host_width(uint32_t tag)
 {
-    if (tag == CINT_TAG_BOOL) {
+    if (tag == CINT_TAG_BOOL || tag == CINT_TAG_T1) {
         return 1u;
+    }
+    if (tag == CINT_TAG_T27) {
+        return 8u;
     }
     if ((tag < CINT_TAG_I8 || tag > CINT_TAG_I64) && (tag < CINT_TAG_U8 || tag > CINT_TAG_U64)) {
         return 0u;
@@ -27,6 +30,9 @@ bool cint_rt_host_fits(uint32_t tag, uint64_t bits)
     unsigned w;
     if (tag == CINT_TAG_BOOL) {
         return bits <= 1u;
+    }
+    if (tag == CINT_TAG_T1 || tag == CINT_TAG_T27) {  /* a carrier in its range (SPEC-05 TR-VAL-2) */
+        return cint_rt_carrier_ok(tag, bits);
     }
     w = 8u << ((tag & 0x0fu) - 1u);
     if (w == 64u) {
@@ -264,6 +270,25 @@ static bool host_result_ok(const cint_value *r, uint32_t error_count)
     return r->kind == 0u || (r->kind == CINT_VAL_SCALAR && cint_rt_host_fits(r->type.code, r->as.u64));
 }
 
+/* Whether every element the host staged in `out` view a is a value of its type: a T1 or T27
+ * carrier in its range (SPEC-05 TR-T27-4, TR-VAL-2); the bytes of any other tag are values. */
+static bool host_out_ok(const cint_arg_view *a)
+{
+    size_t w = cint_rt_host_width(a->type.code);
+    if (a->type.code != CINT_TAG_T1 && a->type.code != CINT_TAG_T27) {
+        return true;
+    }
+    for (int64_t j = 0; j < a->shape[0]; j++) {
+        const uint8_t *p = (const uint8_t *)a->mem.u.host.ptr + (size_t)j * w;
+        uint64_t b = 0u;
+        for (size_t k = w; k-- > 0u;) b = b << 8 | p[k];
+        if (!cint_rt_carrier_ok(a->type.code, (uint64_t)cint_rt_sext(b, (unsigned)(8u * w)))) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool cint_rt_host_call(cint_ctx *ctx, cint_site site, uint32_t k, cint_value *args, uint32_t nargs, cint_value *result,
                        uint32_t error_count)
 {
@@ -326,6 +351,9 @@ bool cint_rt_host_call(cint_ctx *ctx, cint_site site, uint32_t k, cint_value *ar
     result->as.u64 = 0u;
     st = ctx->host_hook != NULL ? ctx->host_hook(ctx, &c) : cint_rt_host_live(&c);
     ok = st == CINT_OK && host_result_ok(result, error_count);
+    for (uint32_t i = 0u; ok && result->is_error == 0u && i < nargs; i++) {
+        ok = saved[i] == NULL || host_out_ok(&args[i].as.view);
+    }
     for (uint32_t i = 0u; i < nargs; i++) {
         cint_arg_view *a = &args[i].as.view;
         size_t w;

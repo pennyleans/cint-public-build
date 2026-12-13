@@ -1,0 +1,17 @@
+// case: ternary/scalar_rs_07
+// clause: SPEC-05 TR-DIG-4, TR-DIG-6, TR-DIG-0a (`rescale3` on T27 takes k from 0 to 27)
+// subset: cint-core-1 (ternary scalars)
+// entry: run; args: none
+// spec outcome: fault E_SHIFT at the call, operation rescale3.checked.t27, operands T27 3812798742493 and I64 28, exact none, limit I64 27
+// SPEC-05 12.2 fixture RS-07. Unit TS, card TS-1 (docs/design/notes/2026-11-30-t27-scalar-unit.md).
+
+const T27 M = 0tPPPPPPPPPPPPPPPPPPPPPPPPPPP;
+
+T27 drop(T27 x, I64 k) {
+    return rescale3(x, k);
+}
+
+export I64 run() {
+    T27 r = drop(M, 28);
+    return r as I64;
+}

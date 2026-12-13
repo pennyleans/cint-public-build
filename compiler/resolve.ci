@@ -367,7 +367,7 @@ Bool prelude_name[n](in U8[n] src, I64 s, I64 blen) {
         spells(src, s, blen, "fold_checked") || spells(src, s, blen, "sum_wrap") || spells(src, s, blen, "sum_sat") ||
         spells(src, s, blen, "count") || spells(src, s, blen, "wrap_bits") || spells(src, s, blen, "rescale3") ||
         spells(src, s, blen, "rescale3_rem") || spells(src, s, blen, "shl3") || spells(src, s, blen, "sign") ||
-        spells(src, s, blen, "tdot") || spells(src, s, blen, "random") || spells(src, s, blen, "format") ||
+        spells(src, s, blen, "trit") || spells(src, s, blen, "tdot") || spells(src, s, blen, "random") || spells(src, s, blen, "format") ||
         spells(src, s, blen, "utf8") || spells(src, s, blen, "embed") || spells(src, s, blen, "to_device") ||
         spells(src, s, blen, "to_host") || spells(src, s, blen, "dot") || spells(src, s, blen, "transpose") ||
         spells(src, s, blen, "reverse") || spells(src, s, blen, "reshape");
@@ -423,7 +423,7 @@ export I64 array_builtin[n](in U8[n] src, I64 s, I64 blen) {
 // The scalar built-in (fold.BI_*) that src[s..s + blen) names, or 0: the integer built-ins
 // and (box 15 unit 4e) those of fixed point.
 export I64 builtin_id[n](in U8[n] src, I64 s, I64 blen) {
-    if (blen < 3 || blen > 11) {
+    if (blen < 3 || blen > 12) {
         return 0;
     }
     if (spells(src, s, blen, "abs")) { return fold.BI_ABS; }
@@ -459,6 +459,11 @@ export I64 builtin_id[n](in U8[n] src, I64 s, I64 blen) {
     if (spells(src, s, blen, "rhadd")) { return fold.BI_RHADD; }
     if (spells(src, s, blen, "rmulh")) { return fold.BI_RMULH; }
     if (spells(src, s, blen, "rshr")) { return fold.BI_RSHR; }
+    if (spells(src, s, blen, "sign")) { return fold.BI_SIGN; }
+    if (spells(src, s, blen, "trit")) { return fold.BI_TRIT; }
+    if (spells(src, s, blen, "shl3")) { return fold.BI_SHL3; }
+    if (spells(src, s, blen, "rescale3")) { return fold.BI_RESCALE3; }
+    if (spells(src, s, blen, "rescale3_rem")) { return fold.BI_RESCALE3_REM; }
     return 0;
 }
 
@@ -904,14 +909,17 @@ export I64 int_class(I32 cls) {
         case scan.IDC_U128: return fold.TY_U128;
         case scan.IDC_U256: return fold.TY_U256;
         case scan.IDC_U512: return fold.TY_U512;
+        case scan.IDC_T1: return fold.TY_T1;
+        case scan.IDC_T27: return fold.TY_T27;
         default: return 0;
     }
 }
 
-// Whether ty is one of the integer types: the eight of cint-boot-1, I128 to I1024, or U128
-// to U512.
+// Whether ty is one of the integer types: the eight of cint-boot-1, I128 to I1024, U128 to
+// U512, or (unit TS, as `cint_ref`'s INT_TYPES) the ternary T1 and T27, whose operators the
+// checker narrows (check.ci op_on, builtin_on; SPEC-05 X-10).
 export Bool is_int(I64 ty) {
-    return (ty >= fold.TY_I8 && ty <= fold.TY_I1024) || (ty >= fold.TY_U8 && ty <= fold.TY_U512);
+    return (ty >= fold.TY_I8 && ty <= fold.TY_I1024) || (ty >= fold.TY_U8 && ty <= fold.TY_U512) || fold.ty_ternary(ty);
 }
 
 // Box 15 unit 4e: the fixed-point type that the TK_FIXED token tok names (scan.fixed_type), or

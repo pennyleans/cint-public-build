@@ -1,0 +1,18 @@
+case ternary/assert_t1
+clause SPEC-04 LS-191; SPEC-01 IM-134 (a failed comparison of T1 values faults E_ASSERT with both operands)
+format 7
+source reference
+outcome fault
+stdout-bytes 0
+fuel-consumed 1
+fault.code E_ASSERT
+fault.operation assert.checked.bool
+fault.operand T1 -1
+fault.operand T1 1
+fault.exact none
+fault.limit none
+fault.position ternary/assert_t1.ci:11:12
+fault.revision self
+fault.source-map self
+fault.address none
+fault.stack-depth 0

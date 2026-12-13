@@ -112,6 +112,12 @@
 # 2026-11-02 (OQ-325 A; CINTC-OQ-79): 5 conformance/module/ cases of cross-module calls,
 # import_errunion_catch, _try, _void, import_grants_arg and import_grants_service, frozen
 # from cint_ref, measured with the seed: all outside_subset (C9100). No other row changes.
+# 2026-12-10 (unit TS card TS-1; OQ-471 to OQ-475): the 28 conformance/ternary/scalar_ cases of
+# the scalars T1 and T27 are held under REF-OQ-51 until card TS-2 gives cint_ref the two types.
+# 2026-12-10 (unit TS card TS-2; OQ-488 A): the 28 cases are frozen from cint_ref; the seed
+# refuses each with C9100 (outside cint-boot-1), so all 28 are outside_subset here. Measured
+# with --required T1.txt and --only ternary/ on Linux (gcc -O0, portable helpers; scratch run, no
+# receipt).
 anchors/abs.checked.i64.001 cint-seed not_applicable
 anchors/abs.checked.i64.002 cint-seed not_applicable
 anchors/abs.checked.i8.001 cint-seed not_applicable
@@ -1174,14 +1180,45 @@ tables/sub_wrap_u128 cint-seed outside_subset
 tables/sub_wrap_u256 cint-seed outside_subset
 tables/sub_wrap_u512 cint-seed outside_subset
 tables/sub_wrap_u8 cint-seed compared
+ternary/assert_t1 cint-seed outside_subset
+ternary/assert_t27 cint-seed outside_subset
 ternary/planes_add27 cint-seed outside_subset
 ternary/planes_adders cint-seed outside_subset
 ternary/planes_digits cint-seed outside_subset
 ternary/planes_rescale3 cint-seed outside_subset
 ternary/pt4_planes cint-seed outside_subset
 ternary/pt5_table cint-seed outside_subset
+ternary/scalar_digit_rule4 cint-seed outside_subset
+ternary/scalar_digits cint-seed outside_subset
+ternary/scalar_fmt_01_alt cint-seed outside_subset
+ternary/scalar_format cint-seed outside_subset
+ternary/scalar_fuel cint-seed outside_subset
+ternary/scalar_lit_03 cint-seed outside_subset
+ternary/scalar_literals cint-seed outside_subset
+ternary/scalar_mixed cint-seed outside_subset
+ternary/scalar_rem_unsigned cint-seed outside_subset
+ternary/scalar_rs_07 cint-seed outside_subset
+ternary/scalar_rs_11 cint-seed outside_subset
+ternary/scalar_rs_17 cint-seed outside_subset
+ternary/scalar_rs_19 cint-seed outside_subset
+ternary/scalar_rs_25 cint-seed outside_subset
+ternary/scalar_storage cint-seed outside_subset
+ternary/scalar_t1_01 cint-seed outside_subset
+ternary/scalar_t1_04 cint-seed outside_subset
+ternary/scalar_t1_bitwise cint-seed outside_subset
+ternary/scalar_t1_div_zero cint-seed outside_subset
+ternary/scalar_t1_narrow_u8 cint-seed outside_subset
+ternary/scalar_t1_values cint-seed outside_subset
+ternary/scalar_t27_values cint-seed outside_subset
+ternary/scalar_tr27_02 cint-seed outside_subset
+ternary/scalar_tr27_03 cint-seed outside_subset
+ternary/scalar_tr27_07 cint-seed outside_subset
+ternary/scalar_tr27_08 cint-seed outside_subset
+ternary/scalar_tr27_11 cint-seed outside_subset
+ternary/scalar_tr27_narrow_i32 cint-seed outside_subset
 ternary/tdot_i8_lanes cint-seed outside_subset
 ternary/tdot_planes cint-seed outside_subset
+ternary/wide_wrap cint-seed outside_subset
 # Reference: view/bytes_literal cint-seed SPEC-09 CONF-14.4; SPEC-09 5.3; measured C9100 at 21:30 (a non-ASCII source character); frozen from cint_ref, I/O services lane (OQ-307 A)
 view/bytes_literal cint-seed outside_subset
 view/call_slices_disjoint cint-seed outside_subset

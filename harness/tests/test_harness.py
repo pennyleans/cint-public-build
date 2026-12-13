@@ -71,6 +71,7 @@ CLAUSE = "SPEC-09 CONF-10, CONF-11"  # added to every call that gives no --claus
 BASIC = "case harness/basic\nclause " + CLAUSE + "\nsource reference\n"
 BASIC2 = "case harness/basic\nclause " + CLAUSE + "\nformat 2\nsource reference\n"  # CONF-11 format 2
 BASIC4 = "case harness/basic\nclause " + CLAUSE + "\nformat 4\nsource reference\n"  # CONF-11 format 4
+BASIC7 = "case harness/basic\nclause " + CLAUSE + "\nformat 7\nsource reference\n"  # CONF-11 format 7
 KERNEL4 = "case harness/kernel\nclause " + CLAUSE + "\nformat 4\nsource reference\n"
 CLAUSE01 = "SPEC-01 IM-30, IM-32, IM-106, IM-107"
 
@@ -164,6 +165,11 @@ CASES = [
                       "U64", "18446744073709551615"], value_text(1, "I64 -2147418241")),
     ("u64_max", "basic", ["--entry", "id_u64", "--args", "U64", "18446744073709551615"],
      value_text(1, "U64 18446744073709551615")),
+    # T27 in format 7 (CONF-11 rule 16; SPEC-05 TR-T27-4): -M and M are carriers.
+    ("t27_min_v7", "basic", ["--entry", "id_t27", "--args", "T27", "-3812798742493", "--format", "7"],
+     value_text(1, "T27 -3812798742493", head=BASIC7)),
+    ("t27_max_v7", "basic", ["--entry", "id_t27", "--args", "T27", "3812798742493", "--format", "7"],
+     value_text(1, "T27 3812798742493", head=BASIC7)),
     ("names", "basic", ["--entry", "f", "--case", "control/named-case", "--clause", "SPEC-09 CONF-11",
                         "--source", "anchor"],
      value_text(1, "I64 42", head="case control/named-case\nclause SPEC-09 CONF-11\nsource anchor\n")),
@@ -231,6 +237,9 @@ REFUSALS = [
     ("i8_out_of_range", "basic", ["--entry", "neg8", "--args", "I8", "128"]),
     ("u64_negative", "basic", ["--entry", "id_u64", "--args", "U64", "-1"]),
     ("u64_above", "basic", ["--entry", "id_u64", "--args", "U64", "18446744073709551616"]),
+    # TR27-10 (SPEC-05 12.2, TR-VAL-2): a T27 carrier outside -M..M is refused before the call.
+    ("t27_above_m", "basic", ["--entry", "id_t27", "--args", "T27", "3812798742494"]),
+    ("t27_below_m", "basic", ["--entry", "id_t27", "--args", "T27", "-3812798742494"]),
 ]
 
 # (name, module or None for a missing file, arguments, exit status): nothing on stdout.
@@ -253,6 +262,8 @@ ERRORS = [
     ("missing_library", None, ["--entry", "f"], 3),
     ("missing_signature", "basic", ["--entry", "seven"], 3),
     ("result_outside_type", "basic", ["--entry", "bad_ret"], 4),
+    ("t27_result_outside", "basic", ["--entry", "bad_t27", "--format", "7"], 4),
+    ("t27_below_format_7", "basic", ["--entry", "id_t27", "--args", "T27", "1", "--format", "5"], 4),
     # A kernel fault is written in format 4 only, as cint_ref writes it (CONF-11 rule 13).
     ("kernel_fault_v1", "kernel", ["--entry", "hot", "--args", "I64", "2"], 4),
     ("kernel_fault_v2", "kernel", ["--entry", "hot", "--args", "I64", "2", "--format", "2"], 4),

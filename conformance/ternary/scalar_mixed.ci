@@ -1,0 +1,13 @@
+// case: ternary/scalar_mixed
+// clause: SPEC-05 TR-PRIN-4 (ternary types never convert implicitly to or from other numeric types)
+// subset: cint-core-1 (ternary scalars)
+// entry: run; args: none
+// spec outcome: compile error C2001 at the right operand of `+`
+// Unit TS, card TS-1 (docs/design/notes/2026-11-30-t27-scalar-unit.md).
+
+export I64 run() {
+    T27 a = 1;
+    I64 b = 2;
+    T27 c = a + b;
+    return c as I64;
+}

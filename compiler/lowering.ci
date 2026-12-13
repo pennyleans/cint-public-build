@@ -164,6 +164,12 @@ export const I32 WC_MIN = 3;
 export const I32 WC_MAX = 4;
 export const I32 WC_BYTES = 5;
 export const I32 WC_DECL = 6;
+// Unit TS (SPEC-05 TR-T1-6, TR-T27-4): the ternary scalars, IM-146 tags 0x41 and 0x42, held
+// as their carriers, an int8_t and an int64_t in C (rt/cint_ternary.h). They are integers to
+// lowering (is_int, is_signed); their operators, conversions and digit operations are the
+// ternary helpers' (back_c.tern_node).
+export const I32 T_T1 = 0x41;
+export const I32 T_T27 = 0x42;
 // Box 12: a handle (SPEC-03 M-12), a cint_handle in C (rt/cint_mem.h); decl.ci's tag of a
 // memory type.
 export const I32 T_HANDLE = 0x74;
@@ -736,11 +742,28 @@ export void plan_lower[t](inout limits.TablePlan[t] rows, I64 k, I64 n, U32 sir_
 // ---------------------------------------------------------------- types
 
 export Bool is_int(I32 ty) {
-    return (ty >= T_I8 && ty <= T_I1024) || (ty >= T_U8 && ty <= T_U512);
+    return (ty >= T_I8 && ty <= T_I1024) || (ty >= T_U8 && ty <= T_U512) || is_tern(ty);
 }
 
 export Bool is_signed(I32 ty) {
-    return ty >= T_I8 && ty <= T_I1024;
+    return (ty >= T_I8 && ty <= T_I1024) || is_tern(ty);
+}
+
+// Whether ty is T1 or T27 (unit TS).
+export Bool is_tern(I32 ty) {
+    return ty == T_T1 || ty == T_T27;
+}
+
+// The binary integer type of ternary type ty's carrier (I8 for T1, I64 for T27), ty itself
+// for any other type: what a print, a pattern or a store of its value reads.
+export I32 carrier(I32 ty) {
+    if (ty == T_T1) {
+        return T_I8;
+    }
+    if (ty == T_T27) {
+        return T_I64;
+    }
+    return ty;
 }
 
 // Whether ty is one of the wide integers, I128 to I1024 and U128 to U512.
@@ -806,6 +829,8 @@ I32 class_type(I32 cls) {
         case scan.IDC_U128: return T_U128;
         case scan.IDC_U256: return T_U256;
         case scan.IDC_U512: return T_U512;
+        case scan.IDC_T1: return T_T1;
+        case scan.IDC_T27: return T_T27;
         case scan.IDC_BOOL: return T_BOOL;
         default: return T_NONE;
     }
@@ -1649,7 +1674,8 @@ void type_property[n, t, m](in U8[n] text, in scan.Token[t] toks, in parse.Node[
     res[1] = 0;
     I32 ty = name_type(toks, nodes[x].tok as I64);
     Bool sg = is_signed(ty) || is_q(ty);
-    if (!is_int(ty) && !is_q(ty)) {
+    if ((!is_int(ty) && !is_q(ty)) || is_tern(ty)) {
+        // A ternary type has no property in cint-core-1 (C9102 in check.ci, REF-OQ-51).
         return;
     }
     I64 w = (fold.ty_width(ty as I64));
@@ -2838,7 +2864,9 @@ void arrayfn_step[n, t, m, ns, s, r](in U8[n] text, in scan.Token[t] toks, in pa
         return;
     }
     I64 op = reduce_op(sem, x);
-    if (op == 0) {
+    if (op == 0 || is_tern(ety) || is_tern(sem[x].ty as I32)) {
+        // A reduction over ternary elements is refused until a ternary reduction helper exists
+        // (unit TS; compiler/OPEN.md CINTC-OQ-85, TS-5 readings).
         unsupported(toks, diag, ls, tk, U_CALL);
         return;
     }
@@ -2903,6 +2931,11 @@ I64 kernel_stage(in SirFunc[_] funcs, in SirSlot[_] slots, in LState[_] ls, I64 
 void kernel_step[t, ns, r](in scan.Token[t] toks, inout Sir[ns] sir, in SirFunc[_] funcs,
         inout limits.CompilerDiag[r] diag, inout LState[_] ls, I64 tk) {
     if (in_kernel(funcs, ls)) {
+        if (ls[0].nsir > 0 && is_tern(sir[ls[0].nsir - 1].ty)) {
+            // A ternary value in a kernel (SPEC-05 TR-IMPL-1, OQ-474 A: C9102).
+            unsupported(toks, diag, ls, tk, U_TYPE);
+            return;
+        }
         _ = add_sir(toks, sir, diag, ls, SO_KSTEP, T_NONE, tk);
     }
 }
@@ -3898,9 +3931,11 @@ void expr_step[n, t, m, ns, r](in U8[n] text, in scan.Token[t] toks, in parse.No
                     return;
                 }
                 sir[i].val = wrap_to(to, lit[0]);
-                if (is_q(to) || form == AS_SAT) {
-                    // Its raw value L * 2^f, or the value `as|` gives (OQ-272), which the
-                    // checker folded (fold.fold_lit_q, fold.fold_lit_convert).
+                if (is_q(to) || form == AS_SAT || is_tern(to)) {
+                    // Its raw value L * 2^f, the value `as|` gives (OQ-272), or a ternary
+                    // target's, balres modulo 3^n for `as%` (unit TS), which the checker
+                    // folded from every byte of the literal (fold.fold_lit_q,
+                    // fold.fold_lit_convert).
                     sir[i].val = sem[x].bits as% I64;
                 }
                 if (is_q(to) && is_limbs(to)) {
@@ -3937,9 +3972,10 @@ void expr_step[n, t, m, ns, r](in U8[n] text, in scan.Token[t] toks, in parse.No
                 settle(sir, ls[0].rfirst, ls[0].rend, T_I64);
                 from = T_I64;
             }
-            if (to == T_BOOL || (trial && (is_q(to) || is_q(from)) && (is_limbs(to) || is_limbs(from)))) {
-                // `as?` with fixed point and a side of 128 bits or more is not lowered yet
-                // (games wave G2b).
+            if (to == T_BOOL || (trial && (is_q(to) || is_q(from) || is_tern(to) || is_tern(from)) &&
+                    (is_limbs(to) || is_limbs(from)))) {
+                // `as?` with fixed point (games wave G2b) or a ternary type (unit TS) and a side of
+                // 128 bits or more is not lowered yet.
                 unsupported(toks, diag, ls, tk, U_OPERATOR);
                 return;
             }
@@ -4070,7 +4106,9 @@ void builtin_step[n, t, ns, s, r](in U8[n] text, in scan.Token[t] toks, in parse
         return;
     }
     I64 nv = fold.builtin_values(id);
-    Bool rot = id == fold.BI_ROTL || id == fold.BI_ROTR || id == fold.BI_SHL_RESULT || id == fold.BI_RSHR;
+    // A digit operation's position is typed as a rotation's count is (SPEC-05 TR-DIG-0).
+    Bool rot = id == fold.BI_ROTL || id == fold.BI_ROTR || id == fold.BI_SHL_RESULT || id == fold.BI_RSHR ||
+        fold.builtin_digit(id);
     Bool same = fold.builtin_same(id);
     I64 start = 0;
     if (id == fold.BI_MULDIV) {
@@ -4145,6 +4183,9 @@ void builtin_step[n, t, ns, s, r](in U8[n] text, in scan.Token[t] toks, in parse
         rty = opty + 1;
     } else if (id == fold.BI_MULDIV) {
         rty = resolve.int_class(toks[nodes[call_arg(nodes, x, 0)].tok as I64].aux & 255) as I32;
+    } else if (id == fold.BI_SIGN || id == fold.BI_TRIT) {
+        // `sign` and `trit` return T1 (SPEC-05 TR-T1-4, TR-DIG-1).
+        rty = T_T1;
     }
     if ((!is_int(opty) && opty != T_NONE && !(is_q(opty) && fold.builtin_result(id))) ||
             (is_q(opty) && is_limbs(opty) && fold.builtin_result(id))) {

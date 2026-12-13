@@ -1,0 +1,15 @@
+// case: ternary/scalar_tr27_07
+// clause: SPEC-05 TR-T27-2, TR-T27-6 (checked `*` on T27; the record carries the exact product)
+// subset: cint-core-1 (ternary scalars)
+// entry: run; args: none
+// spec outcome: fault E_OVERFLOW at the `*`, operation mul.checked.t27, operands T27 1270932914165 and T27 3, exact 3812798742495, limit T27 3812798742493
+// SPEC-05 12.2 fixture TR27-07. Unit TS, card TS-1 (docs/design/notes/2026-11-30-t27-scalar-unit.md).
+
+T27 product(T27 a, T27 b) {
+    return a * b;
+}
+
+export I64 run() {
+    T27 r = product(1_270_932_914_165, 3);
+    return r as I64;
+}

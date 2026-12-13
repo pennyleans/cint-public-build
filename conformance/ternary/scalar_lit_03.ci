@@ -1,0 +1,11 @@
+// case: ternary/scalar_lit_03
+// clause: SPEC-05 TR-LIT-1; SPEC-01 IM-23 (a `0t` literal outside its context type is a compile error)
+// subset: cint-core-1 (ternary scalars)
+// entry: run; args: none
+// spec outcome: compile error C2003 at the literal: 0tPPPPPP is 364, outside I8
+// SPEC-05 12.2 fixture LIT-03. Unit TS, card TS-1 (docs/design/notes/2026-11-30-t27-scalar-unit.md).
+
+export I64 run() {
+    I8 f = 0tPPPPPP;
+    return f as I64;
+}

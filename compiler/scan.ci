@@ -622,8 +622,9 @@ I64 check_digits[n](in U8[n] src, I64 a, I64 b, I64 radix) {
     return 0;
 }
 
-// The order of balanced ternary digits after the flip that makes the leading digit P.
-I64 trit(I64 c, Bool flip) {
+// The order of balanced ternary digits after the flip that makes the leading digit P (not
+// named `trit`, a built-in of SPEC-05 section 4).
+I64 digit_order(I64 c, Bool flip) {
     I64 v = 1;
     if (c == 'P') {
         v = 2;
@@ -646,8 +647,8 @@ Bool at_least[n, m](in U8[n] src, I64 a, I64 b, in U8[m] limit, Bool ternary, Bo
             I64 x = c;
             I64 y = limit[k] as I64;
             if (ternary) {
-                x = trit(c, flip);
-                y = trit(y, false);
+                x = digit_order(c, flip);
+                y = digit_order(y, false);
             }
             if (x != y) {
                 return x > y;

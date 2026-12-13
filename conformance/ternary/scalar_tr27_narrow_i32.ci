@@ -1,0 +1,17 @@
+// case: ternary/scalar_tr27_narrow_i32
+// clause: SPEC-05 TR-T27-3, TR-T27-6 (`x as I32` from T27 is checked; the record of as.checked.t27.i32)
+// subset: cint-core-1 (ternary scalars)
+// entry: run; args: none
+// spec outcome: fault E_NARROW at the `as`, operation as.checked.t27.i32, operand T27 3812798742493, exact 3812798742493, limit I32 2147483647
+// Unit TS, card TS-1 (docs/design/notes/2026-11-30-t27-scalar-unit.md).
+
+const T27 M = 0tPPPPPPPPPPPPPPPPPPPPPPPPPPP;
+
+I32 narrow(T27 x) {
+    return x as I32;
+}
+
+export I64 run() {
+    I32 r = narrow(M);
+    return r as I64;
+}
