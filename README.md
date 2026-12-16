@@ -1,14 +1,14 @@
 <p align="center">
   <a href="https://integerc.dev/"><img src="https://integerc.dev/cint-wordmark.svg" width="320" alt="cint"></a>
   <br>
-  <a href="https://github.com/pennyleans/cint-public-build/releases/tag/v0.3.0"><img src="https://img.shields.io/badge/pre--release-v0.3.0-orange" alt="Pre-release v0.3.0"></a>
-  <a href="https://github.com/pennyleans/cint-public-build/blob/v0.3.0/docs/spec/SPEC-09P.8-TOOLCHAIN.md#measured-agreement"><img src="https://img.shields.io/badge/release%20CI-48%2F48%20passing-brightgreen" alt="Release CI: 48 of 48 checks passing"></a>
-  <a href="https://github.com/pennyleans/cint-public-build/blob/v0.3.0/docs/spec/SPEC-09P.8-TOOLCHAIN.md#measured-agreement"><img src="https://img.shields.io/badge/conformance-0%20disagreements-brightgreen" alt="Release conformance: 0 disagreements in the C17 and QBE comparisons"></a>
+  <a href="https://github.com/pennyleans/cint-public-build/releases/tag/v0.3.1"><img src="https://img.shields.io/badge/pre--release-v0.3.1-orange" alt="Pre-release v0.3.1"></a>
   <a href="#supported-platforms"><img src="https://img.shields.io/badge/CPU-x86--64-blue" alt="Supported processor architecture: x86-64"></a>
   <a href="#supported-platforms"><img src="https://img.shields.io/badge/CPU-Arm64-blue" alt="Supported processor architecture: Arm64"></a>
 </p>
 
 # cint
+
+Version 0.3.1 is an experimental pre-release. [Changes and current limits](CHANGELOG.md) include packed trit rows and explicit SIMD selection. The published editions cover 0.3.0. For the experimental extensions, see the [packed row examples](conformance/ternary/packed/README.md) and [runtime measurements](rt/tests/packed_dot.md).
 
 cint is a compiled programming language for checked integer arithmetic. It uses C-family syntax and integer and fixed-point types.
 
@@ -60,7 +60,7 @@ These are the C17 toolchain configurations in the [conformance matrix](docs/spec
 ## Documentation
 
 - [Try the examples](https://integerc.dev/examples/) in a browser.
-- [Language and tools](docs/spec/README.md): published specification editions, including the language in SPEC-04P.5.
+- [Language and tools](docs/spec/README.md): published specification editions, including the language in SPEC-04P.6.
 - [Example programs](examples/): arithmetic, tests and complete programs.
 - [Release notes](https://github.com/pennyleans/cint-public-build/releases): changes and measured results for each version.
 - [Contributing](CONTRIBUTING.md) and [reporting security issues](SECURITY.md).

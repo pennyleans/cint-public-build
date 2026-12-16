@@ -3,8 +3,8 @@
  * ruling OQ-299; I/O services lane U3; rt/OPEN.md RT-OQ-73).
  *
  * rt/cint_rt.c includes this file after rt/cint_fs.c, so the code is part of the cint_rt library,
- * counted in its own SPEC-09 4.2 row, and the standard service table at the end of this file
- * (cint_rt_service_find) joins the rows of fs/1 with the rows here. The rows are `console/1.raw`,
+ * counted in its own SPEC-09 4.2 row; rt/cint_wl.c joins these rows into the standard service table.
+ * The rows are `console/1.raw`,
  * `read`, `write`, `window` and `read_line`, each with the I64 Grants handle first (SEC-OS-1a).
  * `write` hands its bytes to the host's output sink, the `output` function of cint_ctx_config that
  * print statements reach, so a host that captures the program's output captures console writes too
@@ -547,54 +547,3 @@ static const cint_rt_service con_services[] = {
     {"console/1.read_line", 2u, con_sig_read_line, sizeof con_sig_read_line, con_call_read_line},
 };
 #define CON_SERVICE_COUNT (sizeof con_services / sizeof con_services[0])
-
-/* The standard service table: the rows of fs/1 (rt/cint_fs.c) and of console/1. */
-static const struct {
-    const cint_rt_service *rows;
-    size_t count;
-} rt_services[] = {{fs_services, FS_SERVICE_COUNT}, {con_services, CON_SERVICE_COUNT}};
-#define RT_SERVICE_COUNT (FS_SERVICE_COUNT + CON_SERVICE_COUNT)
-
-/* The row's function of the context's service table: a row whose name, class (`observe`),
- * parameter count and signature bytes are a service's; NULL for any other, which refuses
- * creation as a missing host function does (A-10). The functions are the context's own, so
- * that each call reaches its grant set. */
-const cint_host_fn *cint_rt_service_find(cint_ctx *ctx, const cint_host_import *r)
-{
-    size_t at = 0u;
-    for (size_t t = 0u; t < sizeof rt_services / sizeof rt_services[0]; at += rt_services[t].count, t++) {
-        for (size_t i = 0u; i < rt_services[t].count; i++) {
-            const cint_rt_service *s = &rt_services[t].rows[i];
-            cint_host_fn *f;
-            if (strlen(s->name) != r->name.len || memcmp(s->name, r->name.bytes, r->name.len) != 0) continue;
-            if (r->effect != CINT_OBSERVE || r->param_count != s->param_count || r->type_signature_len != s->signature_len ||
-                memcmp(r->type_signature, s->signature, s->signature_len) != 0) {
-                return NULL;
-            }
-            if (ctx->service_fns == NULL) {
-                ctx->service_fns =
-                    (cint_host_fn *)fs_alloc(ctx, RT_SERVICE_COUNT * sizeof(cint_host_fn), _Alignof(cint_host_fn));
-                if (ctx->service_fns == NULL) return NULL;
-                memset(ctx->service_fns, 0, RT_SERVICE_COUNT * sizeof(cint_host_fn));
-            }
-            f = &ctx->service_fns[at + i];
-            if (f->call == NULL) {
-                f->name = s->name;
-                f->effect = CINT_OBSERVE;
-                cint_sha256(s->signature, s->signature_len, f->signature);
-                f->call = s->call;
-                f->user = ctx;
-            }
-            return f;
-        }
-    }
-    return NULL;
-}
-
-void cint_rt_service_release(cint_ctx *ctx)
-{
-    cint_rt_console_release(ctx);
-    fs_release(ctx, ctx->service_fns, RT_SERVICE_COUNT * sizeof(cint_host_fn), _Alignof(cint_host_fn));
-    ctx->service_fns = NULL;
-    cint_rt_fs_close(ctx);
-}

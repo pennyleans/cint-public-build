@@ -1,0 +1,8 @@
+case ternary/packed/rows
+clause SPEC-05 TR-PK-2, TR-PT4-2, TR-PT5-1, TR-VIEW-3, TR-WR-1, TR-DOT-1
+format 7
+source reference
+outcome value
+stdout-bytes 2
+stdout-sha256 9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa
+fuel-consumed 1742

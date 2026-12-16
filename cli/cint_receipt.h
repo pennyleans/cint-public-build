@@ -26,7 +26,7 @@
 
 /* The tool version and runtime contract a receipt's identity and `cint --version` name. From the next tag,
  * the commit a tag cint-v<x.y.z> names sets TOOL_VERSION to <x.y.z> (decision 2026-11-02, OQ-324 B). */
-#define TOOL_VERSION "0.3.0"
+#define TOOL_VERSION "0.3.1"
 #define RUNTIME_CONTRACT "cint-rt-3"
 
 /* Byte buffers and canonical JSON (SPEC-09 RCPT-02, SPEC-04 LS-289). */
@@ -60,12 +60,12 @@ typedef struct cli_module {
 const char *module_key(const cli_module *m, char *buf, size_t n);
 
 /* The most runtime_source rows a toolchain file may have; the receipt's runtime identity names every one. */
-#define CLI_MAX_RT 40u
+#define CLI_MAX_RT 64u
 
 typedef struct toolchain {
     char *leg, *cc, *cc_version, *include, *runtime_object, *host, *compiler_sources, *executable_sha256;
     char *runtime_library_object;   /* the runtime compiled with CINT_RT_LIBRARY, for `build --lib` */
-    char *backend, *qbe, *qbe_sha256, *qbe_commit, *target, *assembler, *linker;
+    char *simd, *backend, *qbe, *qbe_sha256, *qbe_commit, *target, *assembler, *linker;
     char *as_flags[32], *link_before[32], *link_after[32];
     size_t nas_flags, nlink_before, nlink_after;
     char *flags[64], *rt_sources[CLI_MAX_RT + 1u];   /* one row more than the most, so load_toolchain refuses it */
@@ -76,7 +76,7 @@ int qbe_backend(void);
 const char *qbe_capability(int64_t capability);
 
 typedef struct cli_state {
-    const char *receipt, *root, *toolchain, *cache, *file, *out;
+    const char *receipt, *root, *toolchain, *simd, *cache, *file, *out;
     const char *stdlib;  /* --stdlib DIR: the standard library root (default: lib beside this executable) */
     char *files[64];
     int nfiles, emit, mode, lib, app;   /* lib: `build --lib`; app: `build --app` (SPEC-06 3.1; OQ-318) */
@@ -204,6 +204,8 @@ int word(const uint8_t *s, size_t n, size_t i, const char *w);
 
 /* cint_cache.c: the toolchain file, the cache directory (issue #503) and the run cache (OQ-313) */
 int load_toolchain(const char *path);
+const char *simd_macro(const char *body);
+int simd_require_runtime(void);
 const char *cache_root(void);
 int run_cacheable(void);
 char *run_cache_lookup(void);
@@ -219,6 +221,10 @@ void emit_order(const int *listed, int nlisted, const char **out, int *n);
 int same_inputs(cint_bridge_root *root, cint_bridge_root *lib);
 int snapshot_inputs(const char *dir, cint_bridge_root **snap);
 cli_module **sorted_modules(int all, int *count);
+int wl_link(void);
+int wl_require_runtime(void);
+char *write_wl_link(const char *bin);
+int wl_cc_failed(int st, const char *log);
 
 /* cint_diag.c */
 const cli_module *module_source(const char *path);

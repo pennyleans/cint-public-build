@@ -1,0 +1,21 @@
+case kernel/div_floor_zero_i32
+clause SPEC-01 4.4 (floor `/` and `%` of I32, a zero divisor faults); SPEC-01 IM-113; SPEC-09 BACK-05 (OQ-501)
+format 4
+source reference
+outcome fault
+stdout-bytes 0
+fuel-consumed 7
+fault.code E_DIV_ZERO
+fault.operation div.checked.i32
+fault.operand I32 5
+fault.operand I32 0
+fault.exact none
+fault.limit none
+fault.position kernel/div_floor_zero_i32.ci:8:18
+fault.revision self
+fault.source-map self
+fault.phase work-item
+fault.kernel kernel.div_floor_zero_i32.split
+fault.address 0 3 3
+fault.stack-depth 1
+fault.stack kernel/div_floor_zero_i32.ci:17:5

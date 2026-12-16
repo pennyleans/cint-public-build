@@ -1,0 +1,21 @@
+// Unary `-` in a work-item body (OQ-501; compiler/tests/ptx_suite.py): checked on I64 (MIN
+// faults), on I16 (the exact negation tested against the type), on U32 (only 0), and `0 -%`
+// on U8.
+
+kernel k[n](in I64[n] a, in I16[n] b, in U32[n] c, in U8[n] d, out I64[n] r) over [i: n] {
+    I64 x = -a[i];
+    I16 y = -b[i];
+    U32 z = -c[i];
+    U8 v = 0 -% d[i];
+    r[i] = x + (y as I64) + (z as I64) + (v as I64);
+}
+
+export I64 run() {
+    I64[2] a = [-7, 4];
+    I16[2] b = [-3, 9];
+    U32[2] c = [0, 0];
+    U8[2] d = [1, 200];
+    I64[2] r;
+    k(a, b, c, d, r);
+    return r[0] + r[1];
+}

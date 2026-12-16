@@ -1,9 +1,64 @@
-/* cint_rec_host.c: extern calls in recordings and replay (SPEC-03 A-15, H-14, H-17; SPEC-07
+/* cint_rec_host.c: extern calls in recordings and replay (SPEC-03 A-15, H-7, H-14, H-17; SPEC-07
  * SEC-OS-11; rt/OPEN.md RT-OQ-70), included by rt/cint_rec.c and counted in a 4.2 row of its own.
  *
  * The request and response blocks of an effect event in the host form, as the header comment of
  * rt/cint_rec.c lays them out, from the call as the hook of rt/cint_host.c sees it; the hook a
- * recorder installs; and the hook replay installs. */
+ * recorder installs; and the hook replay installs. For the output-only `wl/1.present` (OQ-516 B;
+ * SPEC-03 H-7, H-17), the request block stores the 32-byte SHA-256 of the presented damage
+ * rectangle rather than the full pixel array, and replay never re-performs the call. */
+
+/* Whether call c is `wl/1.present(g, px, w, x0, y0, x1, y1)`. */
+static bool host_is_wl_present(const cint_rt_host_frame *c)
+{
+    return c->import != NULL && c->import->name.len == 12u && memcmp(c->import->name.bytes, "wl/1.present", 12u) == 0 &&
+           c->nargs == 7u && c->args[1].kind == CINT_VAL_VIEW && c->args[1].as.view.perm == CINT_VIEW_READ &&
+           c->args[2].kind == CINT_VAL_SCALAR && c->args[3].kind == CINT_VAL_SCALAR &&
+           c->args[4].kind == CINT_VAL_SCALAR && c->args[5].kind == CINT_VAL_SCALAR &&
+           c->args[6].kind == CINT_VAL_SCALAR;
+}
+
+/* The 32-byte SHA-256 of the damage rectangle (rows y0..y1, columns x0..x1 at row width row_w)
+ * of wl/1.present's pixel view, written in both full and digest modes (SPEC-03 H-7). */
+static bool host_wl_rect_digest(cint_state_wr *w, const cint_rt_host_frame *c)
+{
+    static const uint8_t none[1] = {0};
+    const cint_arg_view *a = &c->args[1].as.view;
+    size_t width = cint_rt_host_width(a->type.code), rw, rh, total = 0u;
+    int64_t n = a->shape[0], row_w = c->args[2].as.i64;
+    int64_t x0 = c->args[3].as.i64, y0 = c->args[4].as.i64, x1 = c->args[5].as.i64, y1 = c->args[6].as.i64;
+    uint8_t d[32], *gather = NULL;
+    bool ok_rect = row_w >= 0 && x0 >= 0 && y0 >= 0 && x0 <= x1 && x1 <= row_w && y0 <= y1 &&
+                   (x0 == x1 || y0 == y1 ||
+                    (row_w > 0 && y1 - 1 <= (INT64_MAX - x1) / row_w && (y1 - 1) * row_w + x1 <= n));
+    if (w->buf == NULL) {
+        cint_state_w_bytes(w, NULL, 32u);
+        return true;
+    }
+    if (ok_rect && x0 < x1 && y0 < y1 && width > 0u) {
+        rw = (size_t)(x1 - x0);
+        rh = (size_t)(y1 - y0);
+        if (rw > SIZE_MAX / width || rh > SIZE_MAX / (rw * width)) {
+            return false;
+        }
+        total = rw * rh * width;
+        gather = (uint8_t *)malloc(total);
+        if (gather == NULL) {
+            return false;
+        }
+        for (int64_t y = y0; y < y1; y++) {
+            size_t row_off = (size_t)(y - y0) * rw * width;
+            for (int64_t x = x0; x < x1; x++) {
+                int64_t idx = y * row_w + x;
+                memcpy(gather + row_off + (size_t)(x - x0) * width,
+                       (const uint8_t *)a->mem.u.host.ptr + (ptrdiff_t)idx * (ptrdiff_t)a->byte_stride[0], width);
+            }
+        }
+    }
+    cint_sha256(gather != NULL ? gather : none, total, d);
+    cint_state_w_bytes(w, d, 32u);
+    free(gather);
+    return true;
+}
 
 /* The elements of a rank-1 view argument: the bytes in full mode, their SHA-256 in digest
  * mode. False when memory runs out. */
@@ -34,6 +89,7 @@ static bool host_elements(cint_state_wr *w, const cint_arg_view *a, bool digest)
 static bool host_block(cint_state_wr *w, const cint_rt_host_frame *c, cint_status st, bool digest, bool response)
 {
     cint_tvalue v;
+    bool wl_pres = !response && host_is_wl_present(c);
     if (!response) {
         cint_state_w_le(w, c->nargs, 4u);
         for (uint32_t i = 0u; i < c->nargs; i++) {
@@ -47,8 +103,11 @@ static bool host_block(cint_state_wr *w, const cint_rt_host_frame *c, cint_statu
             cint_state_w_le(w, x->as.view.type.code, 1u);
             cint_state_w_le(w, x->as.view.perm, 1u);
             cint_state_w_le(w, (uint64_t)x->as.view.shape[0], 8u);
-            if (x->as.view.perm == CINT_VIEW_READ && !host_elements(w, &x->as.view, digest)) {
-                return false;
+            if (x->as.view.perm == CINT_VIEW_READ) {
+                bool ok = (wl_pres && i == 1u) ? host_wl_rect_digest(w, c) : host_elements(w, &x->as.view, digest);
+                if (!ok) {
+                    return false;
+                }
             }
         }
         return true;
@@ -91,7 +150,11 @@ static bool host_encode(const cint_rt_host_frame *c, cint_status st, bool digest
         return false;
     }
     w = cint_state_wr_of(*out, w.len);
-    (void)host_block(&w, c, st, digest, response);
+    if (!host_block(&w, c, st, digest, response)) {
+        free(*out);
+        *out = NULL;
+        return false;
+    }
     *len = w.len;
     return true;
 }
@@ -186,10 +249,11 @@ static cint_status rec_host(cint_ctx *ctx, cint_rt_host_frame *c)
 
 /* An extern call of a replayed entry (SPEC-03 H-17; SPEC-07 SEC-OS-11): a `pure` call is made;
  * another is matched with the next recorded event by ordinal, site, name and request block,
- * then in full mode the recorded response is fed back and no call is made, and in digest mode
- * the call is made and its status and response digests must be the recorded ones. A mismatch
- * diverges, and the call is refused, which faults the entry; an `unrestricted` event stops
- * replay before the call, with CINT_UNREPLAYABLE. */
+ * then in full mode (and in digest mode for the output-only `wl/1.present`, H-7) the recorded
+ * response is fed back and no call is made, and in digest mode for input effects the call is
+ * made and its status and response digests must be the recorded ones. A mismatch diverges, and
+ * the call is refused, which faults the entry; an `unrestricted` event stops replay before the
+ * call, with CINT_UNREPLAYABLE. */
 static cint_status replay_host(cint_ctx *ctx, cint_rt_host_frame *c)
 {
     replay_run *x = (replay_run *)ctx->host_user;
@@ -230,7 +294,7 @@ static cint_status replay_host(cint_ctx *ctx, cint_rt_host_frame *c)
         x->diverged = true;
         return CINT_REFUSED;
     }
-    if (digest) {
+    if (digest && !host_is_wl_present(c)) {
         st = cint_rt_host_live(c);
         if (!host_encode(c, st, true, true, &block, &n)) {
             x->resource = true;

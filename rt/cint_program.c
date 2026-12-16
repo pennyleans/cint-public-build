@@ -1,12 +1,5 @@
-/* rt/cint_program.c: the body of a generated program's C main (SPEC-06 3.2, 3.4a; D-19),
- * included by rt/cint_rt.c inside the `cint_rt` library and counted in its own SPEC-09 4.2
- * row (I/O services lane U5, rt/OPEN.md RT-OQ-74). cint_program_run and its two variants
- * take the destinations as arguments; cint_program_run_args takes a C main's argv, with
- * the `--grant` lines of `cint run --grant` (OQ-300) and the program's host import tables,
- * so that a program's service calls (rt/cint_fs.c, rt/cint_console.c) resolve and are
- * granted. Everything here runs in the program's own process, never in the `cint`
- * command's. */
-
+/* Program entry points (SPEC-06 3.2, 3.4a, RT-OQ-74), included by cint_rt.c.
+ * Only the child process handles the entry destinations, grants and host imports here. */
 
 static cint_status write_stdout(void *user, const uint8_t *bytes, size_t len)
 {
@@ -407,7 +400,7 @@ static int program_run(const cint_program *program, cint_main_fn main_fn, int64_
     bool out_failed = false, ran;
     int kind = fault_dest_kind(fault_dest, &handle), fuel_kind = fault_dest_kind(fuel_dest, &fuel_handle);
     int state_kind = fault_dest_kind(state_dest, &state_handle), status = CINT_EXIT_OK;
-    if (kind < 0 || fuel_kind < 0 || state_kind < 0) return CINT_EXIT_USAGE;
+    if (kind < 0 || fuel_kind < 0 || state_kind < 0 || par_env_usage()) return CINT_EXIT_USAGE;
     if (program == NULL || main_fn == NULL) return CINT_EXIT_INTERNAL;
 #if defined(_WIN32)
     if (_setmode(_fileno(stdout), _O_BINARY) == -1) return CINT_EXIT_ENVIRONMENT;
@@ -425,6 +418,12 @@ static int program_run(const cint_program *program, cint_main_fn main_fn, int64_
     cfg.args_length = args_length;
     cfg.frame_arena_bytes = frame_arena_bytes;   /* 0: the default of SPEC-06 1.4 */
     st = cint_ctx_create(&cfg, &ctx);
+#if defined(CINT_SIMD_DOT)
+    if (st == CINT_REFUSED && !cint_simd_supported()) {
+        err_str("E_UNSUPPORTED: " CINT_SIMD_FEATURE "\n");
+        return CINT_EXIT_ENVIRONMENT;
+    }
+#endif
     if (st == CINT_REFUSED && (imports != NULL || grants != NULL)) {
         /* A grant line the runtime does not take, or a host import that does not resolve (rt/cint_host.c,
          * rt/cint_fs.c): a usage error. With no host function configured here, the first extern that is not a

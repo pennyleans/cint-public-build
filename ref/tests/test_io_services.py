@@ -505,3 +505,33 @@ class Services(unittest.TestCase):
                               "fs.read:/data=" + self.data], cwd=REF_DIR, capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("return I64 10", out.stdout)
+
+    def test_wl_service_grants_and_unavailable(self):
+        src = '''import wl;
+requires wl.surface;
+requires wl.input;
+export I64 run(Grants g) {
+    I64[4] ev;
+    I64[3] at;
+    U32[4] px;
+    I64 a = 0;
+    wl.open(g, 0) catch (e) { a = a * 10 + (e == wl.WlError.denied ? 1 : e == wl.WlError.unavailable ? 2 : 9); };
+    I64 n = wl_wait_tag(g, ev);
+    a = a * 10 + n;
+    wl.present(g, px, 2, 0, 0, 2, 2) catch (e) { a = a * 10 + (e == wl.WlError.denied ? 1 : e == wl.WlError.unavailable ? 2 : 9); };
+    wl.pointer(g, at) catch (e) { a = a * 10 + (e == wl.WlError.denied ? 1 : e == wl.WlError.unavailable ? 2 : 9); };
+    return a;
+}
+I64 wl_wait_tag(Grants g, inout I64[_] ev) {
+    I64 n = wl.wait(g, 0, ev) catch (e) { return e == wl.WlError.denied ? 1 : e == wl.WlError.unavailable ? 2 : 9; };
+    return n;
+}
+'''
+        o = run(src, grants=())
+        self.assertEqual((o.kind, o.value.value), ("value", 1111))
+        o = run(src, grants=("wl.surface",))
+        self.assertEqual((o.kind, o.value.value), ("value", 2221))
+        o = run(src, grants=("wl.input",))
+        self.assertEqual((o.kind, o.value.value), ("value", 1112))
+        o = run(src, grants=("wl.surface", "wl.input"))
+        self.assertEqual((o.kind, o.value.value), ("value", 2222))

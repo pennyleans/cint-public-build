@@ -9,6 +9,37 @@ from __future__ import annotations
 
 import math
 
+from .arith import balanced_trit
+
+
+PACKED_GROUP = {"PT4": 4, "PT5": 5}
+
+
+class PackedTrits:
+    """A private row with a trit-slot interface and zero padding (SPEC-05 5.1 to 5.3)."""
+
+    def __init__(self, elem, length):
+        self.group = PACKED_GROUP[elem]
+        self.data = bytearray((length + self.group - 1) // self.group)
+
+    def __getitem__(self, slot):
+        byte, i = divmod(slot, self.group)
+        raw = self.data[byte]
+        if self.group == 4:
+            # TR-VAL-4: decode all fields, including 10, to a valid trit.
+            return (0, 1, 0, -1)[(raw >> (2 * i)) & 3]
+        signed = raw if raw < 128 else raw - 256
+        return balanced_trit(signed, i) if -121 <= signed <= 121 else 0
+
+    def __setitem__(self, slot, trit):
+        byte, i = divmod(slot, self.group)
+        if self.group == 4:
+            shift = 2 * i
+            self.data[byte] = (self.data[byte] & ~(3 << shift)) | ((trit & 3) << shift)
+        else:
+            # TR-WR-1: replace just this coefficient of the balanced expansion.
+            self.data[byte] = (self.data[byte] + (trit - self[slot]) * 3 ** i) % 256
+
 
 def row_major(shape) -> tuple:
     """The strides of a row-major array of `shape`: the last index varies fastest (SPEC-04 LS-63)."""

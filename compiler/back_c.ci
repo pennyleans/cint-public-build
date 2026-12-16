@@ -214,6 +214,8 @@ void ty_name[b](inout emit.Writer[_] w, inout U8[b] dst, I32 ty) {
         case lowering.T_U512: w_str(w, dst, "U512");
         case lowering.T_T1: w_str(w, dst, "T1");
         case lowering.T_T27: w_str(w, dst, "T27");
+        case lowering.T_PT4: w_str(w, dst, "PT4");
+        case lowering.T_PT5: w_str(w, dst, "PT5");
         case lowering.T_BOOL: w_str(w, dst, "Bool");
         case lowering.T_HANDLE: w_str(w, dst, "Handle");
         case lowering.T_GRANTS: w_str(w, dst, "Grants");
@@ -247,6 +249,8 @@ export void ty_suffix[b](inout emit.Writer[_] w, inout U8[b] dst, I32 ty) {
         case lowering.T_U512: w_str(w, dst, "u512");
         case lowering.T_T1: w_str(w, dst, "t1");
         case lowering.T_T27: w_str(w, dst, "t27");
+        case lowering.T_PT4: w_str(w, dst, "pt4");
+        case lowering.T_PT5: w_str(w, dst, "pt5");
         case lowering.T_BOOL: w_str(w, dst, "bool");
         case lowering.T_HANDLE: w_str(w, dst, "handle");
         case lowering.T_GRANTS: w_str(w, dst, "grants");
@@ -311,6 +315,8 @@ void tag_name[b](inout emit.Writer[_] w, inout U8[b] dst, I32 ty) {
         case lowering.T_U512: w_str(w, dst, "U512");
         case lowering.T_T1: w_str(w, dst, "T1");
         case lowering.T_T27: w_str(w, dst, "T27");
+        case lowering.T_PT4: w_str(w, dst, "PT4");
+        case lowering.T_PT5: w_str(w, dst, "PT5");
         case lowering.T_HANDLE: w_str(w, dst, "HANDLE");
         case lowering.T_GRANTS: w_str(w, dst, "I64");   // the grant set handle
         default: w_str(w, dst, "BOOL");
@@ -712,6 +718,10 @@ void fn_symbol[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, 
         comp_path(w, dst, pbytes, o);
     }
     comp(w, dst, text, toks[funcs[fn].name as I64].start as I64, toks[funcs[fn].name as I64].len as I64);
+    if ((funcs[fn].flags & lowering.FN_KCOPY) != 0) {
+        // A kernel copy (OQ-502); no component starts `_k`.
+        w_str(w, dst, "_k");
+    }
 }
 
 // `cs<ordinal>`, a site object of the function being written (c_site_objects), else
@@ -1213,6 +1223,9 @@ void sir_func[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, i
         }
         if ((funcs[fn].flags & lowering.FN_KERNEL) != 0) {
             w_str(w, dst, "kernel @");
+        } else if ((funcs[fn].flags & lowering.FN_KCOPY) != 0) {
+            // A kernel copy (OQ-502), which the calls of a kernel or a copy name.
+            w_str(w, dst, "kcopy @");
         } else {
             w_str(w, dst, "func @");
         }
@@ -3297,6 +3310,29 @@ void c_index_close[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] te
     emit.w_byte(w, dst, ']');
 }
 
+// A descriptor's SO_EOFF already includes the origin. Parameters carry it separately.
+void c_pt_access[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in scan.Token[t] toks,
+        in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs, in lowering.SirSlot[_] slots, I64 fn, I64 i, Bool store) {
+    I64 k = sir[i].a as I64;
+    if (store) { w_str(w, dst, "cint_pt_set("); }
+    else { w_str(w, dst, "cint_pt_get("); }
+    c_slot(w, dst, text, toks, funcs, slots, fn, k);
+    if (nview(slots, k)) { w_str(w, dst, ".base"); }
+    c_unsigned(w, dst, lowering.group_size(lowering.array_elem(slots[k].ty)));
+    w_str(w, dst, ", ");
+    if (slots[k].kind == lowering.SK_VIEW) {
+        w_str(w, dst, "o_");
+        tok_text(w, dst, text, toks, slots[k].name as I64);
+        w_str(w, dst, " + ");
+    }
+    c_operand(w, dst, text, toks, sir, funcs, slots, fn, sir[i].b as I64);
+    if (store) {
+        w_str(w, dst, ", ");
+        c_operand(w, dst, text, toks, sir, funcs, slots, fn, sir[i].c as I64);
+    }
+    w_str(w, dst, ");");
+}
+
 // The four arguments of array or view slot k passed to a view parameter: its elements, its
 // origin, its extent and its stride. A view parameter passes its own; a local array or an
 // array field passes origin 0 and stride 1.
@@ -3593,9 +3629,11 @@ void reduce_name[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] 
         case 7: w_str(w, dst, "reduce_max.checked.");
         case 8: w_str(w, dst, "count.");
         case 10: w_str(w, dst, "equal.");
+        case 11: w_str(w, dst, "tdot.checked.");
         default: w_str(w, dst, "dot.checked.");
     }
     ty_suffix(w, dst, sir[i].val as I32);
+    if (op == 11) { w_str(w, dst, ".i8"); }
     if (op == 1 || op == 9) {
         emit.w_byte(w, dst, '.');
         ty_suffix(w, dst, sir[i].ty);
@@ -3791,6 +3829,14 @@ void c_view_node[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text
             w_str(w, dst, ", &");
             c_vfield(w, dst, text, toks, funcs, slots, fn, a, "stride", dim);
             fault_tail(w, dst, o);
+            if (lowering.group_size(ty) > 1) {
+                w_str(w, dst, "    if (!cint_pt_view(ctx, ");
+                c_site(w, dst, o, sir[i].site as I64);
+                c_unsigned(w, dst, lowering.group_size(ty));
+                w_str(w, dst, ", &");
+                c_slot(w, dst, text, toks, funcs, slots, fn, a);
+                fault_tail(w, dst, o);
+            }
         case lowering.SO_VEND:
             // The picked dimensions leave the view; the rest move down in order.
             I64 rs = lowering.slot_rank(slots, bb);
@@ -3984,6 +4030,18 @@ void c_view_node[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text
             emit.w_byte(w, dst, ')');
             fault_tail(w, dst, o);
         case lowering.SO_REDUCE:
+            if ((d & 15) == 11) {
+                w_str(w, dst, "    if (!cint_tdot_i32(ctx, ");
+                c_site(w, dst, o, sir[i].site as I64);
+                c_unsigned(w, dst, lowering.group_size(sir[i].val as I32));
+                w_str(w, dst, ", ");
+                c_desc_ref(w, dst, text, toks, funcs, slots, fn, a);
+                w_str(w, dst, ", ");
+                c_desc_ref(w, dst, text, toks, funcs, slots, fn, bb);
+                c_out(w, dst, sir, i);
+                fault_tail(w, dst, o);
+                return;
+            }
             if ((d & 15) == 10) {
                 // equal (ruling OQ-307 A): two views of element type val, a Bool result.
                 w_str(w, dst, "    if (!cint_rt_equal(ctx, ");
@@ -4142,13 +4200,22 @@ void c_view_node[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text
                 nl(w, dst);
                 gd -= 1;
             }
-            w_str(w, dst, "    if (!cint_rt_scratch(ctx, ");
+            if (lowering.group_size(ty) > 1) {
+                w_str(w, dst, "    if (!cint_rt_scratch_pt(ctx, ");
+            } else {
+                w_str(w, dst, "    if (!cint_rt_scratch(ctx, ");
+            }
             c_site(w, dst, o, sir[i].site as I64);
             w_str(w, dst, ", e");
             emit.w_i64(w, dst, j);
-            w_str(w, dst, ", sizeof(");
-            c_type(w, dst, ty);
-            w_str(w, dst, "), &");
+            if (lowering.group_size(ty) > 1) {
+                c_unsigned(w, dst, lowering.group_size(ty));
+            } else {
+                w_str(w, dst, ", sizeof(");
+                c_type(w, dst, ty);
+                emit.w_byte(w, dst, ')');
+            }
+            w_str(w, dst, ", &");
             c_slot(w, dst, text, toks, funcs, slots, fn, a);
             w_str(w, dst, ".base");
             fault_tail(w, dst, o);
@@ -4517,6 +4584,10 @@ void c_params[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, i
     if ((funcs[fn].flags & lowering.FN_KERNEL) != 0) {
         // A kernel's dispatch site and the writable bits of its arguments' views.
         w_str(w, dst, ", cint_site ks, uint32_t kw");
+    }
+    if ((funcs[fn].flags & lowering.FN_KCOPY) != 0) {
+        // A kernel copy: the address of its work-item's step count (OQ-502).
+        w_str(w, dst, ", int64_t *ksp");
     }
     I64 p0 = funcs[fn].pslot0 as I64;
     for p in p0..p0 + (funcs[fn].nparam as I64) {
@@ -6096,7 +6167,9 @@ void c_node[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in 
             w_str(w, dst, "    t");
             emit.w_i64(w, dst, sir[i].dst as I64);
             w_str(w, dst, " = ");
-            if (nview(slots, a)) {
+            if (lowering.group_size(lowering.array_elem(slots[a].ty)) > 1) {
+                c_pt_access(w, dst, text, toks, sir, funcs, slots, fn, i, false);
+            } else if (nview(slots, a)) {
                 // A view's element at offset b (lowering.SO_EOFF).
                 c_velem_open(w, dst, text, toks, funcs, slots, fn, a);
                 c_operand(w, dst, text, toks, sir, funcs, slots, fn, bb);
@@ -6112,7 +6185,11 @@ void c_node[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in 
             }
             nl(w, dst);
         case lowering.SO_ESTORE:
-            if (nview(slots, a)) {
+            if (lowering.group_size(lowering.array_elem(slots[a].ty)) > 1) {
+                w_str(w, dst, "    ");
+                c_pt_access(w, dst, text, toks, sir, funcs, slots, fn, i, true);
+                nl(w, dst);
+            } else if (nview(slots, a)) {
                 w_str(w, dst, "    ");
                 c_velem_open(w, dst, text, toks, funcs, slots, fn, a);
                 c_operand(w, dst, text, toks, sir, funcs, slots, fn, bb);
@@ -6202,7 +6279,12 @@ void c_node[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in 
             if (slots[a].kind == lowering.SK_ARRAY && slots[a].ty < lowering.T_STRUCT && !zero_extent(slots, a) &&
                     !array_initialized(sir, funcs, fn, i)) {
                 w_str(w, dst, "    for (int64_t z = 0; z < ");
-                c_extent(w, dst, text, toks, funcs, slots, fn, a);
+                I64 group = lowering.group_size(lowering.array_elem(slots[a].ty));
+                if (group > 1) {
+                    emit.w_i64(w, dst, (lowering.array_extent(slots[a].ty) + group - 1) / group);
+                } else {
+                    c_extent(w, dst, text, toks, funcs, slots, fn, a);
+                }
                 w_str(w, dst, "; z++) {{ ");
                 c_slot(w, dst, text, toks, funcs, slots, fn, a);
                 w_str(w, dst, "[z] = ");
@@ -7613,6 +7695,10 @@ void c_gpu_items[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text
             nargs += 1;
         }
     }
+    if (back_ptx.calls(sir, ki, ke)) {
+        // The kernel's depth room, its last argument (OQ-502).
+        nargs += 1;
+    }
     I64 nred = back_ptx.reductions(sir, ki, ke, end);
     w_str(w, dst, "#if defined(CINT_GPU_CUDA)");
     nl(w, dst);
@@ -7647,6 +7733,14 @@ void c_gpu_items[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text
                 w_str(w, dst, "}},");
                 nl(w, dst);
             }
+        }
+        if (back_ptx.calls(sir, ki, ke)) {
+            if ((funcs[fn].lean & LN_ROOM) != 0) {
+                w_str(w, dst, "            {{NULL, 0u, (uint64_t)dr}},");
+            } else {
+                w_str(w, dst, "            {{NULL, 0u, (uint64_t)(cint_rt_head_of(ctx)->depth_limit - cint_rt_head_of(ctx)->depth)}},");
+            }
+            nl(w, dst);
         }
         w_str(w, dst, "        }};");
         nl(w, dst);
@@ -8044,6 +8138,9 @@ void c_kernel_node[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] te
         case lowering.SO_KITEM:
             // The `over` variables of work-item kwi, row-major: the last varies fastest.
             I64 cc = sir[i].c as I64;
+            if (par_item(sir, funcs, slots, o, fn) == i) {
+                c_par_hook(w, dst, text, toks, sir, funcs, slots, pbytes, o, i);
+            }
             w_str(w, dst, "    kwi = ");
             c_operand(w, dst, text, toks, sir, funcs, slots, fn, a);
             emit.w_byte(w, dst, ';');
@@ -8063,7 +8160,11 @@ void c_kernel_node[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] te
                 nl(w, dst);
             }
         case lowering.SO_KSTEP:
-            w_str(w, dst, "    kst += 1;");
+            if ((funcs[o[0].fn].flags & lowering.FN_KCOPY) != 0) {
+                w_str(w, dst, "    *ksp += 1;");
+            } else {
+                w_str(w, dst, "    kst += 1;");
+            }
             nl(w, dst);
         case lowering.SO_KRED:
             c_kred(w, dst, text, toks, sir, funcs, slots, o, i, false, 0);
@@ -8079,6 +8180,15 @@ void c_kernel_node[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] te
                 w_str(w, dst, "        goto fault;");
                 nl(w, dst);
                 w_str(w, dst, "    }}");
+                nl(w, dst);
+                w_str(w, dst, "#endif");
+                nl(w, dst);
+            }
+            if (sir[i].f == 2 && par_item(sir, funcs, slots, o, fn) >= 0) {
+                // A worker context ran its chunk (c_par_hook): the caller publishes.
+                w_str(w, dst, "#if !defined(CINT_GPU_CUDA)");
+                nl(w, dst);
+                w_str(w, dst, "    if (cint_rt_par_worker(ctx)) return true;");
                 nl(w, dst);
                 w_str(w, dst, "#endif");
                 nl(w, dst);
@@ -8222,6 +8332,15 @@ void kernel_locals[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_
     nl(w, dst);
     w_str(w, dst, "    (void)kwn; (void)kc0; (void)kc1; (void)kc2; (void)kc3;");
     nl(w, dst);
+    if (par_item(sir, funcs, slots, o, fn) >= 0) {
+        // 1 once the dispatch passed its range hook (c_par_hook).
+        w_str(w, dst, "#if !defined(CINT_GPU_CUDA)");
+        nl(w, dst);
+        w_str(w, dst, "    uint32_t kpq = 0u;");
+        nl(w, dst);
+        w_str(w, dst, "#endif");
+        nl(w, dst);
+    }
     if (o[0].gpu == 1) {
         // gpu-cuda: 1 once the device ran every item, 2 once item kgl is left to the host.
         w_str(w, dst, "#if defined(CINT_GPU_CUDA)");
@@ -8276,6 +8395,185 @@ void kernel_locals[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_
             nl(w, dst);
         }
     }
+}
+
+// Thread-parallel dispatch on cpu-c17 (OQ-504 A; SIMD unit module SIMD-5; rt/cint_par.h). The
+// SO_KITEM node of kernel fn when its work-items can run on the context's threads, else -1: a
+// kernel with no scalar `out` (so no reduction), whose parameters are views and scalars, with
+// no lean or twin form and no result, whose item loop is lower_kernel's: SO_LOOP with a head
+// label, SO_TEST of the item counter against N, the counter's load and SO_KITEM.
+I64 par_item(in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs, in lowering.SirSlot[_] slots,
+        in Out[_] o, I64 fn) {
+    if ((funcs[fn].flags & lowering.FN_KERNEL) == 0 || o[0].spec == 2 ||
+            (funcs[fn].lean & (LN_ROOM | LN_COUNTS)) != 0 || funcs[fn].result != lowering.T_NONE) {
+        return -1;
+    }
+    I64 p0 = funcs[fn].pslot0 as I64;
+    for p in p0..p0 + (funcs[fn].nparam as I64) {
+        I32 sk = slots[p].kind;
+        if ((sk != lowering.SK_NVIEW && sk != lowering.SK_PARAM) || zero_borrow(slots, p)) {
+            return -1;
+        }
+    }
+    I64 it = -1;
+    for i in (funcs[fn].first as I64) + 2..(funcs[fn].last as I64) {
+        if ((sir[i].op & lowering.OP_MASK) == lowering.SO_KITEM) {
+            it = i;
+        }
+    }
+    if (it < 0 || (sir[it].op & lowering.FL_LIVE) == 0 ||
+            (sir[it - 2].op & lowering.OP_MASK) != lowering.SO_TEST) {
+        return -1;
+    }
+    I64 lp = sir[it - 2].b as I64;
+    I64 cmp = sir[it - 2].a as I64;
+    I64 wv = sir[it].a as I64;
+    if (lp < 0 || cmp < 0 || wv < 0 || (sir[lp].op & lowering.OP_MASK) != lowering.SO_LOOP ||
+            (sir[lp].op & lowering.FL_HEAD) == 0 || (sir[cmp].op & lowering.OP_MASK) != lowering.SO_CMP ||
+            (sir[wv].op & lowering.OP_MASK) != lowering.SO_LOAD) {
+        return -1;
+    }
+    I64 lim = sir[cmp].b as I64;
+    if (lim < 0 || (sir[lim].op & lowering.OP_MASK) != lowering.SO_LOAD) {
+        return -1;
+    }
+    return it;
+}
+
+// Whether a function of the module has a range hook (par_item): its C includes cint_par.h.
+Bool par_any(in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs, in lowering.SirSlot[_] slots,
+        in lowering.LState[_] ls, in Out[_] o) {
+    for fn in 0..ls[0].nfunc {
+        if ((funcs[fn].flags & lowering.FN_USED) != 0 && par_item(sir, funcs, slots, o, fn) >= 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The re-entry of kernel fn (par_item) through which a worker context runs a chunk of its
+// work-items: `<name>_par`, whose params point to the kernel's own parameters after ctx (no
+// name EMIT-22 encodes ends in `_par`, since a name's underscores are written x5F).
+void c_par_entry[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in scan.Token[t] toks,
+        in lowering.SirFunc[_] funcs, in lowering.SirSlot[_] slots, in U8[_] pbytes, in Out[_] o, I64 fn) {
+    // gpu-cuda builds have no range hook, so no trampoline either.
+    w_str(w, dst, "#if !defined(CINT_GPU_CUDA)");
+    nl(w, dst);
+    w_str(w, dst, "static bool ");
+    fn_symbol(w, dst, text, toks, funcs, pbytes, o, fn);
+    w_str(w, dst, "_par(cint_ctx *ctx, void *const *p)");
+    nl(w, dst);
+    w_str(w, dst, "{{");
+    nl(w, dst);
+    w_str(w, dst, "    return ");
+    fn_symbol(w, dst, text, toks, funcs, pbytes, o, fn);
+    w_str(w, dst, "(ctx, *(const cint_site *)p[0], *(const uint32_t *)p[1]");
+    I64 p0 = funcs[fn].pslot0 as I64;
+    for p in p0..p0 + (funcs[fn].nparam as I64) {
+        w_str(w, dst, ", *(const ");
+        if (slots[p].kind == lowering.SK_NVIEW) {
+            w_str(w, dst, "cint_vdesc");
+        } else {
+            c_slot_type(w, dst, text, toks, funcs, slots, pbytes, o, slots[p].ty);
+        }
+        w_str(w, dst, " *)p[");
+        emit.w_i64(w, dst, p - p0 + 2);
+        emit.w_byte(w, dst, ']');
+    }
+    w_str(w, dst, ");");
+    nl(w, dst);
+    w_str(w, dst, "}}");
+    nl(w, dst);
+    w_str(w, dst, "#endif");
+    nl(w, dst);
+}
+
+// The range hook at kernel fn's first work-item, SO_KITEM node i (par_item): once a dispatch,
+// cint_rt_par_items runs the items on the context's threads and moves the item counter to
+// where the scalar loop resumes, or in a worker context gives the counter and N its chunk;
+// then the loop's test runs again. gpu-cuda runs the items on the device instead.
+void c_par_hook[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in scan.Token[t] toks,
+        in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs, in lowering.SirSlot[_] slots, in U8[_] pbytes,
+        in Out[_] o, I64 i) {
+    I64 fn = o[0].fn;
+    I64 lp = sir[i - 2].b as I64;
+    I64 cmp = sir[i - 2].a as I64;
+    I64 lim = sir[cmp].b as I64;
+    I64 wv = sir[i].a as I64;
+    I64 wk = sir[wv].a as I64;
+    I64 nk = sir[lim].a as I64;
+    I64 p0 = funcs[fn].pslot0 as I64;
+    w_str(w, dst, "#if !defined(CINT_GPU_CUDA)");
+    nl(w, dst);
+    w_str(w, dst, "    if (kpq == 0u) {{");
+    nl(w, dst);
+    // Filled element by element: MSVC /W4 warns C4204 on a non-constant aggregate initializer.
+    I64 np = funcs[fn].nparam as I64;
+    w_str(w, dst, "        void *kpa[");
+    emit.w_i64(w, dst, np + 2);
+    w_str(w, dst, "];");
+    nl(w, dst);
+    I64 ns = 0;
+    for j in (funcs[fn].first as I64)..i {
+        if ((sir[j].op & lowering.OP_MASK) == lowering.SO_KSTAGE && (sir[j].op & lowering.FL_LIVE) != 0) {
+            ns += 1;
+        }
+    }
+    if (ns > 0) {
+        w_str(w, dst, "        cint_vdesc *kps[");
+        emit.w_i64(w, dst, ns);
+        w_str(w, dst, "];");
+        nl(w, dst);
+    }
+    w_str(w, dst, "        kpa[0] = (void *)&ks;");
+    nl(w, dst);
+    w_str(w, dst, "        kpa[1] = (void *)&kw;");
+    nl(w, dst);
+    for p in p0..p0 + np {
+        w_str(w, dst, "        kpa[");
+        emit.w_i64(w, dst, p - p0 + 2);
+        w_str(w, dst, "] = (void *)&v_");
+        param_name(w, dst, text, toks, slots, p, p0);
+        emit.w_byte(w, dst, ';');
+        nl(w, dst);
+    }
+    I64 si = 0;
+    for j in (funcs[fn].first as I64)..i {
+        if ((sir[j].op & lowering.OP_MASK) == lowering.SO_KSTAGE && (sir[j].op & lowering.FL_LIVE) != 0) {
+            w_str(w, dst, "        kps[");
+            emit.w_i64(w, dst, si);
+            w_str(w, dst, "] = &");
+            c_slot(w, dst, text, toks, funcs, slots, fn, sir[j].a as I64);
+            emit.w_byte(w, dst, ';');
+            nl(w, dst);
+            si += 1;
+        }
+    }
+    w_str(w, dst, "        kpq = 1u;");
+    nl(w, dst);
+    w_str(w, dst, "        if (!cint_rt_par_items(ctx, ks, ");
+    fn_symbol(w, dst, text, toks, funcs, pbytes, o, fn);
+    if (ns > 0) {
+        w_str(w, dst, "_par, kpa, kps, ");
+    } else {
+        w_str(w, dst, "_par, kpa, NULL, ");
+    }
+    emit.w_i64(w, dst, ns);
+    w_str(w, dst, "u, &");
+    c_slot(w, dst, text, toks, funcs, slots, fn, wk);
+    w_str(w, dst, ", &");
+    c_slot(w, dst, text, toks, funcs, slots, fn, nk);
+    w_str(w, dst, ")) ");
+    c_fault(w, dst, o);
+    nl(w, dst);
+    w_str(w, dst, "        goto ");
+    c_label(w, dst, o, lp, 'h');
+    emit.w_byte(w, dst, ';');
+    nl(w, dst);
+    w_str(w, dst, "    }}");
+    nl(w, dst);
+    w_str(w, dst, "#endif");
+    nl(w, dst);
 }
 
 // Whether function fn keeps its fuel count in the local `fu` (SPEC-01 IM-142): it charges
@@ -8562,6 +8860,11 @@ void call_open[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, 
             w_str(w, dst, ", lh->fuel_used");
         }
     }
+    if ((funcs[a].flags & lowering.FN_KCOPY) != 0 && (funcs[o[0].fn].flags & lowering.FN_KCOPY) != 0) {
+        w_str(w, dst, ", ksp");
+    } else if ((funcs[a].flags & lowering.FN_KCOPY) != 0) {
+        w_str(w, dst, ", &kst");
+    }
 }
 
 // `cint_rt_lean_unwind(ctx, <site>); `: the caller's site goes into the record.
@@ -8690,7 +8993,8 @@ void spec_leave[b](inout emit.Writer[_] w, inout U8[b] dst) {
 // imported variable, a wide node, a view's index check or one of a statically empty extent,
 // and a built-in that can fault other than isqrt (note section 3.10, kept helpers).
 Bool spec_alone(in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs, in lowering.SirSlot[_] slots, I64 fn) {
-    if ((funcs[fn].lean & LN_ON) == 0 || (funcs[fn].flags & (lowering.FN_OBSERVES | lowering.FN_UNRESTRICTED)) != 0) {
+    if ((funcs[fn].lean & LN_ON) == 0 ||
+            (funcs[fn].flags & (lowering.FN_OBSERVES | lowering.FN_UNRESTRICTED | lowering.FN_KCOPY)) != 0) {
         return false;
     }
     for i in funcs[fn].first as I64..funcs[fn].last as I64 {
@@ -9348,6 +9652,8 @@ void c_func[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in 
         } else if (slots[k].kind == lowering.SK_ARRAY) {
             // A zero extent is declared with one element, which is never read (C17 6.7.6.2).
             I64 m = lowering.array_extent(slots[k].ty);
+            I64 group = lowering.group_size(lowering.array_elem(slots[k].ty));
+            m = (m + group - 1) / group;
             if (m == 0 || zero_slot(slots, k)) {
                 m = 1;
             }
@@ -11649,7 +11955,8 @@ export Bool uses_tern(in lowering.Sir[_] sir, in lowering.SirSlot[_] slots, in l
         I32 sk = slots[k].kind;
         if (sk != lowering.SK_SDECL && sk != lowering.SK_ESET && sk != lowering.SK_EVAL && sk != lowering.SK_WIDEN &&
                 sk != lowering.SK_WRUN && slots[k].ty < lowering.T_STRUCT &&
-                (lowering.is_tern(slots[k].ty) || lowering.is_tern(lowering.array_elem(slots[k].ty)))) {
+                (lowering.is_tern(slots[k].ty) || lowering.is_tern(lowering.array_elem(slots[k].ty)) ||
+                 lowering.group_size(lowering.array_elem(slots[k].ty)) > 1)) {
             return true;
         }
     }
@@ -11814,6 +12121,11 @@ export void write_c[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] t
         uses_q(sir, slots, ls) || (o[0].root == 1 && catalog_q(decls)),
         uses_tern(sir, slots, ls) || (o[0].root == 1 && catalog_tern(decls)));
     head_gpu(w, dst, text, toks, funcs, pbytes, o, why);
+    if (par_any(sir, funcs, slots, ls, o)) {
+        // Thread-parallel dispatch (OQ-504), only in a module with a range hook (par_item).
+        w_str(w, dst, "#include \"cint_par.h\"");
+        nl(w, dst);
+    }
     nl(w, dst);
     // The site table (EMIT-23) and the module descriptors.
     w_str(w, dst, "CINT_RT_INTERNAL const cint_site_info cg");
@@ -11904,6 +12216,10 @@ export void write_c[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] t
     for fn in 0..ls[0].nfunc {
         if ((funcs[fn].flags & lowering.FN_USED) != 0 &&
                 (funcs[fn].flags & (lowering.FN_IMPORT | lowering.FN_EXTERN)) == 0) {
+            if (par_item(sir, funcs, slots, o, fn) >= 0) {
+                nl(w, dst);
+                c_par_entry(w, dst, text, toks, funcs, slots, pbytes, o, fn);
+            }
             nl(w, dst);
             c_func(w, dst, text, toks, sir, funcs, slots, pbytes, o, fn, lits, decls);
         }

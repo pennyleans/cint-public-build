@@ -1,0 +1,20 @@
+case kernel/neg_min_i64
+clause SPEC-01 4.1 (checked unary `-` of I64.min faults; `0 -%` wraps it); SPEC-09 BACK-05 (OQ-501)
+format 4
+source reference
+outcome fault
+stdout-bytes 0
+fuel-consumed 4
+fault.code E_OVERFLOW
+fault.operation neg.checked.i64
+fault.operand I64 -9223372036854775808
+fault.exact 9223372036854775808
+fault.limit I64 9223372036854775807
+fault.position kernel/neg_min_i64.ci:8:27
+fault.revision self
+fault.source-map self
+fault.phase work-item
+fault.kernel kernel.neg_min_i64.flip
+fault.address 0 2 4
+fault.stack-depth 1
+fault.stack kernel/neg_min_i64.ci:15:5

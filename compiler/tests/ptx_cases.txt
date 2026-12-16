@@ -21,9 +21,12 @@ conformance/kernel/heat_hot_spot.ci ptx golden
 conformance/kernel/heat_rounding_rf3.ci ptx
 conformance/kernel/heat_sum_i32_epilogue.ci ptx
 conformance/kernel/inout_copy_in_copy_out.ci ptx
+conformance/kernel/lane_q_half_sweep.ci unsupported fixed
+conformance/kernel/lane_q_i16_halving.ci unsupported builtin
 conformance/kernel/min_no_contributions.ci ptx
 conformance/kernel/scale_over_2d.ci ptx golden
 conformance/kernel/shape_two_pass.ci ptx
+conformance/kernel/sum_bound_plain_add.ci ptx
 conformance/kernel/total_checked_fold.ci ptx
 conformance/kernel/total_empty.ci ptx
 conformance/kernel/total_exact_epilogue_overflow.ci ptx
@@ -33,16 +36,17 @@ conformance/kernel/unpublished_after_fault.ci ptx
 conformance/kernel/where_violation.ci ptx
 conformance/kernel/write_rule_c5031.ci stopped
 conformance/kernel/zero_work_items.ci ptx
+compiler/tests/ptx/ptx_bits.ci ptx
+compiler/tests/ptx/ptx_div.ci ptx
 compiler/tests/ptx/ptx_forms.ci ptx golden
 compiler/tests/ptx/ptx_logic.ci ptx
-compiler/tests/ptx/refuse_as_wrap.ci unsupported as.wrap
+compiler/tests/ptx/ptx_neg.ci ptx
+compiler/tests/ptx/ptx_private_array.ci ptx
+compiler/tests/ptx/ptx_sat.ci ptx
+compiler/tests/ptx/ptx_shift.ci ptx
 compiler/tests/ptx/refuse_array.ci unsupported array
-compiler/tests/ptx/refuse_bits.ci unsupported bits
+compiler/tests/ptx/refuse_as_wrap.ci unsupported as.wrap
 compiler/tests/ptx/refuse_builtin.ci unsupported builtin
-compiler/tests/ptx/refuse_div.ci unsupported div
-compiler/tests/ptx/refuse_neg.ci unsupported neg
 compiler/tests/ptx/refuse_params.ci unsupported params
-compiler/tests/ptx/refuse_sat.ci unsupported sat
-compiler/tests/ptx/refuse_shift.ci unsupported shift
 compiler/tests/ptx/refuse_store_narrow.ci unsupported store.narrow
 compiler/tests/ptx/refuse_switch.ci unsupported switch

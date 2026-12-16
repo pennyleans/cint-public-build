@@ -46,12 +46,13 @@ class UnsupportedLines(unittest.TestCase):
     def test_repository_backend_lines(self):
         # each names a case of the suite and a capability that back_ptx names (cap_name); 16 since
         # fixed/kernel_scale_reduce_q80_48 (OQ-294), 18 since the two lane Q kernels of S-1 U-1
-        # (kernel/lane_q_half_sweep, kernel/lane_q_i16_halving; OQ-338)
+        # (kernel/lane_q_half_sweep, kernel/lane_q_i16_halving; OQ-338), 10 since the widened cuda
+        # profile compares the 8 kernel tables of sat, div, rem and the shifts (OQ-501)
         entries = cint_check.read_unsupported(ROOT / "conformance" / "unsupported.txt")
         names = set(re.findall(r'w_str\(w, dst, "([a-z.]+)"\)',
                                (ROOT / "compiler" / "back_ptx.ci").read_text(encoding="utf-8")))
         gpu = {case: v for (case, compiler), v in entries.items() if compiler == GPU}
-        self.assertEqual(len(gpu), 18)
+        self.assertEqual(len(gpu), 10)
         for case, (_, _, reason) in gpu.items():
             self.assertIn(reason.split(" ")[1], names, case)
             self.assertTrue((ROOT / "conformance" / (case + ".ci")).is_file(), case)

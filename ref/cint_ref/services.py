@@ -35,11 +35,12 @@ import signal
 import stat
 import sys
 
-__all__ = ["FS_VALUES", "CONSOLE_VALUES", "ServiceStatus", "FsStatus", "ConsoleStatus", "HostError", "parse_grants",
-           "fs_call", "console_call", "console_restore"]
+__all__ = ["FS_VALUES", "CONSOLE_VALUES", "WL_VALUES", "ServiceStatus", "FsStatus", "ConsoleStatus", "WlStatus",
+           "HostError", "parse_grants", "fs_call", "console_call", "console_restore", "wl_call"]
 
 FS_VALUES = ("path", "denied", "not_found", "exists", "not_directory", "is_directory", "not_empty", "bounds", "quota")
 CONSOLE_VALUES = ("denied", "closed", "unavailable")
+WL_VALUES = ("denied", "unavailable", "closed", "busy")
 SEGMENT = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.")
 RESERVED = {"CON", "PRN", "AUX", "NUL"} | {"COM%d" % i for i in range(1, 10)} | {"LPT%d" % i for i in range(1, 10)}
 MAX_PATH = 4095       # the logical path this implementation takes (rt/cint_fs.c FS_MAX_PATH)
@@ -56,6 +57,10 @@ class ServiceStatus(Exception):
 
 class FsStatus(ServiceStatus):
     """A failed fs/1 operation: `name` is the FsError value."""
+
+
+class WlStatus(ServiceStatus):
+    """A failed wl/1 operation: `name` is the WlError value."""
 
 
 class ConsoleStatus(ServiceStatus):
@@ -444,3 +449,29 @@ def console_call(name: str, args: list, out: bytearray):
             buf.buf[off] = b
         return len(data)
     raise HostError("no operation `%s` of console/1" % name)
+
+
+# -- wl/1 (rt/cint_wl.c; OQ-516 B) ------------------------------------------------------------------
+
+
+def wl_call(name: str, args: list):
+    """`wl/1.<name>` over the evaluated arguments after the grant set: `cint_ref` opens no Wayland
+    display, checking contract bounds and returning `unavailable` (SPEC-07 SEC-OS-10)."""
+    if name == "open":
+        layer, = args
+        if layer < 0 or layer > 3:
+            raise HostError("layer out of range 0..3")
+    elif name == "present":
+        px, w, x0, y0, x1, y1 = args
+        n = len(px.offsets())
+        if w < 0 or x0 < 0 or y0 < 0 or x0 > x1 or x1 > w or y0 > y1:
+            raise HostError("rectangle out of bounds")
+        if x0 < x1 and y0 < y1 and (w == 0 or (y1 - 1) * w + x1 > n):
+            raise HostError("rectangle exceeds pixel buffer")
+    elif name == "pointer":
+        at, = args
+        if len(at.offsets()) < 3:
+            raise HostError("pointer output shorter than 3 elements")
+    elif name != "wait":
+        raise HostError("unknown wl/1 operation %r" % (name,))
+    raise WlStatus("unavailable")

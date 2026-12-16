@@ -77,7 +77,15 @@ static void *load(const char *path, wb_buf *err)
         /* A full path, so the loader takes this file and searches nothing for it. */
         DWORD m = GetFullPathNameW(w, 0, NULL, NULL);
         full = m > 0 ? malloc((size_t)m * sizeof *full) : NULL;
-        if (full != NULL && GetFullPathNameW(w, m, full, NULL) < m) h = LoadLibraryW(full);
+        if (full != NULL && GetFullPathNameW(w, m, full, NULL) < m) {
+            /* A file that is not an image fails the load with an error, never a modal dialog. */
+            DWORD old = 0;
+            BOOL quiet = SetThreadErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX, &old);
+            h = LoadLibraryW(full);
+            DWORD e = GetLastError();
+            if (quiet) (void)SetThreadErrorMode(old, NULL);
+            SetLastError(e);
+        }
     }
     if (h == NULL) wb_f(err, "cannot load %s (Windows error %lu)", path, (unsigned long)GetLastError());
     free(full);

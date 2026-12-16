@@ -1,0 +1,13 @@
+// case: probes/packed_alignment
+// clause: SPEC-05 TR-VIEW-3 (an unaligned origin at runtime)
+// entry: run; args: none
+
+I32 product(in PT5[_] w, in I8[_] x, I64 start) {
+    return tdot(I32, w[start..6], x);
+}
+
+export I32 run() {
+    PT5[6] w;
+    I8[5] x;
+    return product(w, x, 1);
+}

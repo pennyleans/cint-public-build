@@ -170,6 +170,20 @@ export const I32 WC_DECL = 6;
 // ternary helpers' (back_c.tern_node).
 export const I32 T_T1 = 0x41;
 export const I32 T_T27 = 0x42;
+export const I32 T_PT5 = 0x43;
+export const I32 T_PT4 = 0x44;
+
+// Trit slots per byte, or one element per storage unit for unpacked types.
+export I64 group_size(I32 ty) {
+    if (ty == T_PT4) { return 4; }
+    if (ty == T_PT5) { return 5; }
+    return 1;
+}
+
+export I32 indexed_type(I32 ty) {
+    if (group_size(ty) > 1) { return T_T1; }
+    return ty;
+}
 // Box 12: a handle (SPEC-03 M-12), a cint_handle in C (rt/cint_mem.h); decl.ci's tag of a
 // memory type.
 export const I32 T_HANDLE = 0x74;
@@ -638,6 +652,12 @@ export const I32 FN_ARGS = 268435456;
 // variable, wide or fixed-point node, view index check or statically empty extent, and no
 // faulting built-in but isqrt, whose callees are all in the set. Its twin runs unchecked.
 export const I32 FN_SPEC = 536870912;
+// A kernel copy (OQ-502): a second row of a function that a kernel body or another copy
+// calls, with the same node, name and parameter slots, lowered after every other function
+// with the work-item's step count (SO_KSTEP; SPEC-01 IM-113), its first node the count of
+// the call. Its calls are SO_CALL nodes with b 2, to copies. back_c.ci writes it with the
+// count's address after the hidden parameters, back_ptx.ci as a `.func`.
+export const I32 FN_KCOPY = 1073741824;
 
 // Whether slot k is a `Grants` parameter (FN_GRANTS).
 export Bool is_grants(in SirSlot[_] slots, I64 k) {
@@ -757,6 +777,7 @@ export Bool is_tern(I32 ty) {
 // The binary integer type of ternary type ty's carrier (I8 for T1, I64 for T27), ty itself
 // for any other type: what a print, a pattern or a store of its value reads.
 export I32 carrier(I32 ty) {
+    if (group_size(ty) > 1) { return T_U8; }
     if (ty == T_T1) {
         return T_I8;
     }
@@ -2272,7 +2293,7 @@ I64 element[t, ns, r](in scan.Token[t] toks, inout Sir[ns] sir, in SirSlot[_] sl
     if (index_check(toks, sir, diag, ls, array_elem(slots[k].ty), k, v, tk) < 0) {
         return -1;
     }
-    I64 i = def_sir(toks, sir, diag, ls, SO_ELOAD, array_elem(slots[k].ty), tk);
+    I64 i = def_sir(toks, sir, diag, ls, SO_ELOAD, indexed_type(array_elem(slots[k].ty)), tk);
     if (i >= 0) {
         sir[i].a = k as I32;
         sir[i].b = v as I32;
@@ -2601,6 +2622,7 @@ void index_step[n, t, m, ns, s, r](in U8[n] text, in scan.Token[t] toks, in pars
             give(ls, VIEW_ARG - h, ety, first, ls[0].nsir);
             return;
         }
+        ety = indexed_type(ety);
         if (place) {
             give(ls, off, ety, first, ls[0].nsir);
             ls[0].rend = k;
@@ -2683,7 +2705,7 @@ Bool arrayfn_array(I64 id, I64 j, I64 nv) {
     if (id == resolve.AF_FILL) {
         return j == 0;
     }
-    return id == resolve.AF_COPY || id == resolve.AF_DOT || id == resolve.AF_EQUAL || j == nv - 1;
+    return id == resolve.AF_COPY || id == resolve.AF_DOT || id == resolve.AF_TDOT || id == resolve.AF_EQUAL || j == nv - 1;
 }
 
 // The arguments of array built-in call x before its values: a written result type of
@@ -2694,7 +2716,7 @@ I64 arrayfn_skip(in parse.Node[_] nodes, in resolve.Sem[_] sem, I64 x) {
     if (id == resolve.AF_FOLD) {
         return 1;
     }
-    if ((id == resolve.AF_SUM || id == resolve.AF_DOT) && a0 >= 0 && nodes[a0].kind == parse.N_TYPENAME) {
+    if ((id == resolve.AF_SUM || id == resolve.AF_DOT || id == resolve.AF_TDOT) && a0 >= 0 && nodes[a0].kind == parse.N_TYPENAME) {
         return 1;
     }
     return 0;
@@ -2721,8 +2743,8 @@ I64 arrayfn_values(in parse.Node[_] nodes, in resolve.Sem[_] sem, I64 x) {
     return nv;
 }
 
-// The CINT_REDUCE_* operation of reduction call x (rt/cint_rt.h section 14), 10 for `equal`
-// (cint_rt_equal; ruling OQ-307 A), or 0.
+// The CINT_REDUCE_* operation of reduction call x (rt/cint_rt.h section 14), 10 for
+// cint_rt_equal, 11 for cint_tdot_i32 (packed by I8), or 0.
 I64 reduce_op(in resolve.Sem[_] sem, I64 x) {
     switch (sem[x].lit_at) {
         case resolve.AF_SUM: return 1;
@@ -2738,6 +2760,7 @@ I64 reduce_op(in resolve.Sem[_] sem, I64 x) {
         case resolve.AF_COUNT: return 8;
         case resolve.AF_DOT: return 9;
         case resolve.AF_EQUAL: return 10;
+        case resolve.AF_TDOT: return 11;
         default: return 0;
     }
 }
@@ -2872,7 +2895,7 @@ void arrayfn_step[n, t, m, ns, s, r](in U8[n] text, in scan.Token[t] toks, in pa
     }
     I64 ys = -1;
     I64 init = NO_OPERAND;
-    if (id == resolve.AF_DOT || id == resolve.AF_EQUAL) {
+    if (id == resolve.AF_DOT || id == resolve.AF_TDOT || id == resolve.AF_EQUAL) {
         ys = k;
         k = view_value(toks, slots, diag, ls, st[v0].a as I64, tk);
         if (k < 0 || !lease_check(toks, sir, slots, diag, ls, k, tk)) {
@@ -2910,7 +2933,23 @@ void arrayfn_step[n, t, m, ns, s, r](in U8[n] text, in scan.Token[t] toks, in pa
 
 // Whether the function being lowered is a kernel.
 Bool in_kernel(in SirFunc[_] funcs, in LState[_] ls) {
-    return ls[0].func >= 0 && (funcs[ls[0].func].flags & FN_KERNEL) != 0;
+    return ls[0].func >= 0 && (funcs[ls[0].func].flags & (FN_KERNEL | FN_KCOPY)) != 0;
+}
+
+// Whether a kernel body may call function fn (OQ-503): a function of this module, not an
+// extern or a kernel, whose parameters are integer or Bool scalars and whose result is one.
+Bool kernel_callable(in SirFunc[_] funcs, in SirSlot[_] slots, I64 fn) {
+    if ((funcs[fn].flags & (FN_EXTERN | FN_KERNEL | FN_IMPORT | FN_SCRIPT | FN_ERRU | FN_ARGS)) != 0 ||
+            (funcs[fn].result != T_BOOL && !is_int(funcs[fn].result))) {
+        return false;
+    }
+    I64 p0 = funcs[fn].pslot0 as I64;
+    for p in p0..p0 + (funcs[fn].nparam as I64) {
+        if (slots[p].kind != SK_PARAM || (slots[p].ty != T_BOOL && !is_int(slots[p].ty))) {
+            return false;
+        }
+    }
+    return true;
 }
 
 // The slot that the element stores of a kernel's work-item write for array slot k: its
@@ -4711,12 +4750,16 @@ void call_step[n, t, m, ns, s, r](in U8[n] text, in scan.Token[t] toks, in parse
     if (st[f].state == 0) {
         I64 fn = -1;
         if (in_kernel(funcs, ls)) {
-            // A call from a kernel body: the callee's operations count toward the
-            // work-item's steps (SPEC-01 IM-113), which a function of B1 does not keep.
-            unsupported(toks, diag, ls, tk, U_CALL);
-            return;
-        }
-        if (nodes[callee].kind == parse.N_FIELD) {
+            // A call from a kernel body or a copy: lower_copies points it at the callee's
+            // kernel copy (OQ-502).
+            if (nodes[callee].kind == parse.N_NAME && (nodes[callee].flags & parse.F_PAREN) == 0) {
+                fn = find_func(text, toks, funcs, ls, tk);
+            }
+            if (fn < 0 || !kernel_callable(funcs, slots, fn)) {
+                unsupported(toks, diag, ls, tk, U_CALL);
+                return;
+            }
+        } else if (nodes[callee].kind == parse.N_FIELD) {
             fn = find_import(text, toks, funcs, ls, nodes[nodes[callee].a as I64].tok as I64, tk);
             if (fn < 0 || (funcs[fn].flags & (FN_ICONST | FN_ISTRUCT)) != 0) {
                 unsupported_import(toks, diag, ls, tk);
@@ -4934,6 +4977,8 @@ void call_step[n, t, m, ns, s, r](in U8[n] text, in scan.Token[t] toks, in parse
     sir[i].b = 0;
     if ((funcs[fn].flags & FN_EXTERN) != 0) {
         sir[i].b = 1;
+    } else if (in_kernel(funcs, ls)) {
+        sir[i].b = 2;
     }
     sir[i].c = (k + nsz) as I32;
     site(sir, ls, i);
@@ -6119,7 +6164,7 @@ I64 array_kind(in parse.Node[_] nodes, in resolve.Sem[_] sem, I64 y) {
 // none in a kernel (LS-110).
 void frame_charge[t, ns, r](in scan.Token[t] toks, inout Sir[ns] sir, in SirFunc[_] funcs,
         inout limits.CompilerDiag[r] diag, inout LState[_] ls, I64 n, I64 tk) {
-    if ((funcs[ls[0].func].flags & FN_KERNEL) != 0) {
+    if ((funcs[ls[0].func].flags & (FN_KERNEL | FN_KCOPY)) != 0) {
         return;
     }
     I64 i = add_sir(toks, sir, diag, ls, SO_FRAME, T_NONE, tk);
@@ -6133,7 +6178,7 @@ void frame_charge[t, ns, r](in scan.Token[t] toks, inout Sir[ns] sir, in SirFunc
 void frame_mark[t, m, ns, r](in scan.Token[t] toks, in parse.Node[m] nodes, in resolve.Sem[_] sem,
         inout Sir[ns] sir, in SirFunc[_] funcs, inout parse.Frame[_] st, inout limits.CompilerDiag[r] diag,
         inout LState[_] ls, I64 f, I64 x) {
-    if ((funcs[ls[0].func].flags & FN_KERNEL) != 0) {
+    if ((funcs[ls[0].func].flags & (FN_KERNEL | FN_KCOPY)) != 0) {
         return;
     }
     I64 parts = 0;
@@ -7161,7 +7206,7 @@ void lower_view_element[n, t, m, ns, r](in U8[n] text, in scan.Token[t] toks, in
         return;
     }
     I64 k = ls[0].rend;
-    I32 ty = array_elem(slots[k].ty);
+    I32 ty = indexed_type(array_elem(slots[k].ty));
     I32 op = nodes[x].op;
     I64 v = -1;
     if (nodes[x].kind == parse.N_ASSIGN && op == scan.OP_ASSIGN) {
@@ -7395,6 +7440,10 @@ I64 array_source[n, t, m, ns, r](in U8[n] text, in scan.Token[t] toks, in parse.
 // copy.shape at the `=` token tk (SPEC-01 IM-187), then every element.
 void array_copy[t, ns, r](in scan.Token[t] toks, inout Sir[ns] sir, in SirSlot[_] slots,
         inout limits.CompilerDiag[r] diag, inout LState[_] ls, I64 k, I64 s, I64 tk) {
+    if (group_size(array_elem(slots[k].ty)) > 1) {
+        unsupported(toks, diag, ls, tk, U_VIEW);
+        return;
+    }
     if (slots[k].kind == SK_NVIEW || slots[s].kind == SK_NVIEW) {
         // A view of box 09: copy.shape per dimension, then copy.alias (SO_VCOPY).
         I64 vc = add_sir(toks, sir, diag, ls, SO_VCOPY, array_elem(slots[k].ty), tk);
@@ -7664,7 +7713,8 @@ void lower_element_assign[n, t, m, ns, r](in U8[n] text, in scan.Token[t] toks, 
         return;
     }
     I64 iv = ls[0].rv;
-    I32 ty = base_elem(slots, k, fj[0]);
+    I32 storage = base_elem(slots, k, fj[0]);
+    I32 ty = indexed_type(storage);
     I32 op = nodes[x].op;
     I64 v = -1;
     if (ty >= T_STRUCT && nodes[x].kind == parse.N_ASSIGN && op == scan.OP_ASSIGN) {
@@ -7676,7 +7726,7 @@ void lower_element_assign[n, t, m, ns, r](in U8[n] text, in scan.Token[t] toks, 
         return;
     }
     if (nodes[x].kind == parse.N_ASSIGN && op == scan.OP_ASSIGN) {
-        if (field_check(toks, sir, diag, ls, ty, k, iv, ttk, fj[0]) < 0) {
+        if (field_check(toks, sir, diag, ls, storage, k, iv, ttk, fj[0]) < 0) {
             return;
         }
         kernel_step(toks, sir, funcs, diag, ls, ttk);
@@ -9852,6 +9902,10 @@ void lower_func[t, m, ns, nf, r](inout U8[_] text, in scan.Token[t] toks, in par
     ls[0].temps = 0;
     funcs[k].first = ls[0].nsir as I32;
     funcs[k].lslot0 = ls[0].nslot as I32;
+    if ((funcs[k].flags & FN_KCOPY) != 0) {
+        // The call of a kernel copy counts before its operations (SPEC-01 IM-113).
+        _ = add_sir(toks, sir, diag, ls, SO_KSTEP, T_NONE, at);
+    }
     if ((funcs[k].flags & (FN_EXPORT | FN_MAIN | FN_SCRIPT | FN_TEST)) != 0) {
         I64 c = add_sir(toks, sir, diag, ls, SO_FUEL, T_NONE, at);
         if (c < 0) {
@@ -10522,7 +10576,153 @@ export I64 lower_module[t, m, ns, nf, r, s](inout U8[_] text, in scan.Token[t] t
     if (ls[0].err != 0) {
         return 1;
     }
+    lower_copies(text, toks, nodes, sem, sir, funcs, slots, st, diag, ls, nn);
+    if (ls[0].err != 0) {
+        return 1;
+    }
     return 0;
+}
+
+// The kernel copies (OQ-502), after every other function: each SO_CALL with b 2 of a kernel
+// or a copy names a function, whose copy (made and lowered the first time) it then names, so
+// that the copies' own calls are taken in turn. Then each kernel's calls, in order, reach
+// only kernel-admissible copies (SPEC-04 LS-250): C5026 at the first call that reaches a
+// cycle, C5024 at the first that reaches a copy with an LS-250 node (copy_offends). Bound:
+// O(c x (n + c)) for c copies and n nodes, the search over the call graph O(n x c).
+void lower_copies[t, m, ns, nf, r](inout U8[_] text, in scan.Token[t] toks, in parse.Node[m] nodes,
+        in resolve.Sem[_] sem, inout Sir[ns] sir, inout SirFunc[nf] funcs, inout SirSlot[_] slots,
+        inout parse.Frame[_] st, inout limits.CompilerDiag[r] diag, inout LState[_] ls, I64 nn) {
+    I64 k = 0;
+    while (k < ls[0].nfunc && ls[0].err == 0) {
+        if ((funcs[k].flags & (FN_KERNEL | FN_KCOPY)) != 0 && (funcs[k].flags & FN_IMPORT) == 0) {
+            for i in (funcs[k].first as I64)..(funcs[k].last as I64) {
+                if ((sir[i].op & OP_MASK) == SO_CALL && sir[i].b == 2 && (funcs[sir[i].a as I64].flags & FN_KCOPY) == 0) {
+                    I64 fn = sir[i].a as I64;
+                    I64 c = -1;
+                    for q in 0..ls[0].nfunc {
+                        if ((funcs[q].flags & FN_KCOPY) != 0 && funcs[q].node == funcs[fn].node) {
+                            c = q;
+                        }
+                    }
+                    if (c < 0) {
+                        c = ls[0].nfunc;
+                        if (c == nf) {
+                            stop_at(toks, diag, ls, limits.C_LIMIT, sir[i].tok as I64, limits.LIM_FUNCTIONS, nf);
+                            return;
+                        }
+                        ls[0].nfunc = c + 1;
+                        funcs[c] = funcs[fn];
+                        // A copy is no entry: no wrapper (export, main, test, observer) and no frame arena.
+                        funcs[c].flags = (funcs[fn].flags & ~(FN_EXPORT | FN_MAIN | FN_TEST | FN_USED | FN_OBSERVE |
+                            FN_FRAME)) | FN_KCOPY;
+                        funcs[c].entry = 0;
+                        lower_func(text, toks, nodes, sem, sir, funcs, slots, st, diag, ls, c,
+                            nodes[funcs[c].node as I64].c as I64, funcs[c].name as I64, nn);
+                        if (ls[0].err != 0) {
+                            return;
+                        }
+                    }
+                    sir[i].a = c as I32;
+                }
+            }
+        }
+        k += 1;
+    }
+    for g in 0..ls[0].nfunc {
+        if ((funcs[g].flags & FN_KERNEL) != 0 && (funcs[g].flags & FN_IMPORT) == 0) {
+            for i in (funcs[g].first as I64)..(funcs[g].last as I64) {
+                if ((sir[i].op & OP_MASK) == SO_CALL && sir[i].b == 2) {
+                    I64 code = copy_reach(sir, funcs, slots, ls, sir[i].a as I64);
+                    if (code != 0) {
+                        stop_at(toks, diag, ls, code, sir[i].tok as I64, 0, 0);
+                        return;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// What the calls from copy c reach (SPEC-04 LS-250): 5026 when a copy reaches itself, else
+// 5024 when a copy reached has an LS-250 node, else 0. A depth-first search over the copies
+// that keeps its marks in the rows and clears them: lean 1 for a copy done, or 3 plus its
+// parent (2 for c) while it is on the path, whose next node is weight - 1.
+I64 copy_reach(in Sir[_] sir, inout SirFunc[_] funcs, in SirSlot[_] slots, in LState[_] ls, I64 c) {
+    I64 code = 0;
+    I64 f = c;
+    funcs[c].lean = 2;
+    funcs[c].weight = funcs[c].first + 1;
+    while (f >= 0 && code != 5026) {
+        I64 i = (funcs[f].weight as I64) - 1;
+        if (i == funcs[f].first as I64 && copy_offends(sir, funcs, slots, f)) {
+            code = 5024;
+        }
+        while (i < (funcs[f].last as I64) && !((sir[i].op & OP_MASK) == SO_CALL && sir[i].b == 2)) {
+            i += 1;
+        }
+        if (i == funcs[f].last as I64) {
+            I64 up = (funcs[f].lean as I64) - 3;
+            funcs[f].lean = 1;
+            f = up;
+            continue;
+        }
+        funcs[f].weight = (i + 2) as I32;
+        I64 g = sir[i].a as I64;
+        if (funcs[g].lean >= 2) {
+            code = 5026;
+        } else if (funcs[g].lean == 0) {
+            funcs[g].lean = (f + 3) as I32;
+            funcs[g].weight = funcs[g].first + 1;
+            f = g;
+        }
+    }
+    for k in 0..ls[0].nfunc {
+        funcs[k].lean = 0;
+        funcs[k].weight = 0;
+    }
+    return code;
+}
+
+// Whether copy f has a node SPEC-04 LS-250 keeps out of a kernel body: a print, a `defer`,
+// an error union or `as?`, a dispatch, a call of an extern, or a module-level variable.
+Bool copy_offends(in Sir[_] sir, in SirFunc[_] funcs, in SirSlot[_] slots, I64 f) {
+    for i in (funcs[f].first as I64)..(funcs[f].last as I64) {
+        I32 k = sir[i].op & OP_MASK;
+        if (k == SO_PRINT_BEGIN || k == SO_BLOCK || k == SO_ETAG || k == SO_ERROR || k == SO_KCALL ||
+                (k == SO_CALL && sir[i].b == 1) || (k == SO_AS && sir[i].c == 2) || names_module_slot(sir, slots, i)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether node i names a slot of module state in any field that holds a slot for its kind
+// (the fields verify.check_func reads as slots).
+Bool names_module_slot(in Sir[_] sir, in SirSlot[_] slots, I64 i) {
+    I32 k = sir[i].op & OP_MASK;
+    Bool sa = k == SO_LOAD || k == SO_STORE || k == SO_ICHECK || k == SO_SHAPE || k == SO_COPY_SHAPE ||
+        k == SO_ACOPY || k == SO_FREF || k == SO_AFREF || k == SO_EREF || k == SO_FSCOPY || k == SO_FACOPY ||
+        k == SO_FSLOAD || k == SO_FELOAD || k == SO_FESTORE || k == SO_ELOAD || k == SO_ESTORE || k == SO_EFLOAD ||
+        k == SO_EFSTORE || k == SO_FLOAD || k == SO_FSTORE || k == SO_SCOPY || k == SO_VBEGIN || k == SO_VTRANS ||
+        k == SO_VREV || k == SO_VEND || k == SO_VPICK || k == SO_VSLICE || k == SO_EOFF || k == SO_VCOPY ||
+        k == SO_VFILL || k == SO_VRESHAPE || k == SO_REDUCE || k == SO_VEXT || k == SO_CALIAS || k == SO_VDIM ||
+        k == SO_VALLOC || k == SO_AINIT || k == SO_MVIEW || k == SO_MEMBER || k == SO_LEASE ||
+        (k == SO_ARG && sir[i].e != 0 && sir[i].e != 4 && sir[i].e != 5);
+    Bool sb = k == SO_ACOPY || k == SO_FREF || k == SO_AFREF || k == SO_EREF || k == SO_FSCOPY || k == SO_FACOPY ||
+        k == SO_FSLOAD || k == SO_SCOPY || (k == SO_VBEGIN && sir[i].e != 3) || k == SO_VCOPY || k == SO_VRESHAPE ||
+        k == SO_REDUCE || k == SO_CALIAS || k == SO_MVIEW || k == SO_PREF;
+    Bool sc = k == SO_SHAPE || k == SO_COPY_SHAPE || k == SO_VPICK;
+    Bool sf = k == SO_MEMBER && (sir[i].c as I64 == resolve.MB_INSERT || sir[i].c as I64 == resolve.MB_INSERT_RESULT);
+    return (sa && module_slot(slots, sir[i].a as I64)) || (sb && module_slot(slots, sir[i].b as I64)) ||
+        (sc && module_slot(slots, sir[i].c as I64)) || (k == SO_VSLICE && module_slot(slots, sir[i].e as I64)) ||
+        (sf && module_slot(slots, sir[i].f as I64));
+}
+
+// Whether k is a slot of module state: a variable, an imported one, an arena or a pool, a
+// module-level array or struct.
+Bool module_slot(in SirSlot[_] slots, I64 k) {
+    return k >= 0 && (slots[k].kind == SK_GLOBAL || slots[k].kind == SK_IGLOBAL || slots[k].kind == SK_ARENA_M ||
+        slots[k].kind == SK_POOL_M || module_array(slots, k) || module_struct(slots, k));
 }
 
 // Exercises the real writers with one physical row, then retains the first refusal.

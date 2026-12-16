@@ -127,17 +127,19 @@ int load_toolchain(const char *path)
     size_t len;
     char *line, *next;
     toolchain *t = &g.tc;
-    if (read_file(path, &bytes, &len) != 0 || len < 16u || memcmp(bytes, "cint-toolchain-1\n", 16) != 0) return -1;
+    if (read_file(path, &bytes, &len) != 0 || len < 17u || memchr(bytes, 0, len) != NULL ||
+        memcmp(bytes, "cint-toolchain-1\n", 17) != 0) return -1;
     cint_sha256(bytes, len, hash);
     hex32(hash, t->file_hex);
-    for (line = (char *)bytes + 16; *line != '\0'; line = next) {
+    for (line = (char *)bytes + 17; *line != '\0'; line = next) {
         char *sp, *val;
         if ((next = strchr(line, '\n')) == NULL) next = line + strlen(line);
         else *next++ = '\0';
-        if ((sp = strchr(line, ' ')) == NULL) continue;
+        if ((sp = strchr(line, ' ')) == NULL) { if (strcmp(line, "simd") == 0) return -1; continue; }
         *sp = '\0';
         val = sp + 1;
-        if (strcmp(line, "flag") == 0 && t->nflags < 64u) {
+        if (strcmp(line, "flag") == 0) {
+            if (t->nflags == 64u) return -1;
             t->flags[t->nflags++] = val;
         } else if (strcmp(line, "runtime_source") == 0 && t->nrt <= CLI_MAX_RT) {
             t->rt_sources[t->nrt++] = val;
@@ -157,10 +159,10 @@ int load_toolchain(const char *path)
         } else {
             static const char *const keys[] = {"leg", "cc", "cc_version", "include", "runtime_object", "host",
                                                "compiler_sources", "executable_sha256", "runtime_library_object",
-                                               "backend", "qbe", "qbe_sha256", "qbe_commit", "target", "assembler", "linker"};
+                                               "backend", "qbe", "qbe_sha256", "qbe_commit", "target", "assembler", "linker", "simd"};
             char **slots[] = {&t->leg, &t->cc, &t->cc_version, &t->include, &t->runtime_object, &t->host,
                               &t->compiler_sources, &t->executable_sha256, &t->runtime_library_object,
-                              &t->backend, &t->qbe, &t->qbe_sha256, &t->qbe_commit, &t->target, &t->assembler, &t->linker};
+                              &t->backend, &t->qbe, &t->qbe_sha256, &t->qbe_commit, &t->target, &t->assembler, &t->linker, &t->simd};
             for (size_t k = 0; k < sizeof keys / sizeof keys[0]; k++) {
                 if (strcmp(line, keys[k]) == 0) { if (k >= 9u && *slots[k] != NULL) return -1; *slots[k] = val; }
             }
@@ -197,7 +199,7 @@ static int qbe_tool(const char *const *argv, const char *log)
 
 int compile_qbe(const outset *set, const char *bin, const char *exe, const char *log)
 {
-    const char **link = calloc(set->n + g.tc.nlink_before + g.tc.nlink_after + 5u, sizeof *link);
+    const char **link = calloc(set->n + g.tc.nlink_before + g.tc.nlink_after + 6u, sizeof *link);
     char **objects = calloc(set->n, sizeof *objects);
     size_t n = 0, no = 0;
     int status = 0;
@@ -221,7 +223,7 @@ int compile_qbe(const outset *set, const char *bin, const char *exe, const char 
         }
         free(src); free(assembly.p); objects[no++] = object.p; link[n++] = object.p;
     }
-    link[n++] = g.tc.runtime_object;
+    link[n++] = g.tc.runtime_object; if (wl_link()) link[n++] = "-lwayland-client";
     for (size_t i = 0; i < g.tc.nlink_after; i++) link[n++] = g.tc.link_after[i];
     link[n++] = "-o"; link[n++] = exe; link[n] = NULL;
     if (status == 0) status = no == 0 ? CINT_EXIT_INTERNAL : qbe_tool(link, log);

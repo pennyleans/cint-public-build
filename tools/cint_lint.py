@@ -71,6 +71,7 @@ SIZE_ROWS = (
     ("cint_host.c", ("rt/cint_host.c",), 400, 600),
     ("cint_fs.c", ("rt/cint_fs.c",), 600, 900),   # the fs/1 service (RT-OQ-72), included by rt/cint_rt.c; Proposed
     ("cint_console.c", ("rt/cint_console.c",), 400, 600),   # the console/1 service (RT-OQ-73), included by rt/cint_rt.c; Proposed
+    ("cint_wl.c", ("rt/cint_wl.c",), 850, 1200),   # the wl/1 Wayland service (OQ-516 B), included by rt/cint_rt.c; Proposed
     ("cint_program.c", ("rt/cint_program.c",), 450, 700),   # program processes and cint_program_run_args (RT-OQ-74), included by rt/cint_rt.c; Proposed
     ("cint_qbe.c", ("rt/cint_qbe.c",), 300, 450),   # the cpu-qbe entry points (RT-OQ-82, SPEC-09 BACK-18), included by rt/cint_rt.c; Proposed
     ("cint_qbe_wide.c", ("rt/cint_qbe_wide.c",), 250, 350),   # the cpu-qbe wide-integer entry points (RT-OQ-82, Q3), included by rt/cint_rt.c; Proposed
@@ -87,6 +88,9 @@ SIZE_ROWS = (
     ("cint_fixed (rt/cint_fixed.c, rt/cint_fixed.h)", ("rt/cint_fixed.c", "rt/cint_fixed.h"), 1000, 1200),
     # SPEC-09 edition 61 (unit TS card TS-3, rt/OPEN.md RT-OQ-84): T1 and T27, included by rt/cint_rt.c; Proposed.
     ("cint_ternary (rt/cint_ternary.c, rt/cint_ternary.h)", ("rt/cint_ternary.c", "rt/cint_ternary.h"), 1000, 1300),
+    # SPEC-09 edition 64 (OQ-504, rt/OPEN.md RT-OQ-85): kernel threads, included by rt/cint_rt.c; Proposed.
+    ("cint_par (rt/cint_par.c, rt/cint_par.h)", ("rt/cint_par.c", "rt/cint_par.h"), 450, 600),
+    ("cint_simd.h", ("rt/cint_simd.h",), 350, 500),
     ("cint-harness (harness/*.c, harness/*.h)", ("harness/*.c", "harness/*.h"), 600, 1000),
     ("cint CLI (cli/*.c except cli/cint_receipt.c, cli/cint_discover.c, cli/cint_cache.c and cli/cint_diag.c)",
      ("cli/*.c", "!cli/cint_receipt.c", "!cli/cint_discover.c", "!cli/cint_cache.c", "!cli/cint_diag.c"), 1500, 2500),

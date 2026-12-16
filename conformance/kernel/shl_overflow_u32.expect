@@ -1,0 +1,21 @@
+case kernel/shl_overflow_u32
+clause SPEC-01 4.6 (a checked `<<` of U32 whose exact product leaves U32 faults); SPEC-09 BACK-05 (OQ-501)
+format 4
+source reference
+outcome fault
+stdout-bytes 0
+fuel-consumed 5
+fault.code E_OVERFLOW
+fault.operation shl.checked.u32
+fault.operand U32 3
+fault.operand U8 31
+fault.exact 6442450944
+fault.limit U32 4294967295
+fault.position kernel/shl_overflow_u32.ci:8:18
+fault.revision self
+fault.source-map self
+fault.phase work-item
+fault.kernel kernel.shl_overflow_u32.up
+fault.address 0 2 3
+fault.stack-depth 1
+fault.stack kernel/shl_overflow_u32.ci:15:5

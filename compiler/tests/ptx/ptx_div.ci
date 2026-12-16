@@ -1,0 +1,22 @@
+// Floor `/` and `%` in a work-item body (OQ-501; compiler/tests/ptx_suite.py): unsigned and
+// signed, 64 bits and narrower, each with its zero-divisor test, MIN / -1 on I64, and the
+// divisor -1 taken as 1 for `%`.
+
+kernel k[n](in I64[n] a, in I32[n] b, in U16[n] c, out I64[n] q, out I64[n] m) over [i: n] {
+    I64 d = a[i] / 3;
+    I32 e = b[i] % 7;
+    U16 f = c[i] / 5;
+    U64 g = (a[i] as U64) % 9;
+    q[i] = d + (e as I64) + (f as I64);
+    m[i] = (g as I64) + a[i] % (b[i] as I64);
+}
+
+export I64 run() {
+    I64[2] a = [-7, 4];
+    I32[2] b = [2, -3];
+    U16[2] c = [11, 3];
+    I64[2] q;
+    I64[2] m;
+    k(a, b, c, q, m);
+    return q[0] + m[1];
+}

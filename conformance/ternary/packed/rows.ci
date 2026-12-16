@@ -1,0 +1,51 @@
+// case: ternary/packed/rows
+// clause: SPEC-05 TR-PK-2, TR-PT4-2, TR-PT5-1, TR-VIEW-3, TR-WR-1, TR-DOT-1
+// subset: cint-core-1 (cpu-c17 private packed arrays)
+// entry: run; args: none
+// spec outcome: prints 0, no faults
+
+I32 row4(in PT4[_] w, in I8[61] x, I64 p) {
+    return tdot(I32, w[p..p + 61], x);
+}
+
+I32 row5(in PT5[_] w, in I8[61] x, I64 p) {
+    return tdot(I32, w[p..p + 61], x);
+}
+
+void paint(inout PT4[_] a, inout PT5[_] b, I64 p, T1 t) {
+    a[p] = t;
+    b[p] = t;
+}
+
+export void run() {
+    PT4[122887] a;
+    PT5[122887] b;
+    I8[61] x;
+    I64 errors = 0;
+    for i in 0..61 {
+        x[i] = ((i * 59) % 256 - 128) as I8;
+    }
+    for j in 0..3 {
+        I64 p = j * 61400;
+        // The last view byte also holds a nonzero trit beyond the view.
+        paint(a, b, p + 61, 1 as T1);
+        for pass in 0..3 {
+            I32 want = 0;
+            for i in 0..61 {
+                I32 signum = ((i + j + pass) % 3 - 1) as I32;
+                paint(a, b, p + i, signum as T1);
+                want += signum * (x[i] as I32);
+            }
+            for i in 0..61 {
+                T1 t = ((i + j + pass) % 3 - 1) as T1;
+                if (a[p + i] != t || b[p + i] != t) { errors += 1; }
+            }
+            if (row4(a, x, p) != want || row5(b, x, p) != want) { errors += 1; }
+            if ((a[p + 61] as I64) != 1 || (b[p + 61] as I64) != 1) { errors += 1; }
+        }
+    }
+    PT4[0] none;
+    I8[0] empty;
+    if (tdot(I32, none, empty) != 0) { errors += 1; }
+    "{errors}\n";
+}

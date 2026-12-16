@@ -316,6 +316,12 @@ static int scalar_of(const uint8_t *t, si_name n, int suffix)
                ? SC_Q + (int)(w - 8u + v[1]) : -1;
 }
 
+/* Packed suffixes name array storage, never a scalar arithmetic type. */
+static int element_suffix(const uint8_t *t, si_name n)
+{
+    return name_is(t, n, "pt4") ? SC_PT4 : name_is(t, n, "pt5") ? SC_PT5 : scalar_of(t, n, 1);
+}
+
 /* Extends name n over the `.<f>` of a fixed-point type name after it. */
 static void q_tail(rd *r, si_name *n)
 {
@@ -486,6 +492,8 @@ static int elem_type(rd *r, si_type *ty)
     int sc = scalar_of(r->t, n, 0);
     *ty = scalar_type(sc > 0 ? sc : SC_NONE);
     if (sc > 0) return CINT_SIR_OK;
+    if (name_is(r->t, n, "PT4") || name_is(r->t, n, "PT5"))
+        return fail_at(r, n.at, "packed storage requires a rank-one row");
     if (name_is(r->t, n, "Handle")) {
         ty->kind = TK_HANDLE;
         ty->smod = UINT32_MAX;   /* no struct's */
@@ -527,11 +535,22 @@ static int elem_type(rd *r, si_type *ty)
     return fail_at(r, n.at, "no struct %.*s", (int)n.len, (const char *)r->t + n.at);
 }
 
-/* elem_type, then `[<extent>]` for an array. */
+/* Packed storage occurs only on rank-one locals and views in functions. */
+static int row_element(rd *r, si_type *ty, int allow_packed)
+{
+    if (peek_at(r, 3) == '[' && (take(r, "PT4") || take(r, "PT5"))) {
+        if (!allow_packed) return fail_at(r, r->pos - 3u, "packed rows require a function local or a private function parameter");
+        *ty = scalar_type(r->t[r->pos - 1u] == '4' ? SC_PT4 : SC_PT5);
+        return CINT_SIR_OK;
+    }
+    return elem_type(r, ty);
+}
+
+/* A local's type, with `[<extent>]` for an array. */
 static int sized_type(rd *r, si_type *ty)
 {
     uint64_t e = 0;
-    int st = elem_type(r, ty);
+    int st = row_element(r, ty, r->f->kind == FN_FUNC);
     if (st != CINT_SIR_OK || !take(r, "[")) return st;
     if ((st = number(r, (uint64_t)INT64_MAX, &e)) != CINT_SIR_OK) return st;
     ty->kind = TK_ARRAY;
@@ -588,6 +607,8 @@ static void type_text(const rd *r, si_type ty, char *buf, size_t n)
         snprintf(buf, n, "Q%u.%u", sc_qwidth(ty.scalar) - sc_qfrac(ty.scalar), sc_qfrac(ty.scalar));
     } else if (ty.kind == TK_SCALAR && sc_is_t(ty.scalar)) {
         snprintf(buf, n, "%s", ty.scalar == SC_T1 ? "T1" : "T27");
+    } else if (ty.kind == TK_SCALAR && sc_is_pt(ty.scalar)) {
+        snprintf(buf, n, "PT%u", sc_group(ty.scalar));
     } else if (ty.kind == TK_SCALAR) {
         snprintf(buf, n, "%s", SCALAR_NAMES[ty.scalar]);
     } else if (ty.kind == TK_STRUCT) {
@@ -1193,7 +1214,9 @@ static int call(rd *r, si_node *n, int has_dst)
     int st = expect(r, " @");
     if (st == CINT_SIR_OK) st = dotted(r, &target.name);
     if (st != CINT_SIR_OK) return st;
-    const si_func *cf = callee(r, target.name, FN_FUNC, &cm);
+    /* a kernel's or a kernel copy's call names a kernel copy (OQ-502) */
+    int kind = r->f->kind == FN_KERNEL || r->f->kind == FN_KCOPY ? FN_KCOPY : FN_FUNC;
+    const si_func *cf = callee(r, target.name, kind, &cm);
     if (cf == NULL) {
         return fail_at(r, at + 1u, "no function %.*s in this module or a module read before it",
                        (int)target.name.len, (const char *)r->t + target.name.at);
@@ -1491,12 +1514,21 @@ static int view_dest(rd *r, si_type *ty)
 }
 
 /* A reduction's word (compiler/back_c.ci, reduce_name): sub the CINT_REDUCE_* code or
- * REDUCE_EQUAL, t1 the element, t2 the result. */
+ * REDUCE_EQUAL or REDUCE_TDOT, t1 the element, t2 the result, t3 the activation for tdot. */
 static int reduce_word(const uint8_t *t, si_name w, si_node *n)
 {
     static const char *const pre[] = {"", "sum.checked.", "sum_wrap.", "sum_sat.", "fold_checked.add.",
                                       "fold_checked.mul.", "reduce_min.checked.", "reduce_max.checked.", "count.",
                                       "dot.checked.", "equal."};
+    int pt4 = name_is(t, w, "tdot.checked.pt4.i8");
+    if (pt4 || name_is(t, w, "tdot.checked.pt5.i8")) {
+        n->op = OP_REDUCE;
+        n->sub = REDUCE_TDOT;
+        n->t1 = pt4 ? SC_PT4 : SC_PT5;
+        n->t2 = SC_I32;
+        n->t3 = SC_I8;
+        return 1;
+    }
     for (int k = 1; k < 11; k++) {
         size_t l = strlen(pre[k]);
         parts p;
@@ -1552,6 +1584,10 @@ static int view_body(rd *r, si_node *n, si_name word)
             (rev && ((st = sep(r)) != CINT_SIR_OK || (st = small(r, rank_of(b), 0)) != CINT_SIR_OK))) {
             return st;
         }
+        if (sc_is_pt(a.scalar)) {
+            if (!begin) return fail_at(r, s, "a packed view has unit stride");
+            n->t1 = a.scalar;
+        }
         n->rank = a.rank;
         n->view = (uint8_t)(begin && b.kind == TK_ARRAY && a.rank > 1u);   /* row-major over a flat array */
         if (!fits(elem_of(a), elem_of(b)) || !fits(elem_of(b), elem_of(a)))
@@ -1574,12 +1610,13 @@ static int view_body(rd *r, si_node *n, si_name word)
             return st;
         }
         /* a pick or an offset may name a dimension its view has while its subscript runs */
-        if ((st = small(r, dim ? a.rank : 4, 0)) != CINT_SIR_OK) return st;
+        if (sc_is_pt(a.scalar) && n->op == OP_VPICK) return fail_at(r, s, "a packed view has rank 1");
+        if ((st = small(r, dim || sc_is_pt(a.scalar) ? a.rank : 4, 0)) != CINT_SIR_OK) return st;
         return n->op == OP_EOFF ? define(r, n, i64) : CINT_SIR_OK;
     }
     if (word.len > 14u && memcmp(t + word.at, "slice.checked.", 14) == 0) {
         si_name sfx = {word.at + 14u, word.len - 14u};
-        int sc = scalar_of(t, sfx, 1);
+        int sc = element_suffix(t, sfx);
         n->op = OP_VSLICE;
         n->t1 = (uint16_t)(sc > 0 ? sc : SC_NONE);
         if (sc <= 0) return fail_at(r, word.at, "unknown operation");
@@ -1603,6 +1640,8 @@ static int view_body(rd *r, si_node *n, si_name word)
         size_t at = r->pos + 2u;
         if ((st = sep(r)) != CINT_SIR_OK || (st = value(r, SC_I64, &step.value)) != CINT_SIR_OK)
             return st;
+        if (sc_is_pt(sc) && (fl % 64 != 0 || step.value != 1))
+            return fail_at(r, f, "a packed slice has rank 1 and unit stride");
         return step.value == 0 ? fail_at(r, at, "a slice's step is never 0") : add_opd(r, step);
     }
     if (name_is(t, word, "view.end")) {
@@ -1611,6 +1650,10 @@ static int view_body(rd *r, si_node *n, si_name word)
             (st = sep(r)) != CINT_SIR_OK || (st = view_place(r, &b, 0)) != CINT_SIR_OK || (st = sep(r)) != CINT_SIR_OK ||
             (st = imm(r)) != CINT_SIR_OK || (st = sep(r)) != CINT_SIR_OK || (st = small(r, 16, 0)) != CINT_SIR_OK) {
             return st;
+        }
+        if (sc_is_pt(a.scalar) || sc_is_pt(b.scalar)) {
+            if (a.scalar != b.scalar) return fail_at(r, s, "the view and its place differ in element type");
+            n->t1 = a.scalar;
         }
         int64_t mask = r->m->opds[r->m->nopd - 1u].value;
         unsigned q = 0;
@@ -1629,20 +1672,25 @@ static int view_body(rd *r, si_node *n, si_name word)
             return st;
         }
         n->value = (int64_t)cells(r, a, 0);
+        if (!alias && sc_is_pt(a.scalar)) return fail_at(r, s, "view.copy cannot copy packed rows");
         if (!alias && (rank_of(a) != rank_of(b) || !fits(elem_of(a), elem_of(b))))
             return fail_at(r, s, "view.copy copies between views of one rank and element type");
         return CINT_SIR_OK;
     }
     if (reduce_word(t, word, n)) {
-        int eq = n->sub == REDUCE_EQUAL, dot = n->sub == CINT_REDUCE_DOT || eq;
+        int eq = n->sub == REDUCE_EQUAL, tdot = n->sub == REDUCE_TDOT;
+        int dot = n->sub == CINT_REDUCE_DOT || tdot || eq;
         int fold = n->sub == CINT_REDUCE_FOLD_ADD || n->sub == CINT_REDUCE_FOLD_MUL;
         if ((st = expect(r, " ")) != CINT_SIR_OK || (st = view_place(r, &a, 0)) != CINT_SIR_OK ||
             (dot && ((st = sep(r)) != CINT_SIR_OK || (st = view_place(r, &b, 0)) != CINT_SIR_OK))) {
             return st;
         }
         /* dot's views have rank 1, equal's one rank */
-        if (a.scalar != n->t1 || (dot && (b.scalar != n->t1 || rank_of(a) != rank_of(b) || (!eq && rank_of(a) != 1u))))
+        if (a.scalar != n->t1 || (dot && (b.scalar != (tdot ? n->t3 : n->t1) ||
+                                          rank_of(a) != rank_of(b) || (!eq && rank_of(a) != 1u))))
             return fail_at(r, s, "the reduction names another element type or rank");
+        if (tdot && a.extent >= 0 && b.extent >= 0 && a.extent != b.extent)
+            return fail_at(r, s, "tdot takes rows of equal length");
         if ((fold || n->sub == CINT_REDUCE_MIN || n->sub == CINT_REDUCE_MAX) && take(r, ", ")) {
             st = val(r, scalar_type(n->t1));   /* the initial value */
             n->form = 1;
@@ -1668,6 +1716,7 @@ static int view_body(rd *r, si_node *n, si_name word)
             return st;
         }
         n->rank = a.rank;
+        if (sc_is_pt(a.scalar)) n->t1 = a.scalar;
         n->value = (int64_t)cells(r, a, 0);
         r->f->frame |= 2u;
         return r->m->opds[r->m->nopd - 1u].value == a.rank ? CINT_SIR_OK : fail_at(r, s, "view.alloc names its view's rank");
@@ -1675,7 +1724,8 @@ static int view_body(rd *r, si_node *n, si_name word)
     if (name_is(t, word, "view.fill")) {   /* box 15: the value into every element */
         n->op = OP_VFILL;
         if ((st = expect(r, " ")) != CINT_SIR_OK || (st = view_place(r, &a, 0)) != CINT_SIR_OK) return st;
-        if (elem_of(a).kind != TK_SCALAR) return fail_at(r, s, "view.fill fills an array or a view of scalars");
+        if (sc_is_pt(a.scalar) || elem_of(a).kind != TK_SCALAR)
+            return fail_at(r, s, "view.fill fills an array or a view of scalars");
         n->t2 = a.scalar;   /* the element's, which a wide one's limbs follow */
         n->value = (int64_t)cells(r, a, 0);
         return (st = sep(r)) != CINT_SIR_OK ? st : val(r, elem_of(a));
@@ -1687,6 +1737,7 @@ static int view_body(rd *r, si_node *n, si_name word)
             (st = sep(r)) != CINT_SIR_OK || (st = view_place(r, &b, 0)) != CINT_SIR_OK) {
             return st;
         }
+        if (sc_is_pt(a.scalar)) return fail_at(r, s, "a packed view cannot be reshaped");
         for (unsigned q = 0; q < a.rank; q++) {   /* an extent of rank 2 to 4 is below 4096 (12 bits) */
             if ((st = sep(r)) != CINT_SIR_OK || (st = small(r, a.rank > 1u ? 4096 : 65535, 0)) != CINT_SIR_OK)
                 return st;
@@ -1701,7 +1752,7 @@ static int view_body(rd *r, si_node *n, si_name word)
     if (name_is(t, word, "array.init")) {
         n->op = OP_AINIT;
         if ((st = expect(r, " ")) != CINT_SIR_OK || (st = place(r, &a)) != CINT_SIR_OK) return st;
-        if (a.kind != TK_ARRAY || elem_of(a).kind != TK_SCALAR)
+        if (a.kind != TK_ARRAY || sc_is_pt(a.scalar) || elem_of(a).kind != TK_SCALAR)
             return fail_at(r, s, "array.init fills a local array of scalars");
         n->t2 = a.scalar;   /* the element's, which a wide one's limbs follow (box 15) */
         if ((st = sep(r)) != CINT_SIR_OK || (st = val(r, elem_of(a))) != CINT_SIR_OK || (st = sep(r)) != CINT_SIR_OK ||
@@ -1866,7 +1917,7 @@ static int kernel_body(rd *r, si_node *n, si_name word)
     if (k == 16 || ((k == 2 || k == 4) && !kernel)) {
         return NOT_KERNEL;   /* a function's bind.shape and bind.alias are view_body's */
     }
-    if ((k == 0) == kernel) {
+    if ((k == 0) == kernel && !(k == 10 && r->f->kind == FN_KCOPY)) {   /* a kernel copy counts steps (OQ-502) */
         return fail_at(r, word.at, kernel ? "a kernel dispatches no kernel" : "%.*s is a form of a kernel", (int)word.len,
                        (const char *)t + word.at);
     }
@@ -1949,7 +2000,8 @@ static int kernel_body(rd *r, si_node *n, si_name word)
         w.at = (uint32_t)r->pos;
         while (r->pos < r->eol && (is_ident(peek(r)) || peek(r) == '.')) r->pos++;
         w.len = (uint32_t)(r->pos - w.at);
-        if (!reduce_word(t, w, n) || n->sub == CINT_REDUCE_FOLD_MUL || n->sub == CINT_REDUCE_DOT || n->sub == REDUCE_EQUAL)
+        if (!reduce_word(t, w, n) || n->sub == CINT_REDUCE_FOLD_MUL || n->sub == CINT_REDUCE_DOT ||
+            n->sub == REDUCE_EQUAL || n->sub == REDUCE_TDOT)
             return fail_at(r, w.at, "no reduction of a kernel '%.*s'", (int)w.len, (const char *)t + w.at);
         n->op = k == 11 ? OP_KRED : OP_KEPI;
         n->fmt[0] = w.at;   /* the reduction, which its site names */
@@ -2311,6 +2363,7 @@ static int node_body(rd *r, si_node *n, si_name word)
         if (st == CINT_SIR_OK && el && ty.kind != TK_ARRAY && ty.kind != TK_VIEW)
             st = fail_at(r, f, "element.address takes an array or a view");
         if (st != CINT_SIR_OK) return st;
+        if (sc_is_pt(ty.scalar)) return fail_at(r, f, "a packed element has no address");
         ref = el ? elem_of(ty) : ref;
         n->value = (int64_t)cells(r, ty, 0);
         n->view = (uint8_t)(el && nview(ty));   /* an element offset (box 12's handle.view) */
@@ -2362,6 +2415,7 @@ static int node_body(rd *r, si_node *n, si_name word)
             return fail_at(r, s + 1u, "%s copies %s", n->op == OP_SCOPY ? "struct.copy" : "array.copy",
                            n->op == OP_SCOPY ? "a struct" : "an array");
         }
+        if (sc_is_pt(ty.scalar)) return fail_at(r, d, "array.copy cannot copy packed rows");
         /* arrays and views by element; their extents are checked when the copy runs */
         int same = n->op == OP_SCOPY ? fits(ty, from) : from.kind != TK_STRUCT && fits(elem_of(ty), elem_of(from));
         n->value = (int64_t)cells(r, ty, n->op == OP_SCOPY);
@@ -2369,7 +2423,7 @@ static int node_body(rd *r, si_node *n, si_name word)
     }
     if (word.len > 14 && memcmp(t + word.at, "index.checked.", 14) == 0) {
         si_name sfx = {word.at + 14u, word.len - 14u};
-        int sc = scalar_of(t, sfx, 1);
+        int sc = element_suffix(t, sfx);
         n->op = OP_ICHECK;
         n->t1 = (uint16_t)(sc > 0 ? sc : SC_NONE);
         if (sc <= 0 && !name_is(t, sfx, "struct")) return fail_at(r, word.at, "unknown operation");
@@ -2377,6 +2431,8 @@ static int node_body(rd *r, si_node *n, si_name word)
             (st = sep(r)) != CINT_SIR_OK || (st = val(r, ANY_INTEGER)) != CINT_SIR_OK) {
             return st;
         }
+        if ((sc_is_pt(sc) || sc_is_pt(ty.scalar)) && sc != ty.scalar)
+            return fail_at(r, word.at, "the index names another element type");
         n->view = (uint8_t)nview(ty);
         n->rank = (uint8_t)rank_of(ty);
         if (n->rank > 1u) {   /* the dimension of a view of rank 2 to 4 (ruling R1) */
@@ -2398,8 +2454,9 @@ static int node_body(rd *r, si_node *n, si_name word)
             return fail_at(r, s + 1u, "%.*s takes an array or a view of scalars", (int)word.len, (const char *)t + word.at);
         n->view = (uint8_t)nview(ty);   /* the index is an element offset (view.offset) */
         n->t2 = ty.scalar;
-        if (n->op == OP_ILOAD) return define(r, n, elem_of(ty));
-        return (st = sep(r)) != CINT_SIR_OK ? st : val(r, elem_of(ty));
+        si_type value_type = sc_is_pt(ty.scalar) ? scalar_type(SC_T1) : elem_of(ty);
+        if (n->op == OP_ILOAD) return define(r, n, value_type);
+        return (st = sep(r)) != CINT_SIR_OK ? st : val(r, value_type);
     }
     if (name_is(t, word, "call")) {
         n->op = OP_CALL;
@@ -2752,7 +2809,7 @@ static int param_type(rd *r, si_func *f, si_type *ty)
 {
     int st;
     int io = take(r, "inout ");
-    if ((st = elem_type(r, ty)) != CINT_SIR_OK) return st;
+    if ((st = row_element(r, ty, f->kind == FN_FUNC && !f->exported)) != CINT_SIR_OK) return st;
     if (io) {
         if (ty->kind != TK_STRUCT) return fail_at(r, r->pos, "inout takes a struct");
         ty->inout = 1;
@@ -2781,6 +2838,7 @@ static int param_type(rd *r, si_func *f, si_type *ty)
         ty->extent = (int64_t)e;
     }
     if (peek(r) == ',') {   /* a view of rank 2 to 4, `T[_, _]` (CINTC-OQ-35, item 5) */
+        if (sc_is_pt(ty->scalar)) return fail_at(r, r->pos, "a packed view has rank 1");
         if (ty->extent != -1) return fail_at(r, r->pos, "a view of rank 2 to 4 is written T[_, _]");
         for (ty->rank = 1; take(r, ", "); ty->rank++) {
             if (ty->rank == 4 || (st = expect(r, "_")) != CINT_SIR_OK)
@@ -2794,10 +2852,12 @@ static int param_type(rd *r, si_func *f, si_type *ty)
 static int view_type(rd *r, si_type *ty)
 {
     int st = expect(r, ": ");
-    if (st != CINT_SIR_OK || (st = elem_type(r, ty)) != CINT_SIR_OK || (st = expect(r, "[_")) != CINT_SIR_OK)
+    if (st != CINT_SIR_OK || (st = row_element(r, ty, r->f->kind == FN_FUNC)) != CINT_SIR_OK ||
+        (st = expect(r, "[_")) != CINT_SIR_OK)
         return st;
     ty->kind = TK_VIEW;
     ty->extent = -1;
+    if (sc_is_pt(ty->scalar) && peek(r) == ',') return fail_at(r, r->pos, "a packed view has rank 1");
     for (ty->rank = 1; take(r, ", "); ty->rank++) {
         if (ty->rank == 4 || (st = expect(r, "_")) != CINT_SIR_OK)
             return ty->rank == 4 ? fail_at(r, r->pos, "a view has rank 1 to 4") : st;
@@ -2832,6 +2892,8 @@ static int header(rd *r, si_func *f)
         f->kind = FN_FUNC;
     } else if (take(r, "kernel @")) {
         f->kind = FN_KERNEL;
+    } else if (!f->exported && take(r, "kcopy @")) {
+        f->kind = FN_KCOPY;
     } else if (f->exported) {
         return fail_at(r, r->pos, "expected func or kernel");
     } else if (take(r, "script @")) {
@@ -2843,7 +2905,7 @@ static int header(rd *r, si_func *f)
     }
     size_t s = r->pos;
     if ((st = dotted(r, &mod)) != CINT_SIR_OK) return st;
-    if (f->kind == FN_FUNC || f->kind == FN_KERNEL) {
+    if (f->kind == FN_FUNC || f->kind == FN_KERNEL || f->kind == FN_KCOPY) {
         uint32_t cut = mod.len;
         while (cut > 0 && r->t[mod.at + cut - 1u] != '.') cut--;
         f->name.at = mod.at + cut;
@@ -2858,7 +2920,7 @@ static int header(rd *r, si_func *f)
             return st;
         f->test = (int64_t)k;
     }
-    if (f->kind == FN_FUNC || f->kind == FN_KERNEL) {
+    if (f->kind == FN_FUNC || f->kind == FN_KERNEL || f->kind == FN_KCOPY) {
         if ((st = expect(r, "(")) != CINT_SIR_OK) {
             return st;
         }
@@ -2908,7 +2970,7 @@ static int header(rd *r, si_func *f)
         }
         if (f->kind == FN_KERNEL && r->pos + 4u <= r->eol && memcmp(r->t + r->pos, " -> ", 4) == 0)
             return fail_at(r, r->pos + 1u, "a kernel has no result; it publishes through its out parameters");
-        if (f->kind == FN_FUNC && take(r, " -> ") && (st = elem_type(r, &f->result)) != CINT_SIR_OK)
+        if ((f->kind == FN_FUNC || f->kind == FN_KCOPY) && take(r, " -> ") && (st = elem_type(r, &f->result)) != CINT_SIR_OK)
             return st;
         if (f->result.kind == TK_SCALAR && take(r, "!")) {   /* `<tag type>!<value type>` (box 12) */
             f->etag = f->result.scalar;
@@ -3338,7 +3400,8 @@ static int read_module(rd *r)
         if ((st = header(r, &m->funcs[m->nfunc])) != CINT_SIR_OK) return st;
         for (uint32_t i = 0; i < m->nfunc; i++) {
             const si_func *g = &m->funcs[i], *h = &m->funcs[m->nfunc];
-            int named = (g->kind == FN_FUNC || g->kind == FN_KERNEL) && (h->kind == FN_FUNC || h->kind == FN_KERNEL);
+            int named = ((g->kind == FN_FUNC || g->kind == FN_KERNEL) && (h->kind == FN_FUNC || h->kind == FN_KERNEL)) ||
+                        (g->kind == FN_KCOPY && h->kind == FN_KCOPY);
             if ((g->kind == h->kind && (g->kind == FN_SCRIPT || (g->kind == FN_TEST && g->test == h->test))) ||
                 (named && same_name(t, g->name, t, h->name))) {
                 return fail_line(r, "a second function of this name");

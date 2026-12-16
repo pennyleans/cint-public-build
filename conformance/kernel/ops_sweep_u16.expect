@@ -1,0 +1,9 @@
+case kernel/ops_sweep_u16
+clause SPEC-01 4.1, 4.4, 4.6 (sat, wrap, floor `/` and `%`, shifts, bit operators and unary `-` of U16 in a work-item body); SPEC-09 BACK-05 (OQ-501)
+format 2
+source reference
+outcome value
+stdout-bytes 3319
+stdout-sha256 a53069ed729048072b32aca0fdc43b581fb37718426140bd647ab87eccdaf924
+return I64 0
+fuel-consumed 1103

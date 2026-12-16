@@ -1,0 +1,19 @@
+case ternary/packed/shape4
+clause SPEC-05 TR-DOT-2 (TDOT-02)
+format 7
+source reference
+outcome fault
+stdout-bytes 0
+fuel-consumed 2
+fault.code E_SHAPE
+fault.operation tdot.checked.pt4.i8
+fault.operand I64 0
+fault.operand I64 5
+fault.exact none
+fault.limit I64 4
+fault.position ternary/packed/shape4.ci:8:12
+fault.revision self
+fault.source-map self
+fault.address none
+fault.stack-depth 1
+fault.stack ternary/packed/shape4.ci:14:13

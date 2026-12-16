@@ -1,0 +1,19 @@
+// case: fixed/dot_module_state
+// clause: SPEC-01 IM-87; SPEC-04 LS-122 (a rounding fixed-point `dot` and a `fold_checked` over module-level arrays are no call sites of C5012; pennyleans/cint#1101)
+// subset: cint-core-1 (fixed point, arrays)
+// entry: run; args: none
+// spec outcome: value I64 2; prints `2 1 0.5 10`; fuel 5 (the entry, two `dot` and two `fold_checked`). cint issue 1101
+
+Q1.7[8] a = [Q1.7.raw(12), 0.5, -0.5, 0.25, 0.0, 0.0, 0.0, 0.0];
+Q1.7[8] b = [Q1.7.raw(16), 0.5, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0];
+Q1.7[8] c = [0.25, 0.25, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+I32[4] n = [1, 2, 3, 4];
+
+export I64 run() {
+    Q1.7 d = dot(Q1.7, a[0..8], b[0..8]);
+    Q1.7 g = dot(Q1.7, a[0..8], b[0..8], floor);
+    Q1.7 s = fold_checked(add, 0.0, c[0..8]);
+    I32 t = fold_checked(add, 0, n);
+    "{d!raw} {g!raw} {s} {t}\n";
+    return d.raw as I64;
+}

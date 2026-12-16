@@ -1,0 +1,23 @@
+// case: kernel/call_recursive_c5026
+// clause: SPEC-02 K-11; SPEC-04 LS-250 (a call that reaches a recursive function); OQ-502
+// subset: cint-core-1 (kernel)
+// entry: run; args: none
+// spec outcome: compile error C5026 at 15:12, the call
+
+I64 fact(I64 x) {
+    if (x <= 1) {
+        return 1;
+    }
+    return x * fact(x - 1);
+}
+
+kernel k[n](in I64[n] a, out I64[n] b) over [i: n] {
+    b[i] = fact(a[i]);
+}
+
+export I64 run() {
+    I64[3] a = [1, 2, 3];
+    I64[3] b;
+    k(a, b);
+    return b[0];
+}

@@ -282,3 +282,71 @@ bool cint_rt_as_wide_ternary(cint_ctx *ctx, cint_site site, uint32_t form, uint3
     cint_w_from_narrow(out, n, CINT_TAG_I64, form == CINT_T_AS_SAT && clip ? 0u : bits);
     return true;
 }
+
+/* A packed view is formed after the ordinary slice checks, before it can be
+ * passed to a function or used as an operand (TR-VIEW-1). */
+bool cint_pt_view(cint_ctx *ctx, cint_site site, unsigned group, const cint_vdesc *view)
+{
+    if (cint_rt_faulted(ctx)) return false;
+    if ((group != 4u && group != 5u) || view == NULL || view->rank != 1) return fault_refused(ctx, site);
+    if (view->stride[0] != 1 || view->origin % group != 0) {
+        int64_t ops[2] = {view->origin, view->stride[0]};
+        return fault_i64s(ctx, site, CINT_E_UNSUPPORTED, group == 4u ? "slice.checked.pt4" : "slice.checked.pt5",
+                          ops, 2u, false, 0);
+    }
+    return true;
+}
+
+/* TR-DOT-5. A chunk contributes at most 65520 * 128 in magnitude and
+ * all n <= INT64_MAX products together less than 2^70. Narrow once.
+ * No reduction fuel is charged (TR-FUEL-1). */
+bool cint_tdot_i32(cint_ctx *ctx, cint_site site, unsigned group, const cint_vdesc *w,
+                   const cint_vdesc *x, int32_t *out)
+{
+    const char *op = group == 4u ? "tdot.checked.pt4.i8" : "tdot.checked.pt5.i8";
+    cint_rt_z128 sum = z_make(false, 0u, 0u);
+    int64_t n, i = 0;
+    if (cint_rt_faulted(ctx)) return false;
+    if ((group != 4u && group != 5u) || w == NULL || x == NULL || out == NULL ||
+        w->rank != 1 || x->rank != 1 || x->shape[0] < 0 || w->shape[0] < 0) {
+        return fault_refused(ctx, site);
+    }
+    n = x->shape[0];
+    if (w->shape[0] != n) {
+        int64_t ops[2] = {0, n};
+        return fault_i64s(ctx, site, CINT_E_SHAPE, op, ops, 2u, true, w->shape[0]);
+    }
+    if (!cint_pt_view(ctx, site, group, w)) return false;
+    while (i < n) {
+        /* Each nonfinal chunk advances both packed formats by whole bytes. */
+        int64_t count = n - i > 65520 ? 65520 : n - i;
+        int64_t part = 0;
+#if defined(CINT_SIMD_DOT)
+        if (x->stride[0] == 1) {
+            part = cint_simd_tdot_i8((const unsigned char *)w->base + (w->origin + i) / group, group,
+                                     (const unsigned char *)x->base + x->origin + i, (size_t)count);
+        } else
+#endif
+        {
+            for (int64_t j = i; j < i + count; ++j) {
+                uint64_t off = (uint64_t)x->origin + (uint64_t)j * (uint64_t)x->stride[0];
+                int8_t a = ((const int8_t *)x->base)[cint_rt_sext(off, 64u)];
+                part += (int)cint_pt_get(w->base, group, w->origin + j) * (int)a;
+            }
+        }
+        sum = cint_rt_z_add(sum, cint_rt_z_from_bits(CINT_TAG_I64, (uint64_t)part));
+        i += count;
+    }
+    if (cint_rt_z_cmp(sum, cint_rt_z_min(CINT_TAG_I32)) < 0 || cint_rt_z_cmp(sum, cint_rt_z_max(CINT_TAG_I32)) > 0) {
+        cint_fault_record *rec = cint_rt_record_begin(ctx, site, CINT_E_OVERFLOW);
+        if (rec != NULL) {
+            cint_rt_record_op(rec, op);
+            /* IM-81 defers view identities until arrays have canonical identifiers. */
+            cint_rt_record_operand(rec, CINT_TAG_I64, (uint64_t)n);
+            cint_rt_record_range(rec, sum, CINT_TAG_I32);
+        }
+        return false;
+    }
+    *out = (int32_t)cint_rt_sext(z_bits(sum), 64u);
+    return true;
+}

@@ -199,6 +199,8 @@ static uint32_t fs_cap_bit(const uint8_t *s, size_t len)
     size_t name_len = colon != NULL ? (size_t)(colon - s) : len;
     if (name_len == 13u && memcmp(s, "console.input", 13u) == 0) return CINT_RT_CAP_CONSOLE_INPUT;
     if (name_len == 11u && memcmp(s, "console.raw", 11u) == 0) return CINT_RT_CAP_CONSOLE_RAW;
+    if (name_len == 10u && memcmp(s, "wl.surface", 10u) == 0) return CINT_RT_CAP_WL_SURFACE;
+    if (name_len == 8u && memcmp(s, "wl.input", 8u) == 0) return CINT_RT_CAP_WL_INPUT;
     return 0u;
 }
 

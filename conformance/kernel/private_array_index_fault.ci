@@ -1,0 +1,17 @@
+// case: kernel/private_array_index_fault
+// clause: SPEC-02 K-11 (fixed-size private arrays in a kernel body); SPEC-01 IM-113 (the lowest faulting work-item and its step); SPEC-09 BACK-05 (OQ-501)
+// subset: cint-core-1 (kernel)
+// entry: run; args: none
+// spec outcome: fault E_BOUNDS at work-item 2, the first whose index leaves its private array of 4 elements; work-items 3 and 5 also fault, and the record names the lowest
+
+kernel pick[n](in I64[n] a, out I64[n] r) over [i: n] {
+    I64[4] t = [10, 20, 30, 40];
+    r[i] = t[a[i]];
+}
+
+export I64 run() {
+    I64[6] a = [0, 3, 4, -1, 2, 9];
+    I64[6] r;
+    pick(a, r);
+    return r[0];
+}

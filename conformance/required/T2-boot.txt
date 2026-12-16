@@ -10,7 +10,7 @@
 # Unsupported seed limits become B1 comparison obligations under CINTC-02/LS-311.
 # Approval covers these rows and exclusions; a later change to either needs a new
 # approval. Stage acceptance still needs the fresh receipts of STAGE-01.
-# The following 708 core-only IDs (614 programs and tables, 18 saturating anchors,
+# The following 743 core-only IDs (649 programs and tables, 18 saturating anchors,
 # 76 built-in anchors) are explicitly outside this boot scope. We assign no
 # outside_subset category to B1. This is not full T2 coverage. B1 compares the 18
 # saturating anchors since task 2.14b and the 76 built-in anchors since box 07.
@@ -350,6 +350,8 @@
 # Boot scope exclusion: fixed/div_table_q96_32 SPEC-09 BOOT-01 FIXED_TYPE and DEC_FRAC exclude fixed point; frozen, games wave G2a (OQ-292)
 # Boot scope exclusion: fixed/div_zero_q16_16 SPEC-09 BOOT-01 FIXED_TYPE and DEC_FRAC exclude fixed point; frozen, box 15 unit 1
 # Boot scope exclusion: fixed/div_zero_q96_32 SPEC-09 BOOT-01 FIXED_TYPE and DEC_FRAC exclude fixed point; frozen, games wave G2a (OQ-292)
+# Boot scope exclusion: fixed/dot_byte_filter SPEC-09 BOOT-01 FIXED_TYPE and DEC_FRAC exclude fixed point; frozen, signed-byte filter
+# Boot scope exclusion: fixed/dot_module_state SPEC-09 BOOT-01 FIXED_TYPE and DEC_FRAC exclude fixed point; frozen, cint issue 1101
 # Boot scope exclusion: fixed/dot_one_rounding SPEC-09 BOOT-01 FIXED_TYPE and DEC_FRAC exclude fixed point; frozen, box 15 unit 1
 # Boot scope exclusion: fixed/dot_one_rounding_q80_48 SPEC-09 BOOT-01 FIXED_TYPE and DEC_FRAC exclude fixed point; frozen, games wave G2a (OQ-292)
 # Boot scope exclusion: fixed/dot_overflow_q8_8 SPEC-09 BOOT-01 FIXED_TYPE and DEC_FRAC exclude fixed point; frozen, box 15 unit 1
@@ -431,8 +433,21 @@
 # Boot scope exclusion: kernel/alias_uncertain_columns SPEC-09 BOOT-01 excludes kernels and array slices; held I-2 (box 09, R0)
 # Boot scope exclusion: kernel/body_print_c5020 SPEC-09 BOOT-01 excludes kernels; held I-2 (box 09, R0)
 # Boot scope exclusion: kernel/bounds_in_block SPEC-09 BOOT-01 excludes kernels; held I-2 (box 09, R0)
+# Boot scope exclusion: kernel/call_depth_limit SPEC-09 BOOT-01 excludes kernels; OQ-502
+# Boot scope exclusion: kernel/call_export_helper SPEC-09 BOOT-01 excludes kernels; OQ-502
+# Boot scope exclusion: kernel/call_fault_in_callee SPEC-09 BOOT-01 excludes kernels; OQ-502
+# Boot scope exclusion: kernel/call_fuel_in_callee SPEC-09 BOOT-01 excludes kernels; OQ-502
+# Boot scope exclusion: kernel/call_helpers SPEC-09 BOOT-01 excludes kernels; OQ-502
+# Boot scope exclusion: kernel/call_long_helper SPEC-09 BOOT-01 excludes kernels; OQ-502
+# Boot scope exclusion: kernel/call_print_c5024 SPEC-09 BOOT-01 excludes kernels; OQ-502
+# Boot scope exclusion: kernel/call_recursive_c5026 SPEC-09 BOOT-01 excludes kernels; OQ-502
+# Boot scope exclusion: kernel/call_state_c5024 SPEC-09 BOOT-01 excludes kernels; OQ-502
+# Boot scope exclusion: kernel/call_state_array_c5024 SPEC-09 BOOT-01 excludes kernels; OQ-502
 # Boot scope exclusion: kernel/coverage_c5031 SPEC-09 BOOT-01 excludes kernels; held I-2 (box 09, R0)
 # Boot scope exclusion: kernel/dispatch_number_second SPEC-09 BOOT-01 excludes kernels; held I-2 (box 09, R0)
+# Boot scope exclusion: kernel/div_floor_zero_i32 SPEC-09 BOOT-01 excludes kernels; OQ-501
+# Boot scope exclusion: kernel/div_min_neg_one_i16 SPEC-09 BOOT-01 excludes kernels; OQ-501
+# Boot scope exclusion: kernel/div_min_neg_one_i64 SPEC-09 BOOT-01 excludes kernels; OQ-501
 # Boot scope exclusion: kernel/fuel_before_overflow SPEC-09 BOOT-01 excludes kernels; SPEC-09 BACK-09 case (box 11 unit 6)
 # Boot scope exclusion: kernel/fuel_entry_charge SPEC-09 BOOT-01 excludes kernels; held I-2 (box 09, R0)
 # Boot scope exclusion: kernel/fuel_in_body_located SPEC-09 BOOT-01 excludes kernels; held I-2 (box 09, R0)
@@ -447,8 +462,22 @@
 # Boot scope exclusion: kernel/lane_q_half_sweep SPEC-09 BOOT-01 excludes kernels, and FIXED_TYPE and DEC_FRAC exclude fixed point; S-1 U-1 (OQ-338)
 # Boot scope exclusion: kernel/lane_q_i16_halving SPEC-09 BOOT-01 excludes kernels; S-1 U-1 (OQ-338)
 # Boot scope exclusion: kernel/min_no_contributions SPEC-09 BOOT-01 excludes kernels; held I-2 (box 09, R0)
+# Boot scope exclusion: kernel/neg_min_i64 SPEC-09 BOOT-01 excludes kernels; OQ-501
+# Boot scope exclusion: kernel/ops_sweep_i16 SPEC-09 BOOT-01 excludes kernels; OQ-501
+# Boot scope exclusion: kernel/ops_sweep_i32 SPEC-09 BOOT-01 excludes kernels; OQ-501
+# Boot scope exclusion: kernel/ops_sweep_i64 SPEC-09 BOOT-01 excludes kernels; OQ-501
+# Boot scope exclusion: kernel/ops_sweep_i8 SPEC-09 BOOT-01 excludes kernels; OQ-501
+# Boot scope exclusion: kernel/ops_sweep_u16 SPEC-09 BOOT-01 excludes kernels; OQ-501
+# Boot scope exclusion: kernel/ops_sweep_u32 SPEC-09 BOOT-01 excludes kernels; OQ-501
+# Boot scope exclusion: kernel/ops_sweep_u64 SPEC-09 BOOT-01 excludes kernels; OQ-501
+# Boot scope exclusion: kernel/ops_sweep_u8 SPEC-09 BOOT-01 excludes kernels; OQ-501
+# Boot scope exclusion: kernel/private_array_index_fault SPEC-09 BOOT-01 excludes kernels; OQ-501
+# Boot scope exclusion: kernel/private_array_param_item SPEC-09 BOOT-01 excludes kernels; OQ-501
+# Boot scope exclusion: kernel/private_array_scratch SPEC-09 BOOT-01 excludes kernels; OQ-501
 # Boot scope exclusion: kernel/scale_over_2d SPEC-09 BOOT-01 excludes kernels; held I-2 (box 09, R0)
 # Boot scope exclusion: kernel/shape_two_pass SPEC-09 BOOT-01 excludes kernels; held I-2 (box 09, R0)
+# Boot scope exclusion: kernel/shift_count_negative_i8 SPEC-09 BOOT-01 excludes kernels; OQ-501
+# Boot scope exclusion: kernel/shl_overflow_u32 SPEC-09 BOOT-01 excludes kernels; OQ-501
 # Boot scope exclusion: kernel/sum_bound_plain_add SPEC-09 BOOT-01 excludes kernels; issue 541
 # Boot scope exclusion: kernel/total_checked_fold SPEC-09 BOOT-01 excludes kernels; held I-2 (box 09, R0)
 # Boot scope exclusion: kernel/total_empty SPEC-09 BOOT-01 excludes kernels; held I-2 (box 09, R0)
@@ -693,6 +722,12 @@
 # Boot scope exclusion: tables/sub_wrap_u512 SPEC-09 BOOT-01 INT_TYPE excludes U128 to U512; generated, box 15 unit 1
 # Boot scope exclusion: ternary/assert_t1 SPEC-09 5.5; T1 and T27 are outside cint-boot-1; B1 compares it under T2 (unit TS, OQ-488 A)
 # Boot scope exclusion: ternary/assert_t27 SPEC-09 5.5; T1 and T27 are outside cint-boot-1; B1 compares it under T2 (unit TS, OQ-488 A)
+# Boot scope exclusion: ternary/packed/arena4 SPEC-09 5.5; packed arrays are outside cint-boot-1; B1 compares the case under T2
+# Boot scope exclusion: ternary/packed/arena5 SPEC-09 5.5; packed arrays are outside cint-boot-1; B1 compares the case under T2
+# Boot scope exclusion: ternary/packed/rows SPEC-09 5.5; packed arrays are outside cint-boot-1; B1 compares the case under T2
+# Boot scope exclusion: ternary/packed/shape4 SPEC-09 5.5; packed arrays are outside cint-boot-1; B1 compares the case under T2
+# Boot scope exclusion: ternary/packed/shape5 SPEC-09 5.5; packed arrays are outside cint-boot-1; B1 compares the case under T2
+# Boot scope exclusion: ternary/packed/tails SPEC-09 5.5; packed arrays are outside cint-boot-1; B1 compares the case under T2
 # Boot scope exclusion: ternary/planes_add27 SPEC-09 5.5; seed inventory outside_subset; t27 set 1, print statements
 # Boot scope exclusion: ternary/planes_adders SPEC-09 5.5; seed inventory outside_subset; t27 set 1, print statements
 # Boot scope exclusion: ternary/planes_digits SPEC-09 5.5; seed inventory outside_subset; t27 set 1, print statements
@@ -823,6 +858,12 @@
 # Boot scope exclusion: wide/view_slice_u512 SPEC-09 BOOT-01 INT_TYPE excludes U128 to U512; frozen, box 15 unit 1
 # Boot scope exclusion: wide/wrap_sat_u256 SPEC-09 BOOT-01 INT_TYPE excludes U128 to U512; frozen, box 15 unit 1
 # Reference: anchors/add.checked.i128.001 cintc SPEC-09 CONF-14.5, 5.5; no cint-boot-1 operator form; add.checked.i128
+# 2026-12-11 (OQ-501): 17 programs excluded, the new conformance/kernel/ cases of the widened
+# cuda profile (SPEC-09 BOOT-01 excludes kernels).
+# 2026-12-11 (OQ-502): 10 programs excluded, the new conformance/kernel/call_ cases (SPEC-09
+# BOOT-01 excludes kernels).
+# 2026-12-15 (cint issue 1101): 1 program excluded, fixed/dot_module_state (SPEC-09 BOOT-01
+# FIXED_TYPE excludes fixed point).
 anchors/add.checked.i128.001 cintc not_applicable
 # Reference: anchors/add.checked.i16.001 cintc SPEC-09 5.5, CONF-14.1; D-15 rows 1/2/3; anchor operation add.checked.i16
 anchors/add.checked.i16.001 cintc compared

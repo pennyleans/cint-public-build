@@ -482,11 +482,11 @@ export I64 check_func[nf](inout lowering.Sir[_] sir, in lowering.SirFunc[nf] fun
                     operand(sir, funcs, slots, fn, i, sir[i].f as I64, ta) && ta[0] == ty as I64;
             case lowering.SO_ELOAD:
                 ok = element_slot(funcs, slots, fn, a) &&
-                    lowering.array_elem(slots[a].ty) == ty && sir[i].dst >= 0 &&
+                    lowering.indexed_type(lowering.array_elem(slots[a].ty)) == ty && sir[i].dst >= 0 &&
                     operand(sir, funcs, slots, fn, i, b, tb) && tb[0] == lowering.T_I64 as I64;
             case lowering.SO_ESTORE:
                 ok = element_slot(funcs, slots, fn, a) &&
-                    lowering.array_elem(slots[a].ty) == ty && operand(sir, funcs, slots, fn, i, b, tb) &&
+                    lowering.indexed_type(lowering.array_elem(slots[a].ty)) == ty && operand(sir, funcs, slots, fn, i, b, tb) &&
                     tb[0] == lowering.T_I64 as I64 && operand(sir, funcs, slots, fn, i, sir[i].c as I64, ta) &&
                     ta[0] == ty as I64;
             case lowering.SO_EFLOAD:
@@ -701,7 +701,14 @@ export I64 check_func[nf](inout lowering.Sir[_] sir, in lowering.SirFunc[nf] fun
                     (b == -1 || elements_of(funcs, slots, fn, b, sir[i].val as I32)) && rop >= 1 && rop <= 10 &&
                     ((sir[i].c as I64) == lowering.NO_OPERAND ||
                      (operand(sir, funcs, slots, fn, i, sir[i].c as I64, ta) && ta[0] == sir[i].val));
-                if (ok && rop == 10) {
+                if (rop == 11) {
+                    ok = sir[i].dst >= 0 && ty == lowering.T_I32 && rmode == 0 &&
+                        lowering.group_size(sir[i].val as I32) > 1 &&
+                        elements_of(funcs, slots, fn, a, sir[i].val as I32) &&
+                        elements_of(funcs, slots, fn, b, lowering.T_I8) &&
+                        lowering.slot_rank(slots, a) == 1 && lowering.slot_rank(slots, b) == 1 &&
+                        (sir[i].c as I64) == lowering.NO_OPERAND;
+                } else if (ok && rop == 10) {
                     // equal (ruling OQ-307 A): two views of one element type and rank, a Bool.
                     ok = ty == lowering.T_BOOL && b >= 0 && (sir[i].c as I64) == lowering.NO_OPERAND && rmode == 0 &&
                         lowering.slot_rank(slots, a) == lowering.slot_rank(slots, b);
@@ -768,8 +775,11 @@ export I64 check_func[nf](inout lowering.Sir[_] sir, in lowering.SirFunc[nf] fun
                 ok = check_call(sir, funcs, slots, fn, i);
             case lowering.SO_KCALL:
                 ok = check_kcall(sir, funcs, slots, fn, i);
-            case lowering.SO_KENTRY, lowering.SO_KPUSH, lowering.SO_KPOP, lowering.SO_KSTEP:
+            case lowering.SO_KENTRY, lowering.SO_KPUSH, lowering.SO_KPOP:
                 ok = kfn && sir[i].dst < 0;
+            case lowering.SO_KSTEP:
+                // A kernel copy counts its steps too (lowering.FN_KCOPY; OQ-502).
+                ok = (kfn || (funcs[fn].flags & lowering.FN_KCOPY) != 0) && sir[i].dst < 0;
             case lowering.SO_KPHASE:
                 ok = kfn && sir[i].f == 2;
             case lowering.SO_KSHAPE:

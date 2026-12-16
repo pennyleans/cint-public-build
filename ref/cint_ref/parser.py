@@ -298,7 +298,7 @@ class Parser:
             error("C1050", self.pos(t), "expected a type, found %s" % self.describe(t))
         if self.memory and t.text in MEMORY_TYPES and self.is_op("(", 1):
             return self.parse_memory_type()
-        if t.text in ("Str", "PT5", "PT4", "Arena", "Pool", "Handle"):
+        if t.text in ("Str", "Arena", "Pool", "Handle"):
             self.refuse(t, "the type %s" % t.text)
         self.next()
         ref = TypeRef(t.text, self.pos(t))

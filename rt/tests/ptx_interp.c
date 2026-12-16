@@ -7,7 +7,12 @@
  * device. An instruction or operand outside the subset is a load error naming the line, so a
  * new instruction in back_ptx.ci surfaces here before it reaches a GPU. Division by zero
  * gives all ones (PTX leaves it unspecified; back_ptx.ci tests divisors first). No binary
- * floating-point type and no 128-bit integer type appear. */
+ * floating-point type and no 128-bit integer type appear. A `.local` array of the body
+ * (OQ-501) lives in a per-item buffer that starts as 0xa5 bytes, so a read before the zeroing
+ * back_ptx.ci writes shows; its addresses are offsets into that buffer, and ld.local and
+ * st.local outside it fail the launch with 700. A `.func` (a kernel copy, OQ-502) is a frame of
+ * its own registers, `.local` buffer and parameters; `call` copies the argument parameters in,
+ * runs it to `ret`, and copies `rv` back, and `exit` in any frame ends the work-item. */
 #if defined(_MSC_VER) && !defined(_CRT_SECURE_NO_WARNINGS)
 #define _CRT_SECURE_NO_WARNINGS /* sscanf and strcpy over bounded buffers */
 #endif
@@ -21,19 +26,24 @@
 #define MAX_LINE 512
 #define MAX_PARAMS 64
 #define STEP_LIMIT 100000000LL
+#define MAX_FRAMES 4096
+#define MAX_CALLS 256
 
 enum { O_REG, O_IMM, O_PARAM, O_MEM, O_LABEL, O_CTAID, O_NTID, O_TID };
+
+#define MAX_LOCALS 64
 
 typedef struct operand {
     int kind;
     int reg;      /* O_REG, O_MEM: the register; O_PARAM: the parameter's byte offset */
-    uint64_t imm; /* O_IMM; O_PARAM: the offset inside the parameter; O_LABEL: the target */
+    uint64_t imm; /* O_IMM; O_PARAM, O_MEM: the offset added; O_LABEL: the target */
 } operand;
 
 enum {
     I_MOV, I_MOV32, I_LDP, I_LD, I_ST, I_CVT, I_SETP, I_SELP, I_ADD, I_SUB, I_MULLO, I_MULHI_S, I_MULHI_U,
     I_MULWIDE, I_MAD, I_DIV, I_REM, I_MIN, I_ABS, I_NEG, I_XOR, I_AND, I_SHR, I_PAND, I_POR, I_PNOT, I_BRA,
-    I_RET, I_ATOMMIN
+    I_RET, I_ATOMMIN, I_SHL, I_SHRU, I_OR, I_NOT, I_DIVS, I_REMS, I_MAXS, I_MINS, I_LDL, I_STL, I_STP, I_CALL,
+    I_EXIT
 };
 enum { C_EQ, C_NE, C_LT, C_LE, C_GT, C_GE };
 
@@ -47,9 +57,20 @@ typedef struct insn {
     operand a[4];
 } insn;
 
+/* A call site: the callee, the parameter offsets of its arguments and of its result. */
+typedef struct call_site {
+    char name[128];
+    const struct ptx_entry *callee;
+    int nargs;
+    int arg_off[MAX_PARAMS];
+    int ret_off;
+} call_site;
+
 struct ptx_entry {
     struct ptx_entry *next;
     char name[128];
+    int is_func;      /* a `.func`: its last parameter is `rv` */
+    int nhead;        /* the parameters of the header; those declared in the body follow */
     int nparams;
     int param_off[MAX_PARAMS];
     int param_size[MAX_PARAMS];
@@ -57,8 +78,14 @@ struct ptx_entry {
     char param_name[MAX_PARAMS][32];
     int nregs;
     char (*reg_name)[16];
+    int nlocals;
+    char local_name[MAX_LOCALS][16];
+    int local_off[MAX_LOCALS];
+    int local_bytes;
     int ninsn;
     insn *code;
+    int ncalls;
+    call_site *calls;
 };
 
 struct ptx_module {
@@ -169,11 +196,17 @@ static int parse_operand(parse_state *ps, char *s, operand *o, int is_branch)
         }
         memcpy(inner, s + 1, n - 2u);
         inner[n - 2u] = '\0';
+        o->imm = 0u;
         if (inner[0] == '%') {
             o->kind = O_MEM;
+            if ((plus = strchr(inner, '+')) != NULL) {
+                *plus = '\0';
+                if (!parse_number(plus + 1, &o->imm)) {
+                    return 0;
+                }
+            }
             return (o->reg = reg_index(e, inner)) >= 0;
         }
-        o->imm = 0u;
         if ((plus = strchr(inner, '+')) != NULL) {
             *plus = '\0';
             if (!parse_number(plus + 1, &o->imm)) {
@@ -188,6 +221,16 @@ static int parse_operand(parse_state *ps, char *s, operand *o, int is_branch)
             }
         }
         return 0;
+    }
+    {
+        int i;
+        for (i = 0; i < e->nlocals; i++) {
+            if (strcmp(e->local_name[i], s) == 0) {
+                o->kind = O_IMM;
+                o->imm = (uint64_t)e->local_off[i];
+                return 1;
+            }
+        }
     }
     o->kind = O_IMM;
     return parse_number(s, &o->imm);
@@ -209,6 +252,46 @@ static int type_of(const char *t, int *bytes, int *is_signed)
     return 0;
 }
 
+/* The parameter offset of `name` in the entry being parsed, or -1. */
+static int param_at(const ptx_entry *e, const char *name)
+{
+    int i;
+    for (i = 0; i < e->nparams; i++) {
+        if (strcmp(e->param_name[i], name) == 0) {
+            return e->param_off[i];
+        }
+    }
+    return -1;
+}
+
+/* `call (qr), NAME, (q0, q1, ...)`: a call site; ptx_load resolves NAME after the module. */
+static int decode_call(parse_state *ps, char *op, const char *line, insn *in)
+{
+    ptx_entry *e = ps->e;
+    call_site *c;
+    char ret[32], *p, *tok;
+    int k;
+    if (e->ncalls == MAX_CALLS) {
+        return fail(ps, "too many calls", line);
+    }
+    c = &e->calls[e->ncalls];
+    memset(c, 0, sizeof *c);
+    if (sscanf(op, "call (%31[^)]), %127[^,], (", ret, c->name) != 2 || (c->ret_off = param_at(e, ret)) < 0 ||
+        (p = strstr(op, ", (")) == NULL) {
+        return fail(ps, "call", line);
+    }
+    p += 3;
+    for (tok = strtok(p, ", )"); tok != NULL; tok = strtok(NULL, ", )")) {
+        if (c->nargs == MAX_PARAMS || (k = param_at(e, tok)) < 0) {
+            return fail(ps, "call argument", line);
+        }
+        c->arg_off[c->nargs++] = k;
+    }
+    in->op = I_CALL;
+    in->a[0].imm = (uint64_t)e->ncalls++;
+    return 1;
+}
+
 static int decode(parse_state *ps, char *line, insn *in)
 {
     char text[MAX_LINE], *op, *rest, *args[4];
@@ -228,6 +311,9 @@ static int decode(parse_state *ps, char *line, insn *in)
             return fail(ps, "guard", line);
         }
         op = sp + 1;
+    }
+    if (strncmp(op, "call (", 6) == 0) {
+        return decode_call(ps, op, line, in);
     }
     rest = strchr(op, ' ');
     if (rest != NULL) {
@@ -253,6 +339,8 @@ static int decode(parse_state *ps, char *line, insn *in)
         in->op = I_MOV32;
     } else if (strcmp(op, "ld.param.u64") == 0) {
         in->op = I_LDP;
+    } else if (strcmp(op, "st.param.u64") == 0) {
+        in->op = I_STP;
     } else if (strcmp(op, "cvta.to.global.u64") == 0) {
         in->op = I_MOV;
     } else if (strcmp(op, "ld.volatile.global.u64") == 0) {
@@ -268,6 +356,13 @@ static int decode(parse_state *ps, char *line, insn *in)
         if (!type_of(op + 10, &in->bytes, &in->is_signed)) {
             return fail(ps, "type", line);
         }
+    } else if (strncmp(op, "ld.local.", 9) == 0 || strncmp(op, "st.local.", 9) == 0) {
+        in->op = op[0] == 'l' ? I_LDL : I_STL;
+        if (!type_of(op + 9, &in->bytes, &in->is_signed)) {
+            return fail(ps, "type", line);
+        }
+    } else if (strcmp(op, "cvt.u32.u64") == 0) {
+        in->op = I_MOV32;
     } else if (strncmp(op, "cvt.", 4) == 0 && strlen(op) > 8u) {
         int b64, s64;
         char d[8];
@@ -298,13 +393,14 @@ static int decode(parse_state *ps, char *line, insn *in)
     } else if (strcmp(op, "mad.lo.s64") == 0) {
         in->op = I_MAD;
         want = 4;
-    } else if (strcmp(op, "abs.s64") == 0 || strcmp(op, "neg.s64") == 0 || strcmp(op, "not.pred") == 0) {
-        in->op = op[0] == 'a' ? I_ABS : op[0] == 'n' && op[1] == 'e' ? I_NEG : I_PNOT;
+    } else if (strcmp(op, "abs.s64") == 0 || strcmp(op, "neg.s64") == 0 || strcmp(op, "not.pred") == 0 ||
+               strcmp(op, "not.b64") == 0) {
+        in->op = op[0] == 'a' ? I_ABS : op[0] == 'n' && op[1] == 'e' ? I_NEG : op[4] == 'b' ? I_NOT : I_PNOT;
     } else if (strcmp(op, "bra") == 0) {
         in->op = I_BRA;
         want = 1;
-    } else if (strcmp(op, "ret") == 0) {
-        in->op = I_RET;
+    } else if (strcmp(op, "ret") == 0 || strcmp(op, "exit") == 0) {
+        in->op = op[0] == 'r' ? I_RET : I_EXIT;
         want = 0;
     } else {
         static const struct {
@@ -312,10 +408,11 @@ static int decode(parse_state *ps, char *line, insn *in)
             int op;
         } three[] = {
             {"add.u64", I_ADD}, {"add.s64", I_ADD}, {"sub.u64", I_SUB}, {"sub.s64", I_SUB},
-            {"mul.lo.s64", I_MULLO}, {"mul.hi.s64", I_MULHI_S}, {"mul.hi.u64", I_MULHI_U},
+            {"mul.lo.s64", I_MULLO}, {"mul.lo.u64", I_MULLO}, {"mul.hi.s64", I_MULHI_S}, {"mul.hi.u64", I_MULHI_U},
             {"mul.wide.u32", I_MULWIDE}, {"div.u64", I_DIV}, {"rem.u64", I_REM}, {"min.u64", I_MIN},
             {"xor.b64", I_XOR}, {"and.b64", I_AND}, {"shr.s64", I_SHR}, {"and.pred", I_PAND},
-            {"or.pred", I_POR}, {"atom.global.min.u64", I_ATOMMIN},
+            {"or.pred", I_POR}, {"atom.global.min.u64", I_ATOMMIN}, {"shl.b64", I_SHL}, {"shr.u64", I_SHRU},
+            {"or.b64", I_OR}, {"div.s64", I_DIVS}, {"rem.s64", I_REMS}, {"max.s64", I_MAXS}, {"min.s64", I_MINS},
         };
         size_t i;
         for (i = 0; i < sizeof three / sizeof three[0] && strcmp(op, three[i].name) != 0; i++) {
@@ -340,6 +437,7 @@ static int decode(parse_state *ps, char *line, insn *in)
 
 static void entry_free(ptx_entry *e)
 {
+    free(e->calls);
     free(e->reg_name);
     free(e->code);
     free(e);
@@ -420,6 +518,17 @@ static const char *parse_entry(parse_state *ps, const char *p)
             break;
         }
     }
+    if (e->is_func) {
+        strcpy(e->param_name[e->nparams], "rv");
+        e->param_off[e->nparams] = e->param_bytes;
+        e->param_size[e->nparams++] = 8;
+        e->param_bytes += 8;
+    }
+    e->nhead = e->nparams;
+    if ((e->calls = (call_site *)calloc(MAX_CALLS, sizeof *e->calls)) == NULL) {
+        fail(ps, "memory", e->name);
+        return NULL;
+    }
     if ((p = next_line(p, line, sizeof line)) == NULL || strcmp(line, "{") != 0) {
         fail(ps, "entry body", e->name);
         return NULL;
@@ -427,8 +536,9 @@ static const char *parse_entry(parse_state *ps, const char *p)
     body = p;
     /* Pass 0 counts instructions and records labels; pass 1 decodes. */
     for (pass = 0; pass < 2; pass++) {
-        int k = 0;
+        int k = 0, depth = 0;
         p = body;
+        e->ncalls = 0;
         for (;;) {
             size_t n;
             if ((p = next_line(p, line, sizeof line)) == NULL) {
@@ -437,9 +547,47 @@ static const char *parse_entry(parse_state *ps, const char *p)
             }
             n = strlen(line);
             if (strcmp(line, "}") == 0) {
-                break;
+                if (depth-- == 0) {
+                    break;
+                }
+                continue;
+            }
+            if (strcmp(line, "{") == 0) {
+                depth++;
+                continue;
             }
             if (n == 0u || strncmp(line, ".reg ", 5) == 0) {
+                continue;
+            }
+            if (strncmp(line, ".param .u64 ", 12) == 0) {
+                /* A call's parameter, declared in its block; one slot a name in the entry. */
+                char name[32];
+                if (pass == 0 && (sscanf(line, ".param .u64 %31[^;];", name) != 1 || e->nparams == MAX_PARAMS)) {
+                    fail(ps, "parameter", line);
+                    return NULL;
+                }
+                if (pass == 0 && param_at(e, name) < 0) {
+                    strcpy(e->param_name[e->nparams], name);
+                    e->param_off[e->nparams] = e->param_bytes;
+                    e->param_size[e->nparams++] = 8;
+                    e->param_bytes += 8;
+                }
+                continue;
+            }
+            if (strncmp(line, ".local ", 7) == 0) {
+                char name[16];
+                int bytes;
+                if (pass == 0) {
+                    if (e->nlocals == MAX_LOCALS ||
+                        sscanf(line, ".local .align 8 .b8 %15[^[][%d];", name, &bytes) != 2 || bytes <= 0 ||
+                        bytes % 8 != 0 || e->local_bytes > (1 << 20)) {
+                        fail(ps, "local", line);
+                        return NULL;
+                    }
+                    strcpy(e->local_name[e->nlocals], name);
+                    e->local_off[e->nlocals++] = e->local_bytes;
+                    e->local_bytes += bytes;
+                }
                 continue;
             }
             if (line[n - 1u] == ':') {
@@ -481,6 +629,8 @@ ptx_module *ptx_load(const char *text, char *log, size_t cap)
     ptx_module *m = (ptx_module *)calloc(1u, sizeof *m);
     char line[MAX_LINE];
     const char *p = text, *q;
+    ptx_entry *e;
+    int is_func;
     if (ps == NULL || m == NULL) {
         free(ps);
         free(m);
@@ -495,7 +645,26 @@ ptx_module *ptx_load(const char *text, char *log, size_t cap)
             strncmp(line, ".address_size ", 14) == 0 || line[0] == '\0') {
             continue;
         }
-        if (sscanf(line, ".visible .entry %127[^(](", name) != 1) {
+        is_func = sscanf(line, ".func (.param .u64 rv) %127[^(](", name) == 1;
+        if (is_func) {
+            /* A prototype's parameter list ends `);`, a definition's `)` before its body. */
+            char look[MAX_LINE];
+            const char *r = p;
+            size_t n = 0u;
+            while ((r = next_line(r, look, sizeof look)) != NULL && (n = strlen(look)) > 0u &&
+                   look[n - 1u] != ')' && look[n - 1u] != ';') {
+            }
+            if (r == NULL) {
+                fail(ps, "end of text in parameters", name);
+                ptx_free(m);
+                free(ps);
+                return NULL;
+            }
+            if (look[n - 1u] == ';') {
+                p = r;
+                continue;
+            }
+        } else if (sscanf(line, ".visible .entry %127[^(](", name) != 1) {
             fail(ps, "directive", line);
             ptx_free(m);
             free(ps);
@@ -508,6 +677,7 @@ ptx_module *ptx_load(const char *text, char *log, size_t cap)
             return NULL;
         }
         strcpy(ps->e->name, name);
+        ps->e->is_func = is_func;
         ps->e->next = m->entries;
         m->entries = ps->e;
         ps->nlabels = 0;
@@ -517,6 +687,23 @@ ptx_module *ptx_load(const char *text, char *log, size_t cap)
             return NULL;
         }
     }
+    for (e = m->entries; e != NULL; e = e->next) {
+        int i;
+        for (i = 0; i < e->ncalls; i++) {
+            call_site *c = &e->calls[i];
+            const ptx_entry *f;
+            for (f = m->entries; f != NULL && !(f->is_func && strcmp(f->name, c->name) == 0); f = f->next) {
+            }
+            if (f == NULL || f->nhead != c->nargs + 1) {
+                ps->e = e;
+                fail(ps, "callee", c->name);
+                ptx_free(m);
+                free(ps);
+                return NULL;
+            }
+            c->callee = f;
+        }
+    }
     free(ps);
     return m;
 }
@@ -524,7 +711,7 @@ ptx_module *ptx_load(const char *text, char *log, size_t cap)
 ptx_entry *ptx_find(ptx_module *m, const char *name)
 {
     ptx_entry *e;
-    for (e = m->entries; e != NULL && strcmp(e->name, name) != 0; e = e->next) {
+    for (e = m->entries; e != NULL && (e->is_func || strcmp(e->name, name) != 0); e = e->next) {
     }
     return e;
 }
@@ -566,8 +753,12 @@ static uint64_t extend(uint64_t v, int bytes, int is_signed)
 
 typedef struct item_state {
     uint64_t *regs;
-    const unsigned char *params;
+    unsigned char *local;
+    int local_bytes;
+    unsigned char *params;
     uint64_t ctaid, ntid, tid;
+    long long *steps; /* the work-item's, over all its frames */
+    int depth;
 } item_state;
 
 static uint64_t value(const item_state *s, const operand *o)
@@ -575,7 +766,7 @@ static uint64_t value(const item_state *s, const operand *o)
     uint64_t v;
     switch (o->kind) {
     case O_REG:
-    case O_MEM: return s->regs[o->reg];
+    case O_MEM: return s->regs[o->reg] + o->imm;
     case O_IMM: return o->imm;
     case O_CTAID: return s->ctaid;
     case O_NTID: return s->ntid;
@@ -605,17 +796,51 @@ static int compare(int c, int is_signed, uint64_t a, uint64_t b)
     }
 }
 
-/* One work-item: 0, 700 or 702. */
-static int run_item(const ptx_entry *e, item_state *s, ptx_translate translate)
+static int run_frame(const ptx_entry *e, item_state *s, ptx_translate translate);
+
+/* Call site c of the frame s: a frame of the callee with the arguments copied in; its `rv` is
+ * copied back at `ret`. 0, 1 (`exit`), 700 or 702. */
+static int run_call(const call_site *c, const item_state *s, ptx_translate translate)
 {
-    long long steps = 0;
+    const ptx_entry *f = c->callee;
+    item_state t = *s;
+    int i, r;
+    if (s->depth == MAX_FRAMES) {
+        return 702;
+    }
+    t.depth = s->depth + 1;
+    t.regs = (uint64_t *)calloc((size_t)f->nregs + 1u, sizeof *t.regs);
+    t.local_bytes = f->local_bytes;
+    t.local = (unsigned char *)malloc((size_t)f->local_bytes + 1u);
+    t.params = (unsigned char *)calloc((size_t)f->param_bytes + 1u, 1u);
+    if (t.regs == NULL || t.local == NULL || t.params == NULL) {
+        r = 702;
+    } else {
+        for (i = 0; i < c->nargs; i++) {
+            memcpy(t.params + f->param_off[i], s->params + c->arg_off[i], 8u);
+        }
+        r = run_frame(f, &t, translate);
+        if (r == 0) {
+            memcpy(s->params + c->ret_off, t.params + f->param_off[c->nargs], 8u);
+        }
+    }
+    free(t.regs);
+    free(t.local);
+    free(t.params);
+    return r;
+}
+
+/* One frame: 0 at `ret` or the end, 1 at `exit`, 700 or 702. */
+static int run_frame(const ptx_entry *e, item_state *s, ptx_translate translate)
+{
     int pc = 0;
     memset(s->regs, 0, (size_t)e->nregs * sizeof s->regs[0]);
+    memset(s->local, 0xa5, (size_t)s->local_bytes);
     while (pc < e->ninsn) {
         const insn *in = &e->code[pc++];
         uint64_t a = 0u, b = 0u, *d;
         void *host;
-        if (++steps > STEP_LIMIT) {
+        if (++*s->steps > STEP_LIMIT) {
             return 702;
         }
         if (in->guard >= 0 && (s->regs[in->guard] != 0u) == (in->negate != 0)) {
@@ -662,6 +887,23 @@ static int run_item(const ptx_entry *e, item_state *s, ptx_translate translate)
             *d = old;
             break;
         }
+        case I_LDL: {
+            uint64_t v = 0u;
+            if (a > (uint64_t)s->local_bytes || (uint64_t)s->local_bytes - a < (uint64_t)in->bytes) {
+                return 700;
+            }
+            memcpy(&v, s->local + a, (size_t)in->bytes);
+            *d = extend(v, in->bytes, in->is_signed);
+            break;
+        }
+        case I_STL: {
+            uint64_t v = value(s, &in->a[1]), at = value(s, &in->a[0]);
+            if (at > (uint64_t)s->local_bytes || (uint64_t)s->local_bytes - at < (uint64_t)in->bytes) {
+                return 700;
+            }
+            memcpy(s->local + at, &v, (size_t)in->bytes);
+            break;
+        }
         case I_CVT: *d = extend(a, in->bytes, in->is_signed); break;
         case I_SETP: *d = (uint64_t)compare(in->bytes, in->is_signed, a, b); break;
         case I_SELP: *d = s->regs[in->a[3].reg] != 0u ? a : b; break;
@@ -684,14 +926,58 @@ static int run_item(const ptx_entry *e, item_state *s, ptx_translate translate)
             *d = (a >> 63) != 0u ? ~(~a >> k) : a >> k;
             break;
         }
+        case I_SHL: *d = b > 63u ? 0u : a << b; break;
+        case I_SHRU: *d = b > 63u ? 0u : a >> b; break;
+        case I_OR: *d = a | b; break;
+        case I_NOT: *d = ~a; break;
+        case I_DIVS:
+            if (b == 0u || (a == 0x8000000000000000u && b == UINT64_MAX)) {
+                *d = UINT64_MAX;
+            } else {
+                *d = (uint64_t)((int64_t)a / (int64_t)b);
+            }
+            break;
+        case I_REMS:
+            if (b == 0u || (a == 0x8000000000000000u && b == UINT64_MAX)) {
+                *d = a;
+            } else {
+                *d = (uint64_t)((int64_t)a % (int64_t)b);
+            }
+            break;
+        case I_MAXS: *d = compare(C_GT, 1, a, b) ? a : b; break;
+        case I_MINS: *d = compare(C_LT, 1, a, b) ? a : b; break;
         case I_PAND: *d = (uint64_t)(a != 0u && b != 0u); break;
         case I_POR: *d = (uint64_t)(a != 0u || b != 0u); break;
         case I_PNOT: *d = (uint64_t)(a == 0u); break;
         case I_BRA: pc = (int)in->a[0].imm; break;
+        case I_STP: {
+            uint64_t v = value(s, &in->a[1]);
+            memcpy(s->params + in->a[0].reg + (size_t)in->a[0].imm, &v, sizeof v);
+            break;
+        }
+        case I_CALL: {
+            int r = run_call(&e->calls[in->a[0].imm], s, translate);
+            if (r != 0) {
+                return r;
+            }
+            break;
+        }
+        case I_EXIT: return 1;
         default: return 0; /* I_RET */
         }
     }
     return 0;
+}
+
+/* One work-item: 0, 700 or 702. */
+static int run_item(const ptx_entry *e, item_state *s, ptx_translate translate)
+{
+    long long steps = 0;
+    int r;
+    s->steps = &steps;
+    s->depth = 0;
+    r = run_frame(e, s, translate);
+    return r == 1 ? 0 : r;
 }
 
 int ptx_launch(const ptx_entry *e, unsigned grid, unsigned block, void **params, ptx_translate translate,
@@ -701,11 +987,16 @@ int ptx_launch(const ptx_entry *e, unsigned grid, unsigned block, void **params,
     item_state s;
     uint64_t items = (uint64_t)grid * block, k;
     int i, r = 0;
-    for (i = 0; i < e->nparams; i++) {
+    memset(buf, 0, sizeof buf);
+    for (i = 0; i < e->nhead; i++) {
         memcpy(buf + e->param_off[i], params[i], (size_t)e->param_size[i]);
     }
     s.regs = (uint64_t *)calloc((size_t)e->nregs + 1u, sizeof *s.regs);
-    if (s.regs == NULL) {
+    s.local_bytes = e->local_bytes;
+    s.local = (unsigned char *)malloc((size_t)e->local_bytes + 1u);
+    if (s.regs == NULL || s.local == NULL) {
+        free(s.regs);
+        free(s.local);
         return 2;
     }
     s.params = buf;
@@ -717,5 +1008,6 @@ int ptx_launch(const ptx_entry *e, unsigned grid, unsigned block, void **params,
         r = run_item(e, &s, translate);
     }
     free(s.regs);
+    free(s.local);
     return r;
 }

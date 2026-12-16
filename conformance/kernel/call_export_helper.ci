@@ -1,0 +1,23 @@
+// case: kernel/call_export_helper
+// clause: SPEC-02 K-11; OQ-502, OQ-503: a kernel calls an exported function, whose copy is no entry
+// subset: cint-core-1 (kernel)
+// entry: run; args: none
+// spec outcome: value I64 0; prints 2 then 9
+
+export I64 helper(I64 x) {
+    return x + 1;
+}
+
+kernel inc[n](in I64[n] a, out I64[n] r) over [i: n] {
+    r[i] = helper(a[i]) + helper(0);
+}
+
+export I64 run() {
+    I64[2] a = [0, 7];
+    I64[2] r;
+    inc(a, r);
+    for i in 0..2 {
+        "{r[i]}\n";
+    }
+    return 0;
+}

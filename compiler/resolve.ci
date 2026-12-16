@@ -394,6 +394,7 @@ export const I64 AF_MIN = 15;
 export const I64 AF_MAX = 16;
 // `equal(a, b)` (SPEC-04 LS-71; ruling OQ-307 A): two arrays or views, no reduction.
 export const I64 AF_EQUAL = 17;
+export const I64 AF_TDOT = 18;
 
 // The array built-in (AF_*) that src[s..s + blen) names, or 0; `min` and `max` included.
 export I64 array_builtin[n](in U8[n] src, I64 s, I64 blen) {
@@ -414,6 +415,7 @@ export I64 array_builtin[n](in U8[n] src, I64 s, I64 blen) {
     if (spells(src, s, blen, "sum_sat")) { return AF_SUM_SAT; }
     if (spells(src, s, blen, "count")) { return AF_COUNT; }
     if (spells(src, s, blen, "dot")) { return AF_DOT; }
+    if (spells(src, s, blen, "tdot")) { return AF_TDOT; }
     if (spells(src, s, blen, "min")) { return AF_MIN; }
     if (spells(src, s, blen, "max")) { return AF_MAX; }
     if (spells(src, s, blen, "equal")) { return AF_EQUAL; }
@@ -1210,6 +1212,12 @@ export I64 param_type_of[n, t, r](in U8[n] src, in scan.Token[t] toks, in parse.
         inout limits.CompilerDiag[r] diag, inout RState[_] rs, I64 x, I64 f, I64 checked_extent) {
     I64 tok = nodes[x].tok as I64;
     I32 cls = toks[tok].aux & 255;
+    if (toks[tok].kind == scan.TK_IDENT && (cls == scan.IDC_PT4 || cls == scan.IDC_PT5) &&
+            nodes[x].op == 1 && nodes[x].a >= 0 && nodes[x].b < 0 && checked_extent == -1) {
+        I64 pt = fold.TY_PT4;
+        if (cls == scan.IDC_PT5) { pt = fold.TY_PT5; }
+        return shape_type(src, toks, nodes, diag, rs, x, f, pt, checked_extent);
+    }
     if (toks[tok].kind == scan.TK_FIXED && nodes[x].op == 1 && nodes[x].a >= 0 && nodes[x].b < 0) {
         // An array or a view of fixed-point elements (box 15 unit 4e).
         I64 q = fixed_type(toks, diag, rs, tok);

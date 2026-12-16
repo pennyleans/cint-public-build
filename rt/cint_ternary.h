@@ -66,6 +66,58 @@ extern "C" {
 /* ------------------------------------------------------------------------- */
 /* 1. Tags, bounds and the out-of-line writers.                               */
 
+/* SPEC-05 5.1-5.6. Slot counts, origins and strides stay in trits. Only the
+ * storage count and the final address of a load or store are in bytes. */
+static inline int64_t cint_pt_bytes(int64_t slots, unsigned group)
+{
+    return slots / group + (slots % group != 0);
+}
+
+static inline int8_t cint_pt_get(const void *base, unsigned group, int64_t slot)
+{
+    unsigned b = ((const unsigned char *)base)[slot / group];
+    unsigned i = (unsigned)(slot % group);
+    if (group == 4u) {
+        unsigned field = (b >> (2u * i)) & 3u;
+        return (int8_t)(field == 3u ? -1 : field == 1u ? 1 : 0);
+    }
+    /* Adding 121 changes balanced digits to ordinary base-3 digits plus one.
+     * Invalid bytes decode to zero, keeping every result in T1 (TR-VAL-4). */
+    if (b > 121u && b < 135u) return 0;
+    b = (b + 121u) & 255u;
+    while (i != 0u) {
+        b /= 3u;
+        --i;
+    }
+    return (int8_t)((int)(b % 3u) - 1);
+}
+
+static inline void cint_pt_set(void *base, unsigned group, int64_t slot, int8_t value)
+{
+    unsigned char *p = (unsigned char *)base + slot / group;
+    unsigned i = (unsigned)(slot % group);
+    if (group == 4u) {
+        unsigned shift = 2u * i;
+        unsigned field = value < 0 ? 3u : (unsigned)value;
+        *p = (unsigned char)(((unsigned)*p & ~(3u << shift)) | (field << shift));
+    } else {
+        int factor = 1;
+        int old = cint_pt_get(base, group, slot);
+        while (i != 0u) {
+            factor *= 3;
+            --i;
+        }
+        *p = (unsigned char)((int)*p + ((int)value - old) * factor);
+    }
+}
+
+/* A packed local consumes count trits of quota and ceil(count/group) bytes of storage. */
+bool cint_rt_scratch_pt(cint_ctx *ctx, cint_site site, int64_t count, unsigned group, void **out);
+
+bool cint_pt_view(cint_ctx *ctx, cint_site site, unsigned group, const cint_vdesc *view);
+bool cint_tdot_i32(cint_ctx *ctx, cint_site site, unsigned group, const cint_vdesc *w,
+                   const cint_vdesc *x, int32_t *out);
+
 #define CINT_TAG_T1 0x41
 #define CINT_TAG_T27 0x42
 #define CINT_T27_MAX INT64_C(3812798742493) /* M = R(27) */

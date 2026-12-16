@@ -1,0 +1,21 @@
+case kernel/call_depth_limit
+clause SPEC-01 IM-119 (the call depth limit holds inside a work-item); SPEC-02 K-11; OQ-502, OQ-503
+format 4
+source reference
+outcome fault
+stdout-bytes 0
+fuel-consumed 5
+fault.code E_DEPTH
+fault.operation call.enter
+fault.exact none
+fault.limit I64 3
+fault.position kernel/call_depth_limit.ci:12:12
+fault.revision self
+fault.source-map self
+fault.phase work-item
+fault.kernel kernel.call_depth_limit.k
+fault.address 0 0 4
+fault.stack-depth 3
+fault.stack kernel/call_depth_limit.ci:26:5
+fault.stack kernel/call_depth_limit.ci:20:12
+fault.stack kernel/call_depth_limit.ci:16:12

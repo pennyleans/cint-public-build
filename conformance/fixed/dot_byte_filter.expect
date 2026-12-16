@@ -1,0 +1,9 @@
+case fixed/dot_byte_filter
+clause SPEC-01 IM-87 (signed byte correlation and one final rounding of Q1.7 products)
+format 5
+source reference
+outcome value
+stdout-bytes 8
+stdout-sha256 dfea61a29c6138f18a0fa22dcfaed15387292fc61c54b83da38570da0fb1a6c0
+return I64 192
+fuel-consumed 4

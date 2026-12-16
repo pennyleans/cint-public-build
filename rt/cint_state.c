@@ -2346,6 +2346,7 @@ cint_status cint_ctx_restore(cint_ctx *ctx, const uint8_t *bytes, size_t length)
         }
         ctx->head.faulted = rec != NULL ? 1u : 0u;
         ctx->desc_count = 0u;
+        cint_rt_wl_release(ctx);
     }
     glist_free(ctx, &g);
     cint_state_mem_free(ctx, rec, sizeof *rec, _Alignof(cint_fault_record));

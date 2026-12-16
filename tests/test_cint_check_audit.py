@@ -219,6 +219,13 @@ class Audit(unittest.TestCase):
         self.assertEqual(audit_program([(defined, undefined)], exports, RT, "msvc"),
                          ["defines __real@3ff0000000000000"])
 
+    def test_wl_symbols_linux_targets_only(self):
+        obj = [({"cg_2_wl_link"}, {"wl_display_connect"})]
+        self.assertEqual(audit_program(obj, set(), RT, "gcc"), [])
+        self.assertEqual(audit_program(obj, set(), RT, "clang"), [])
+        self.assertEqual(audit_program(obj, set(), RT, "apple-clang"), ["refers to wl_display_connect"])
+        self.assertEqual(audit_program(obj, set(), RT, "msvc"), ["refers to wl_display_connect"])
+
 
 class Coverage(unittest.TestCase):
     """program_objects counts the libraries audited, not those with a non-empty export table, and

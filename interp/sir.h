@@ -26,6 +26,7 @@ enum { SC_NONE, SC_BOOL, SC_I8, SC_I16, SC_I32, SC_I64, SC_U8, SC_U16, SC_U32, S
 #define SC_COUNT 17
 #define SC_Q SC_COUNT
 #define REDUCE_EQUAL 10u   /* OP_REDUCE's sub for `equal.<T>` (cint_rt_equal; ruling OQ-307 A) */
+#define REDUCE_TDOT 11u    /* tdot.checked.pt{4,5}.i8 */
 
 static inline int sc_is_q(int sc)
 {
@@ -41,6 +42,20 @@ static inline unsigned sc_qwidth(int sc)
  * carrier, an I8 in -1..1 or an I64 in -M..M, sign-extended in one cell (rt/cint_ternary.h). */
 #define SC_T1 (SC_Q + 248)
 #define SC_T27 (SC_Q + 249)
+
+/* Storage codes only. Indexed values of either packed row have scalar type T1. */
+#define SC_PT4 (SC_Q + 250)
+#define SC_PT5 (SC_Q + 251)
+
+static inline int sc_is_pt(int sc)
+{
+    return sc == SC_PT4 || sc == SC_PT5;
+}
+
+static inline unsigned sc_group(int sc)
+{
+    return sc == SC_PT4 ? 4u : sc == SC_PT5 ? 5u : 1u;
+}
 
 static inline int sc_is_t(int sc)
 {
@@ -182,14 +197,14 @@ enum { CM_EQ, CM_NE, CM_LT, CM_LE, CM_GT, CM_GE };
 typedef struct si_node {
     uint8_t op;
     uint8_t sub;    /* BO_*, CM_*, the built-in's number (cint_rt.h section 13), or a reduction's
-                     * CINT_REDUCE_* code (section 14), REDUCE_EQUAL for `equal` */
+                     * CINT_REDUCE_* code (section 14), REDUCE_EQUAL for `equal`, REDUCE_TDOT for `tdot` */
     uint8_t form;   /* FM_* */
     uint16_t t1;    /* operand scalar of the operation name; switch: the scrutinee's;
-                       struct.copy: 1 where it fills a hidden slot */
+                       struct.copy: 1 where it fills a hidden slot; packed view.begin/end/alloc: storage code */
     uint16_t t2;    /* result scalar when it differs (as, uabs, mul_full, muldiv); index.load and
                        index.store: the element's */
     uint16_t t3;    /* the count's scalar (shl, shr, rotl, rotr); qmul and mul_int: the second
-                       operand's (box 15) */
+                       operand's (box 15); tdot: the activation scalar */
     uint8_t mode;   /* rounding mode, numbered from 1 as cint_rt.h section 13 numbers it */
     uint8_t view;   /* index.checked, index.load, index.store, bind.shape: the place is a view of
                        box 09; view.begin: 1 over a flat array; bind.where: the comparison (1 eq to
@@ -220,7 +235,7 @@ typedef struct si_node {
                        and reduce.final: the reduction's word, which the site names (at, length) */
 } si_node;
 
-enum { FN_FUNC, FN_SCRIPT, FN_TEST, FN_KERNEL };
+enum { FN_FUNC, FN_SCRIPT, FN_TEST, FN_KERNEL, FN_KCOPY };   /* FN_KCOPY: a kernel copy (OQ-502) */
 
 typedef struct si_param {
     si_name name;
@@ -232,7 +247,7 @@ typedef struct si_param {
 typedef struct si_func {
     uint8_t kind;
     uint8_t exported;  /* the export mark (SIR-09a) */
-    si_name name;      /* FN_FUNC: the function's name */
+    si_name name;      /* FN_FUNC, FN_KERNEL, FN_KCOPY: the function's name */
     int64_t test;      /* FN_TEST: the test's number */
     uint32_t param;    /* first parameter in the module's parameter table */
     uint32_t nparam;

@@ -249,6 +249,63 @@ class RunTests(unittest.TestCase):
             self.assertEqual(executables["program"], sha(program.read_bytes()))
         return receipt
 
+    def test_simd_toolchain_and_receipt_identity(self):
+        body = self.values.get("simd")
+        options = ["--simd", body] if body else []
+        for name in ("cint.toolchain", "cint-bootstrap.toolchain"):
+            tc = self.exe.with_name(name)
+            rows = toolchain(tc)
+            self.assertEqual([v for k, v in rows if k == "simd"], [body] if body else [])
+            prefix = "/D" if CONFIG.leg == "msvc" else "-D"
+            self.assertEqual([v for k, v in rows if k == "flag" and "CINT_SIMD_BODY_" in v],
+                             [prefix + "CINT_SIMD_BODY_" + body.upper()] if body else [])
+            receipt = self.out / (name + ".json")
+            r = self.invoke([*options, "--receipt", receipt, "examples/hello.ci"], tc=tc)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, (ROOT / "examples/hello.stdout").read_bytes())
+            runtime = self.receipt_of(receipt, "run")["identity"]["runtime"]
+            self.assertEqual("simd" in runtime, body is not None)
+            self.assertEqual(runtime.get("simd"), body)
+            self.assertIn("cint_simd.h", runtime["files"])
+        bootstrap = json.loads(self.exe.with_name("bootstrap.json").read_bytes())
+        self.assertEqual("simd" in bootstrap["identity"], body is not None)
+        self.assertEqual(bootstrap["identity"].get("simd"), body)
+        self.assertEqual(bootstrap["identity_sha256"],
+                         sha(canonical({k: bootstrap[k] for k in ("identity", "outcome")})))
+
+    def test_simd_rejects_missing_or_conflicting_selection(self):
+        body = self.values.get("simd")
+        other = "portable" if body != "portable" else "sse2"
+        args = ["--json", "examples/hello.ci"]
+        self.tool_error(self.invoke(["--simd", "native", *args]), 4)
+        self.tool_error(self.invoke(["--simd", other, "--simd", other, *args]), 4)
+        self.tool_error(self.invoke(["--simd", other, *args]), 5)
+        tc = self.out / "simd-mismatch.toolchain"
+        clean = [(k, v) for k, v in self.rows if k != "simd" and "CINT_SIMD_BODY_" not in v]
+        flag = ("/D" if CONFIG.leg == "msvc" else "-D") + "CINT_SIMD_BODY_" + other.upper()
+        altered = [clean + [("simd", "native")], clean + [("simd", other)], clean + [("flag", flag)],
+                   clean + [("simd", other), ("flag", flag)],
+                   self.rows + [("simd", other), ("simd", other)], self.rows + [("flag", flag)]]
+        if body:
+            altered.append(clean)
+        for rows in altered:
+            tc.write_bytes(("cint-toolchain-1\n" + "".join(f"{k} {v}\n" for k, v in rows)).encode())
+            self.tool_error(self.invoke(args, tc=tc), 5)
+
+    def test_simd_checks_actual_program_and_library_objects(self):
+        body = self.values.get("simd")
+        obj = self.out / "wrong-runtime.o"
+        for key, options in (("runtime_object", []), ("runtime_library_object", ["--lib"])):
+            raw = pathlib.Path(self.values[key]).read_bytes()
+            if body:
+                raw = raw.replace(b"cint-simd-body-1:", b"cint-simd-body-0:")
+            else:
+                raw += b"cint-simd-body-1:sse2\0"
+            obj.write_bytes(raw)
+            tc = self.clone_toolchain(self.values["cc"], overrides={key: obj})
+            result = self.command("build", ["--json", *options, "examples/hello.ci"], tc=tc)
+            self.assertIn("SIMD body mismatch", self.tool_error(result, 5)["message"])
+
     def test_hello_no_implicit_receipt(self):
         cwd = self.out / "no implicit receipt"
         cwd.mkdir(exist_ok=True)
@@ -1187,6 +1244,110 @@ export fs.FsError!void main(Grants g, in U8[_] args) {
                                  (0, b"".join(b"%d " % c for c in joined) + b"\n", b""))
         self.tool_error(self.command("build", ["--json", "--app", "--lib", root / "main.ci"]), 4)
 
+    KERNEL_THREADS = {
+                     "threads.ci": (
+                        b'kernel step[h, w](in I64[h, w] a, inout I64[h, w] b, out I64[h, w] c) over [y: h, x: w] {\n'
+                        b'    I64 s = a[y, x];\n'
+                        b'    for j in 0..(a[y, x] % 9) {\n'
+                        b'        s = (s * 31 + j) % 1000003;\n'
+                        b'    }\n'
+                        b'    b[y, x] = b[y, x] + s;\n'
+                        b'    c[y, x] = s - y + x;\n'
+                        b'}\n'
+                        b'\n'
+                        b'void main() {\n'
+                        b'    I64[64, 96] a;\n'
+                        b'    I64[64, 96] b;\n'
+                        b'    I64[64, 96] c;\n'
+                        b'    for y in 0..64 {\n'
+                        b'        for x in 0..96 {\n'
+                        b'            a[y, x] = (y * 131 + x * 71) % 997;\n'
+                        b'            b[y, x] = y - x;\n'
+                        b'        }\n'
+                        b'    }\n'
+                        b'    step(a, b, c);\n'
+                        b'    step(c, b, a);\n'
+                        b'    I64 t = 0;\n'
+                        b'    for y in 0..64 {\n'
+                        b'        for x in 0..96 {\n'
+                        b'            t = (t * 33 + a[y, x] + 7 * b[y, x]) % 1000000007;\n'
+                        b'        }\n'
+                        b'    }\n'
+                        b'    "{t}\\n";\n'
+                        b'}\n'),
+                     "fault.ci": (
+                        b'kernel bump[n](in I64[n] a, out I64[n] b) over [i: n] {\n'
+                        b'    I64 s = 0;\n'
+                        b'    for j in 0..(a[i] % 5) {\n'
+                        b'        s += 1;\n'
+                        b'    }\n'
+                        b'    b[i] = 9223372036854775000 + a[i] * s;\n'
+                        b'}\n'
+                        b'\n'
+                        b'void main() {\n'
+                        b'    I64[6000] a;\n'
+                        b'    for i in 0..6000 {\n'
+                        b'        a[i] = i % 97;\n'
+                        b'    }\n'
+                        b'    a[4100] = 999;\n'
+                        b'    a[5900] = 999;\n'
+                        b'    I64[6000] b;\n'
+                        b'    "start\\n";\n'
+                        b'    bump(a, b);\n'
+                        b'    "{b[0]}\\n";\n'
+                        b'}\n'),
+    }
+
+    def test_kernel_threads(self):
+        """OQ-504 A (docs/design/notes/2026-12-11-kernel-threads.md; rt/cint_par.h): a dispatch
+        of 6,144 and one of 6,000 work-items give the outcome of cint_ref at 1, 2, 3, 4 and 16
+        threads: the same stdout, the same fuel and the same fault record, the first faulting item
+        (4100 of 4100 and 5900) in a chunk above several clean ones. CINT_THREADS outside 1 to 64
+        is a usage error."""
+        root = self.project("kernel-threads", self.KERNEL_THREADS)
+        out = self.out / "kernel-threads-c"
+        emitted = subprocess.run([str(self.exe), "emit-c", "--root", str(root), "--out", str(out), "threads.ci"],
+                                 cwd=self.out, env=self.env, capture_output=True, check=False, timeout=120)
+        self.assertEqual(emitted.returncode, 0, emitted.stderr)
+        c_text = b"".join(f.read_bytes() for f in self.out.glob("kernel-threads-c*/threads.c"))
+        self.assertIn(b"cint_rt_par_items(ctx, ks, ", c_text)
+        expected = {}
+        for name in ("threads.ci", "fault.ci"):
+            ref = subprocess.run([sys.executable, "-m", "cint_ref", "run", "--format", "4", "--path", name,
+                                  str(root / name)], cwd=ROOT / "ref", env=dict(os.environ, PYTHONPATH=str(ROOT / "ref")),
+                                 capture_output=True, check=False, timeout=120)
+            lines = dict(line.split(" ", 1) for line in ref.stdout.decode().splitlines() if " " in line)
+            expected[name] = lines
+        self.assertEqual(expected["fault.ci"]["fault.address"], "0 4100 9")
+        for threads in ("1", "2", "3", "4", "16"):
+            env = dict(self.env, CINT_THREADS=threads)
+            for name in ("threads.ci", "fault.ci"):
+                with self.subTest(threads=threads, program=name):
+                    receipt = self.out / ("kernel-threads-%s-%s.json" % (threads, name))
+                    result = self.invoke(["--json", "--receipt", receipt, "--root", root, name], env=env)
+                    want = expected[name]
+                    self.assertEqual(result.returncode, 0 if want["outcome"] == "value" else 1, result.stderr)
+                    self.assertEqual((len(result.stdout), sha(result.stdout)),
+                                     (int(want["stdout-bytes"]), want["stdout-sha256"]))
+                    outcome = json.loads(receipt.read_bytes())["outcome"]
+                    self.assertEqual(outcome["fuel_consumed"], want["fuel-consumed"])
+                    if want["outcome"] != "value":
+                        fault = outcome["fault"]
+                        self.assertEqual((fault["code"], fault["operation"], fault["address"]["work_item"],
+                                          fault["address"]["step"], [o["v"] for o in fault["operands"]]),
+                                         (want["fault.code"], want["fault.operation"], "4100", "9",
+                                          ["9223372036854775000", "3996"]))
+        built = self.command("build", ["--out", self.out / "kernel-threads-build", root / "threads.ci"])
+        self.assertEqual(built.returncode, 0, built.stderr)
+        program = self.out / "kernel-threads-build" / ("threads.exe" if CONFIG.leg == "msvc" else "threads")
+        for bad in ("0", "65", "four", ""):
+            with self.subTest(threads=bad):
+                ran = subprocess.run([str(program)], env=dict(self.env, CINT_THREADS=bad), capture_output=True,
+                                     check=False, timeout=60)
+                # stderr stays in text mode on Windows (rt/cint_program.c sets binary for width runs only).
+                self.assertEqual((ran.returncode, ran.stdout, ran.stderr.replace(b"\r\n", b"\n")),
+                                 (4, b"", b"usage: CINT_THREADS is a thread count from 1 to 64\n"))
+
     def test_run_cache(self):
         """OQ-313 (SPEC-06 4.2): a second run of unchanged modules runs the kept executable and
         compiles nothing; a changed module, --rebuild, a corrupted entry and --receipt compile."""
@@ -1698,6 +1859,453 @@ export fs.FsError!void main(Grants g, in U8[_] args) {
         result = self.command("build", ["--stdlib", self.out / "no-such-dir", root])
         self.assertEqual(result.returncode, 5, result.stderr)
         self.assertIn(b"cannot open the standard library root", result.stderr)
+
+    def test_wl_service_build_and_unavailable(self):
+        # OQ-516 B (SPEC-03 H-7, H-8a; SPEC-07 SEC-OS-10; SPEC-09 EMIT-31): `wl/1` resolves from
+        # stdlib:wl.ci, records `-lwayland-client` in observations.cc.flags on Linux only when
+        # imported, returns `denied` without its grant, and `unavailable` without WAYLAND_DISPLAY.
+        root = self.project("wl-service", {
+            "main.ci": b'import wl;\nrequires wl.surface;\nrequires wl.input;\n\n'
+                       b'void main(Grants g) {\n'
+                       b'    wl.open(g, 0) catch (e) {\n'
+                       b'        if (e == wl.WlError.denied) { "denied\\n"; }\n'
+                       b'        else if (e == wl.WlError.unavailable) { "unavailable\\n"; }\n'
+                       b'        else { "other\\n"; }\n'
+                       b'        return;\n'
+                       b'    };\n'
+                       b'    "opened\\n";\n'
+                       b'}\n'})
+        env = dict(self.env)
+        env.pop("WAYLAND_DISPLAY", None)
+        has_wl_dev = True
+        if sys.platform.startswith("linux"):
+            probe = subprocess.run(
+                [self.values["cc"], "-x", "c", "-", "-lwayland-client", "-o", str(self.out / "wl-dev-probe")],
+                input=b"#include <wayland-client.h>\nint main(void){return 0;}\n",
+                capture_output=True,
+            )
+            has_wl_dev = probe.returncode == 0
+        if sys.platform.startswith("linux") and not has_wl_dev:
+            for sub in ("build", "run"):
+                res = self.command(sub, [root / "main.ci"], cwd=root, env=env)
+                self.assertEqual(res.returncode, 5, res.stderr)
+                self.assertIn(b"libwayland-dev", res.stderr)
+            return
+        receipt_path = self.out / "wl-build.json"
+        result = self.command("build", ["--receipt", receipt_path, root / "main.ci"], cwd=root, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        receipt = self.receipt_of(receipt_path, "build")
+        self.assertEqual(receipt["identity"]["lookups"], {"stdlib:wl.ci": True, "wl.ci": False})
+        if sys.platform.startswith("linux"):
+            self.assertIn("-lwayland-client", receipt["observations"]["cc"]["flags"])
+            # Simulate a Linux runtime object compiled without <wayland-client.h>:
+            # both `cint build` and `cint run` must fail naming libwayland-dev.
+            no_wl_o = self.out / "cint_rt_no_wl.o"
+            subprocess.run(
+                [self.values["cc"], *(v for k, v in self.rows if k == "flag"), "-DCINT_WL_NO_HEADER",
+                 f"-I{ROOT / 'rt'}", "-c", str(ROOT / "rt/cint_rt.c"), "-o", str(no_wl_o)],
+                check=True,
+            )
+            tc_src = (self.exe.parent / "cint.toolchain").read_text(encoding="utf-8")
+            no_wl_tc = self.out / "no-wl.toolchain"
+            no_wl_tc.write_text(
+                "\n".join(
+                    f"runtime_object {no_wl_o}" if ln.startswith("runtime_object ") else ln
+                    for ln in tc_src.splitlines()
+                ) + "\n",
+                encoding="utf-8",
+            )
+            for sub in ("build", "run"):
+                res = self.command(sub, [root / "main.ci"], cwd=root, tc=no_wl_tc, env=env)
+                self.assertEqual(res.returncode, 5, res.stderr)
+                self.assertIn(b"libwayland-dev", res.stderr)
+                self.assertIn(b"<wayland-client.h>", res.stderr)
+        else:
+            self.assertNotIn("-lwayland-client", receipt["observations"]["cc"]["flags"])
+        result = self.command("run", [root / "main.ci"], cwd=root, env=env)
+        self.assertEqual((result.returncode, result.stdout), (0, b"unavailable\n"), result.stderr)
+        result = self.command("run", ["--grant", "wl.input", root / "main.ci"], cwd=root, env=env)
+        self.assertEqual((result.returncode, result.stdout), (0, b"denied\n"), result.stderr)
+
+    def test_wl_live_compositor_and_pointer_bridges(self):
+        if not sys.platform.startswith("linux"):
+            self.skipTest("Wayland server test runs on Linux only")
+        comp_exe = self.out / "wl_test_compositor"
+        cc_res = subprocess.run([self.values["cc"], "-std=c17", "-O2",
+                                 str(ROOT / "rt/tests/wl_test_compositor.c"),
+                                 "-lwayland-server", "-o", str(comp_exe)], capture_output=True)
+        if cc_res.returncode != 0:
+            self.skipTest("libwayland-server unavailable: " + cc_res.stderr.decode("utf-8", "replace"))
+        import socket, threading
+        xdg = pathlib.Path(tempfile.mkdtemp(prefix="cint-wl-", dir="/tmp"))
+        os.chmod(xdg, 0o700)
+        (xdg / "hypr/test-sig").mkdir(parents=True)
+        try:
+            root = self.project("wl-live", {
+                "grad.ci": rb"""import wl;
+requires wl.surface;
+wl.WlError!void main(Grants g) {
+    I64[16] ev;
+    U32[48 * 64] px;
+    try wl.open(g, 0);
+    I64 w = 0; I64 h = 0; I64 frames = 0;
+    while (true) {
+        I64 n = try wl.wait(g, 2000, ev);
+        for i in 0..n {
+            I64 kind = ev[i * 4];
+            if (kind == 1) {
+                w = ev[i * 4 + 1]; h = ev[i * 4 + 2];
+                for y in 0..h { for x in 0..w {
+                    U32 r = ((x * 255) / (w - 1)) as U32;
+                    U32 b = ((y * 255) / (h - 1)) as U32;
+                    px[y * w + x] = 0xFF000000 | (r << 16) | b;
+                } }
+                try wl.present(g, px, w, 0, 0, w, h);
+                frames = 1;
+            } else if (kind == 2) {
+                if (frames == 1) {
+                    for y in 4..12 { for x in 8..20 { px[y * w + x] = 0xFF00FF00; } }
+                    try wl.present(g, px, w, 8, 4, 20, 12);
+                    frames = 2;
+                } else if (frames == 2) {
+                    for y in 16..24 { for x in 24..32 { px[y * w + x] = 0xFFFFAA00; } }
+                    try wl.present(g, px, w, 24, 16, 32, 24);
+                    frames = 3;
+                }
+            } else if (kind == 6) {
+                "closed frames={frames} size={w}x{h}\n";
+                return;
+            }
+        }
+    }
+}
+""",
+                "inp.ci": rb"""import wl;
+requires wl.surface;
+requires wl.input;
+void probe(Grants g) {
+    I64[3] at;
+    wl.pointer(g, at) catch (e) {
+        if (e == wl.WlError.denied) { "ptr=denied\n"; return; }
+        "ptr=unavailable\n"; return;
+    };
+    "ptr={at[0]},{at[1]},{at[2]}\n";
+}
+wl.WlError!void main(Grants g) {
+    I64[32] ev;
+    U32[48 * 64] px;
+    try wl.open(g, 0);
+    while (true) {
+        I64 n = try wl.wait(g, 2000, ev);
+        for i in 0..n {
+            I64 k = ev[i * 4];
+            "ev={k}:{ev[i * 4 + 1]},{ev[i * 4 + 2]},{ev[i * 4 + 3]}\n";
+            if (k == 6) { return; }
+        }
+        probe(g);
+        probe(g);
+        try wl.present(g, px, 64, 0, 0, 64, 48);
+    }
+}
+"""})
+            base_env = {k: v for k, v in self.env.items() if k not in ("NIRI_SOCKET", "HYPRLAND_INSTANCE_SIGNATURE")}
+            base_env["XDG_RUNTIME_DIR"] = str(xdg)
+
+            def run_case(ci_name, sock, frames, mode, run_args=(), env_extra=None):
+                comp = subprocess.Popen([str(comp_exe), sock, "64", "48", str(frames), mode],
+                                        env=base_env, stdout=subprocess.PIPE, text=True)
+                self.assertEqual(comp.stdout.readline().strip(), "READY")
+                env = dict(base_env, WAYLAND_DISPLAY=sock, **(env_extra or {}))
+                res = self.command("run", [*run_args, root / ci_name], cwd=root, env=env)
+                if res.returncode != 0:
+                    comp.kill()
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertEqual(comp.wait(timeout=5), 0)
+                return res.stdout.decode("utf-8")
+
+            self.assertEqual(run_case("grad.ci", "wl-g", 3, "gradient"), "closed frames=3 size=64x48\n")
+            out_a = run_case("inp.ci", "wl-a", 1, "input")
+            for want in ("ev=1:64,48,1", "ev=3:8576,11328,0", "ev=4:272,1,0", "ev=5:1,0,0", "ev=5:0,0,0", "ptr=8576,11328,0"):
+                self.assertIn(want, out_a)
+            out_b = run_case("inp.ci", "wl-b", 1, "input", run_args=("--grant", "wl.surface"))
+            self.assertNotIn("ev=3:", out_b)
+            self.assertIn("ptr=denied", out_b)
+
+            niri_path = str(xdg / "niri.sock")
+            nsrv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            nsrv.bind(niri_path); nsrv.listen(2)
+            def niri_fn():
+                conn, _ = nsrv.accept()
+                with conn:
+                    for reply in (b'{"Ok":{"CursorPosition":{"output":"eDP-1","x":5.0,"y":5.0}}}\n',
+                                  b'{"Ok":{"CursorPosition":{"output":"DP-2","x":12.5,"y":37.25}}}\n'):
+                        if not conn.recv(64): break
+                        conn.sendall(reply)
+                nsrv.close()
+            nt = threading.Thread(target=niri_fn, daemon=True); nt.start()
+            out_c = run_case("inp.ci", "wl-c", 1, "input", env_extra={"NIRI_SOCKET": niri_path})
+            nt.join(timeout=2)
+            self.assertIn("ptr=0,0,2\nptr=3200,9536,1", out_c)
+
+            hypr_path = str(xdg / "hypr/test-sig/.socket.sock")
+            hsrv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            hsrv.bind(hypr_path); hsrv.listen(6)
+            def hypr_fn():
+                cidx = 0
+                cpos = (b'{"x":500.0,"y":-100.0}', b'{"x":1100.5,"y":-99.75}')
+                for _ in range(3):
+                    conn, _ = hsrv.accept()
+                    with conn:
+                        cmd = conn.recv(64)
+                        if cmd == b"j/monitors":
+                            conn.sendall(b'[{"id":0,"name":"DP-2","x":1080,"y":-120,"activeWorkspace":{"id":1,"name":"1"}}]')
+                        elif cmd == b"j/cursorpos":
+                            conn.sendall(cpos[min(cidx, 1)])
+                            cidx += 1
+                hsrv.close()
+            ht = threading.Thread(target=hypr_fn, daemon=True); ht.start()
+            out_d = run_case("inp.ci", "wl-d", 1, "input", env_extra={"HYPRLAND_INSTANCE_SIGNATURE": "test-sig"})
+            ht.join(timeout=2)
+            self.assertIn("ptr=0,0,2\nptr=5248,5184,1", out_d)
+            # WL-4: record grad.ci live against wl_test_compositor, then replay without a display
+            # or libwayland-client and verify every wl/1.present request is 101 bytes (32-byte SHA-256).
+            bres = subprocess.run([str(self.exe), "build", "--cache", str(root / "rec-cache"), "--out",
+                                   str(root / "grad-bin"), str(root / "grad.ci")], cwd=root, env=base_env, capture_output=True)
+            self.assertEqual(bres.returncode, 0, bres.stderr)
+            stage0 = next((root / "rec-cache").glob("*/run-0/out.stage-0"))
+            cint_wl_c = next((root / "rec-cache").glob("*/run-0/bin/cint-wl.c"))
+            prog_no_main = root / "prog_no_main.c"
+            prog_no_main.write_text(
+                (stage0 / "cint-program.c").read_text(encoding="utf-8").replace("int main(", "int cint_gen_main(", 1),
+                encoding="utf-8",
+            )
+            drv_c = root / "rec_drv.c"
+            drv_c.write_text(
+                '#include "cint_rt.h"\n#include "cint_state.h"\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n'
+                'extern const cint_program cg_program;\nextern const cint_observer cint_observer_desc;\n'
+                'extern const cint_host_desc cint_imports_desc;\n'
+                'extern cint_status cg_4_grad_run(cint_ctx *ctx, int64_t fuel);\n'
+                'static const cint_state_table empty_st = {0u, 0u, NULL, NULL};\n'
+                'static cint_status fw(void *u, const uint8_t *p, size_t n) {'
+                ' return n == 0u || fwrite(p, 1u, n, (FILE *)u) == n ? CINT_OK : CINT_RESOURCE; }\n'
+                'static cint_ctx *mk(int grant) {\n'
+                ' cint_ctx_config c; cint_ctx *x = NULL; memset(&c, 0, sizeof c); c.size = (uint32_t)sizeof c;\n'
+                ' c.program = &cg_program; c.imports = &cint_imports_desc; c.output = fw; c.output_user = stdout;\n'
+                ' if (grant) { c.grants = (const uint8_t *)"wl.surface"; c.grants_length = 10u; }\n'
+                ' if (cint_ctx_create(&c, &x) != CINT_OK || cint_ctx_bind_state(x, &empty_st) != CINT_OK) return NULL;\n'
+                ' return x;\n}\n'
+                'int main(int argc, char **argv) {\n'
+                ' if (argc != 3) return 2;\n'
+                ' if (strcmp(argv[1], "record") == 0) {\n'
+                '  FILE *f = fopen(argv[2], "wb"); cint_sink s = {fw, f}; cint_recorder *r = NULL; cint_ctx *x = mk(1);\n'
+                '  if (!f || !x || cint_rec_begin(x, &cint_observer_desc, NULL, 0u, CINT_RECORD_FULL, &s, &r) != CINT_OK) return 3;\n'
+                '  cint_status st = cint_rec_main(r, cg_4_grad_run, CINT_FUEL_UNBOUNDED), en = cint_rec_end(r);\n'
+                '  fclose(f); cint_ctx_destroy(x); return (st == CINT_OK && en == CINT_OK) ? 0 : 4;\n'
+                ' }\n'
+                ' FILE *f = fopen(argv[2], "rb"); if (!f) return 3; fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);\n'
+                ' uint8_t *buf = (uint8_t *)malloc((size_t)sz); if (!buf || fread(buf, 1u, (size_t)sz, f) != (size_t)sz) return 3;\n'
+                ' fclose(f); cint_recording_info info; cint_recording_event ev; int pres = 0;\n'
+                ' if (cint_recording_decode(buf, (size_t)sz, &info) != CINT_OK) return 5;\n'
+                ' memset(&ev, 0, sizeof ev);\n'
+                ' while (cint_recording_next(&info, &ev) == CINT_OK) {\n'
+                '  if (ev.kind == CINT_EVENT_EFFECT && ev.name.len == 12u && memcmp(ev.name.bytes, "wl/1.present", 12u) == 0) {\n'
+                '   if (ev.data_len != 101u) return 6;\n'
+                '   pres++;\n'
+                '  }\n'
+                ' }\n'
+                ' if (pres != 3 || cint_recording_decode(buf, (size_t)sz, &info) != CINT_OK) return 7;\n'
+                ' cint_ctx *x = mk(0); cint_replay_config rc; cint_replay_report rp;\n'
+                ' memset(&rc, 0, sizeof rc); rc.size = (uint32_t)sizeof rc; rc.entries = &cint_observer_desc;\n'
+                ' rc.main_fn = cg_4_grad_run; rc.echo = 1u;\n'
+                ' int ok = x && cint_replay(x, &info, &rc, &rp) == CINT_OK && rp.status == CINT_OK;\n'
+                ' cint_ctx_destroy(x); free(buf); return ok ? 0 : 8;\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            rt_srcs = [str(ROOT / "rt" / n) for n in ("cint_rt.c", "cint_state.c", "cint_rec.c")]
+            gen_srcs = [str(stage0 / "wl.c"), str(stage0 / "grad.c"), str(prog_no_main), str(drv_c)]
+            rec_exe = root / "wl_rec_exe"
+            rep_exe = root / "wl_rep_exe"
+            subprocess.run([self.values["cc"], "-std=c17", "-O2", f"-I{ROOT / 'rt'}", *rt_srcs, *gen_srcs,
+                            str(cint_wl_c), "-lwayland-client", "-lpthread", "-o", str(rec_exe)], check=True)
+            subprocess.run([self.values["cc"], "-std=c17", "-O2", f"-I{ROOT / 'rt'}", *rt_srcs, *gen_srcs,
+                            "-lpthread", "-o", str(rep_exe)], check=True)
+            rec_file = root / "grad.cirec"
+            comp = subprocess.Popen([str(comp_exe), "wl-rec", "64", "48", "3", "gradient"],
+                                    env=base_env, stdout=subprocess.PIPE, text=True)
+            self.assertEqual(comp.stdout.readline().strip(), "READY")
+            r_rec = subprocess.run([str(rec_exe), "record", str(rec_file)],
+                                   env=dict(base_env, WAYLAND_DISPLAY="wl-rec"), capture_output=True, text=True)
+            self.assertEqual(comp.wait(timeout=5), 0)
+            self.assertEqual(r_rec.returncode, 0, r_rec.stderr)
+            self.assertEqual(r_rec.stdout, "closed frames=3 size=64x48\n")
+            headless_env = {k: v for k, v in base_env.items() if k != "WAYLAND_DISPLAY"}
+            r_rep = subprocess.run([str(rep_exe), "replay", str(rec_file)],
+                                   env=headless_env, capture_output=True, text=True)
+            self.assertEqual(r_rep.returncode, 0, r_rep.stderr)
+            self.assertEqual(r_rep.stdout, "closed frames=3 size=64x48\n")
+            # Distributions without the application tree still run the direct service probes.
+            with_apps = (ROOT / "apps").is_dir()
+            if with_apps:
+                wb_out = root / "wb-app"
+                wb_build = subprocess.run(
+                    [str(self.exe), "build", "--cache", str(root / "wb-cache"), "--frame-arena", "12000000",
+                     "--root", str(ROOT / "apps/wakeboard"), "--out", str(wb_out), "main.ci"],
+                    cwd=ROOT, env=base_env, capture_output=True,
+                )
+                self.assertEqual(wb_build.returncode, 0, wb_build.stderr)
+                comp = subprocess.Popen([str(comp_exe), "wl-wb", "320", "180", "4", "frames"],
+                                        env=base_env, stdout=subprocess.PIPE, text=True)
+                self.assertEqual(comp.stdout.readline().strip(), "READY")
+                wb_run = subprocess.run([str(wb_out / "main"), "--", "--demo"],
+                                        env=dict(base_env, WAYLAND_DISPLAY="wl-wb"),
+                                        capture_output=True, text=True, timeout=15)
+                wb_frames = [ln.strip() for ln in comp.stdout.read().splitlines() if ln.startswith("FRAME ")]
+                self.assertEqual(comp.wait(timeout=5), 0)
+                self.assertEqual(wb_run.returncode, 0, wb_run.stderr)
+                self.assertEqual(len(wb_frames), 4)
+                self.assertGreaterEqual(len({ln.split()[2] for ln in wb_frames}), 3, wb_frames)
+            # Fresh buffer zeroes outside the presented rectangle (never reads unrecorded pixels).
+            (root / "partial.ci").write_bytes(
+                b'import wl;\nrequires wl.surface;\nwl.WlError!void main(Grants g) {\n'
+                b' I64[16] ev; U32[48 * 64] px;\n'
+                b' for i in 0..(48 * 64) { px[i] = 0xFFDEADBE; }\n'
+                b' for y in 4..12 { for x in 8..20 { px[y * 64 + x] = 0xFF112233; } }\n'
+                b' try wl.open(g, 0);\n'
+                b' while (true) {\n'
+                b'  I64 n = try wl.wait(g, 2000, ev);\n'
+                b'  for i in 0..n {\n'
+                b'   if (ev[i * 4] == 1) { try wl.present(g, px, 64, 8, 4, 20, 12); }\n'
+                b'   else if (ev[i * 4] == 6) { return; }\n'
+                b'  }\n'
+                b' }\n}\n'
+            )
+            comp = subprocess.Popen([str(comp_exe), "wl-p1", "64", "48", "1", "frames"],
+                                    env=base_env, stdout=subprocess.PIPE, text=True)
+            self.assertEqual(comp.stdout.readline().strip(), "READY")
+            p1_res = self.command("run", [root / "partial.ci"], cwd=root, env=dict(base_env, WAYLAND_DISPLAY="wl-p1"))
+            p1_lines = [ln.strip() for ln in comp.stdout.read().splitlines() if ln.startswith("FRAME ")]
+            self.assertEqual(comp.wait(timeout=5), 0)
+            self.assertEqual(p1_res.returncode, 0, p1_res.stderr)
+            want_buf = bytearray(64 * 48 * 4)
+            for y in range(4, 12):
+                for x in range(8, 20):
+                    off = (y * 64 + x) * 4
+                    want_buf[off:off + 4] = (0xFF112233).to_bytes(4, "little")
+            fnv = 14695981039346656037
+            for b_val in want_buf:
+                fnv = ((fnv ^ b_val) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
+            self.assertEqual(p1_lines, [f"FRAME 1 {fnv:016x}"])
+
+            if with_apps:
+                # Oversized output (10240 > MAX_AXIS = 8192) keeps row_w == 10240, caps drawn area, never faults.
+                comp = subprocess.Popen([str(comp_exe), "wl-wide", "10240", "144", "2", "frames"],
+                                        env=base_env, stdout=subprocess.PIPE, text=True)
+                self.assertEqual(comp.stdout.readline().strip(), "READY")
+                wb_wide = subprocess.run([str(wb_out / "main"), "--", "--demo"],
+                                         env=dict(base_env, WAYLAND_DISPLAY="wl-wide"),
+                                         capture_output=True, text=True, timeout=15)
+                wide_frames = [ln.strip() for ln in comp.stdout.read().splitlines() if ln.startswith("FRAME ")]
+                self.assertEqual(comp.wait(timeout=5), 0)
+                self.assertEqual(wb_wide.returncode, 0, wb_wide.stderr)
+                self.assertEqual(len(wide_frames), 2)
+            # V3 surface at scale 2 rounds damage endpoints outward:
+            # buffer x=[1,3), y=[1,5) -> surface x=0, y=0, w=ceil(3/2)-floor(1/2)=2, h=ceil(5/2)-floor(1/2)=3.
+            (root / "v3dmg.ci").write_bytes(
+                b'import wl;\nrequires wl.surface;\nwl.WlError!void main(Grants g) {\n'
+                b' I64[16] ev; U32[48 * 64] px;\n'
+                b' try wl.open(g, 0);\n'
+                b' while (true) {\n'
+                b'  I64 n = try wl.wait(g, 2000, ev);\n'
+                b'  for i in 0..n {\n'
+                b'   if (ev[i * 4] == 1) { try wl.present(g, px, 64, 1, 1, 3, 5); }\n'
+                b'   else if (ev[i * 4] == 6) { return; }\n'
+                b'  }\n'
+                b' }\n}\n'
+            )
+            comp = subprocess.Popen([str(comp_exe), "wl-v3s2", "32", "24", "1", "v3scale2"],
+                                    env=base_env, stdout=subprocess.PIPE, text=True)
+            self.assertEqual(comp.stdout.readline().strip(), "READY")
+            v3_res = self.command("run", [root / "v3dmg.ci"], cwd=root, env=dict(base_env, WAYLAND_DISPLAY="wl-v3s2"))
+            v3_dmg = [ln.strip() for ln in comp.stdout.read().splitlines() if ln.startswith("DAMAGE ")]
+            self.assertEqual(comp.wait(timeout=5), 0)
+            self.assertEqual(v3_res.returncode, 0, v3_res.stderr)
+            self.assertEqual(v3_dmg, ["DAMAGE 0 0 2 3"])
+
+            # A configure dispatched after `wait` returned (here: left queued
+            # behind a one-row event buffer) makes the old-size `present` return `busy`, not a
+            # boundary fault; the next `wait` delivers the configure and the new size presents.
+            (root / "resize.ci").write_bytes(
+                b'import wl;\nrequires wl.surface;\nwl.WlError!void main(Grants g) {\n'
+                b' I64[4] ev; U32[48 * 64] px;\n'
+                b' I64 cw = 0; I64 ch = 0; I64 dones = 0;\n'
+                b' try wl.open(g, 0);\n'
+                b' while (true) {\n'
+                b'  I64 n = try wl.wait(g, 2000, ev);\n'
+                b'  if (n == 1 && ev[0] == 1) { cw = ev[1]; ch = ev[2]; try wl.present(g, px, cw, 0, 0, cw, ch); }\n'
+                b'  else if (n == 1 && ev[0] == 2) {\n'
+                b'   dones += 1;\n'
+                b'   if (dones == 1) {\n'
+                b'    wl.present(g, px, cw, 0, 0, cw, ch) catch (e) {\n'
+                b'     if (e != wl.WlError.busy) { return e; }\n'
+                b'     "BUSY {cw}\\n";\n'
+                b'    };\n'
+                b'   }\n'
+                b'  }\n'
+                b'  else if (n == 1 && ev[0] == 6) { return; }\n'
+                b' }\n}\n'
+            )
+            comp = subprocess.Popen([str(comp_exe), "wl-rsz", "64", "48", "2", "resize"],
+                                    env=base_env, stdout=subprocess.PIPE, text=True)
+            self.assertEqual(comp.stdout.readline().strip(), "READY")
+            rsz_res = self.command("run", [root / "resize.ci"], cwd=root, env=dict(base_env, WAYLAND_DISPLAY="wl-rsz"))
+            rsz_frames = [ln.strip() for ln in comp.stdout.read().splitlines() if ln.startswith("FRAME ")]
+            self.assertEqual(comp.wait(timeout=5), 0)
+            self.assertEqual(rsz_res.returncode, 0, rsz_res.stderr)
+            self.assertIn(b"BUSY 64", rsz_res.stdout)
+            self.assertEqual(len(rsz_frames), 2, rsz_frames)
+
+            if with_apps:
+                # Wakeboard starts with niri cursor on another output (eDP-1) across
+                # all 8 quiet frames, stays on the 50 ms bridge timer (ST_BRIDGED == 1 via at[2] == 2), and
+                # wakes when the cursor enters DP-2.
+                niri_wake_path = str(xdg / "niri-wake.sock")
+                nwsrv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                nwsrv.bind(niri_wake_path); nwsrv.listen(2)
+                def niri_wake_fn():
+                    conn, _ = nwsrv.accept()
+                    replies = (
+                        [b'{"Ok":{"CursorPosition":{"output":"eDP-1","x":10.0,"y":10.0}}}\n'] * 10
+                        + [
+                            b'{"Ok":{"CursorPosition":{"output":"DP-2","x":60.0,"y":120.0}}}\n',
+                            b'{"Ok":{"CursorPosition":{"output":"DP-2","x":120.0,"y":90.0}}}\n',
+                            b'{"Ok":{"CursorPosition":{"output":"DP-2","x":180.0,"y":60.0}}}\n',
+                            b'{"Ok":{"CursorPosition":{"output":"DP-2","x":220.0,"y":40.0}}}\n',
+                        ]
+                    )
+                    idx = 0
+                    with conn:
+                        while True:
+                            if not conn.recv(64):
+                                break
+                            conn.sendall(replies[min(idx, len(replies) - 1)])
+                            idx += 1
+                    nwsrv.close()
+                nwt = threading.Thread(target=niri_wake_fn, daemon=True); nwt.start()
+                comp = subprocess.Popen([str(comp_exe), "wl-wake", "320", "180", "11", "frames"],
+                                        env=base_env, stdout=subprocess.PIPE, text=True)
+                self.assertEqual(comp.stdout.readline().strip(), "READY")
+                wb_wake = subprocess.run([str(wb_out / "main")],
+                                         env=dict(base_env, WAYLAND_DISPLAY="wl-wake", NIRI_SOCKET=niri_wake_path),
+                                         capture_output=True, text=True, timeout=15)
+                wake_frames = [ln.strip() for ln in comp.stdout.read().splitlines() if ln.startswith("FRAME ")]
+                self.assertEqual(comp.wait(timeout=5), 0)
+                nwt.join(timeout=2)
+                self.assertEqual(wb_wake.returncode, 0, wb_wake.stderr)
+                self.assertEqual(len(wake_frames), 11)
+                self.assertGreater(len({ln.split()[2] for ln in wake_frames[8:]}), 1, wake_frames)
+        finally:
+            shutil.rmtree(xdg, ignore_errors=True)
 
     def test_build_library(self):
         # `cint build --lib` (SPEC-06 3.1; box 10 default BX10-07): one shared library per program,

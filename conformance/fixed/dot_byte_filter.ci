@@ -1,0 +1,19 @@
+// case: fixed/dot_byte_filter
+// clause: SPEC-01 IM-87 (signed byte correlation and one final rounding of Q1.7 products)
+// subset: cint-core-1 (fixed point, arrays)
+// entry: run; args: none
+// spec outcome: value I64 192; prints 192 2 1; fuel 4
+
+// A matched filter. The opposite pulses at positions 0 and 15 cancel
+// exactly. The half-step in the final tap rounds up only under half_even.
+export I64 run() {
+    I8[17] a = [-128, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -128, 12];
+    I8[17] b = [-127, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 127, 16];
+    Q1.7[17] x = [-1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, Q1.7.raw(12)];
+    Q1.7[17] y = [-0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, Q1.7.raw(16)];
+    I32 score = dot(I32, a, b);
+    Q1.7 nearest = dot(Q1.7, x, y);
+    Q1.7 downward = dot(Q1.7, x, y, floor);
+    "{score} {nearest!raw} {downward!raw}\n";
+    return score as I64;
+}

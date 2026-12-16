@@ -1,0 +1,19 @@
+case ternary/packed/arena5
+clause SPEC-04 LS-110, SPEC-05 TR-PK-5 (the frame arena counts trits)
+format 7
+source reference
+outcome fault
+stdout-bytes 0
+fuel-consumed 1
+fault.code E_BOUNDS
+fault.operation arena.alloc
+fault.operand I64 1048576
+fault.operand I64 1048577
+fault.operand I64 2097152
+fault.exact none
+fault.limit none
+fault.position ternary/packed/arena5.ci:9:18
+fault.revision self
+fault.source-map self
+fault.address none
+fault.stack-depth 0

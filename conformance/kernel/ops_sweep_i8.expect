@@ -1,0 +1,9 @@
+case kernel/ops_sweep_i8
+clause SPEC-01 4.1, 4.4, 4.6 (sat, wrap, floor `/` and `%`, shifts, bit operators and unary `-` of I8 in a work-item body); SPEC-09 BACK-05 (OQ-501)
+format 2
+source reference
+outcome value
+stdout-bytes 2947
+stdout-sha256 528299a7f14e0fba46ea55f9104acc85e4915cd47f8c5f6fbb7dfdac74e21a7e
+return I64 0
+fuel-consumed 1103

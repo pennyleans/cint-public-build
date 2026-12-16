@@ -143,7 +143,14 @@ struct cint_ctx {
      * configuration's grant lines, or NULL, and the context's own functions for the service rows
      * it resolved, or NULL. */
     struct cint_rt_fs *fs;
+    struct cint_rt_wl *wl;
     cint_host_fn *service_fns;
+    /* Thread-parallel dispatch (rt/cint_par.c; OQ-504): the thread count (0 and 1: the calling
+     * thread only), the pool made at its first use or NULL, 1 once making it failed; and in a
+     * worker context, its chunk (NULL in every other context). */
+    uint32_t threads, par_failed;
+    struct cint_par *par;
+    struct par_slot *par_slot;
 };
 
 /* The busy flag of SPEC-03 A-11. */
@@ -220,6 +227,8 @@ typedef struct cint_rt_service {
 } cint_rt_service;
 #define CINT_RT_CAP_CONSOLE_INPUT 1u
 #define CINT_RT_CAP_CONSOLE_RAW 2u
+#define CINT_RT_CAP_WL_SURFACE 4u
+#define CINT_RT_CAP_WL_INPUT 8u
 cint_status cint_rt_fs_open(cint_ctx *ctx, const cint_ctx_config *config);
 void cint_rt_fs_close(cint_ctx *ctx);
 uint32_t cint_rt_grant_caps(const cint_ctx *ctx);
@@ -227,6 +236,7 @@ const cint_host_fn *cint_rt_service_find(cint_ctx *ctx, const cint_host_import *
 void cint_rt_service_release(cint_ctx *ctx);
 void cint_rt_console_release(cint_ctx *ctx);
 void cint_rt_console_fault(cint_ctx *ctx);
+void cint_rt_wl_release(cint_ctx *ctx);
 cint_status cint_rt_host_resolve(cint_ctx *ctx, const cint_ctx_config *config);
 void cint_rt_host_release(cint_ctx *ctx);
 cint_status cint_rt_host_live(const cint_rt_host_frame *c);

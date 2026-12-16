@@ -126,6 +126,13 @@
 # extents, compared by both executors. No other row changes.
 # 2026-11-02 (OQ-325 A; CINTC-OQ-79): 10 rows for the 5 conformance/module/ cases of
 # cross-module calls, compared by both executors. No other row changes.
+# Amended 2026-12-11 (OQ-501, the widened cuda profile): the 34 rows of the 17 new
+# conformance/kernel/ cases, compared on cpu-c17 and cpu-sir-interp. No other row changes.
+# Amended 2026-12-11 (OQ-502, calls in kernel bodies as kernel copies): the 18 rows of the 9
+# new conformance/kernel/call_ cases, compared on cpu-c17 and cpu-sir-interp. No other row
+# changes.
+# Amended 2026-12-15 (cint issue 1101): the 2 rows of fixed/dot_module_state, compared on
+# cpu-c17 and cpu-sir-interp. No other row changes.
 anchors/abs.checked.i64.001 cintc compared
 anchors/abs.checked.i64.001 cintc/cpu-sir-interp compared
 anchors/abs.checked.i64.002 cintc compared
@@ -1278,6 +1285,10 @@ fixed/div_zero_q16_16 cintc compared
 fixed/div_zero_q16_16 cintc/cpu-sir-interp compared
 fixed/div_zero_q96_32 cintc compared
 fixed/div_zero_q96_32 cintc/cpu-sir-interp compared
+fixed/dot_byte_filter cintc compared
+fixed/dot_byte_filter cintc/cpu-sir-interp compared
+fixed/dot_module_state cintc compared
+fixed/dot_module_state cintc/cpu-sir-interp compared
 fixed/dot_one_rounding cintc compared
 fixed/dot_one_rounding cintc/cpu-sir-interp compared
 fixed/dot_one_rounding_q80_48 cintc compared
@@ -1440,10 +1451,36 @@ kernel/body_print_c5020 cintc compared
 kernel/body_print_c5020 cintc/cpu-sir-interp compared
 kernel/bounds_in_block cintc compared
 kernel/bounds_in_block cintc/cpu-sir-interp compared
+kernel/call_depth_limit cintc compared
+kernel/call_depth_limit cintc/cpu-sir-interp compared
+kernel/call_export_helper cintc compared
+kernel/call_export_helper cintc/cpu-sir-interp compared
+kernel/call_fault_in_callee cintc compared
+kernel/call_fault_in_callee cintc/cpu-sir-interp compared
+kernel/call_fuel_in_callee cintc compared
+kernel/call_fuel_in_callee cintc/cpu-sir-interp compared
+kernel/call_helpers cintc compared
+kernel/call_helpers cintc/cpu-sir-interp compared
+kernel/call_long_helper cintc compared
+kernel/call_long_helper cintc/cpu-sir-interp compared
+kernel/call_print_c5024 cintc compared
+kernel/call_print_c5024 cintc/cpu-sir-interp compared
+kernel/call_recursive_c5026 cintc compared
+kernel/call_recursive_c5026 cintc/cpu-sir-interp compared
+kernel/call_state_c5024 cintc compared
+kernel/call_state_c5024 cintc/cpu-sir-interp compared
+kernel/call_state_array_c5024 cintc compared
+kernel/call_state_array_c5024 cintc/cpu-sir-interp compared
 kernel/coverage_c5031 cintc compared
 kernel/coverage_c5031 cintc/cpu-sir-interp compared
 kernel/dispatch_number_second cintc compared
 kernel/dispatch_number_second cintc/cpu-sir-interp compared
+kernel/div_floor_zero_i32 cintc compared
+kernel/div_floor_zero_i32 cintc/cpu-sir-interp compared
+kernel/div_min_neg_one_i16 cintc compared
+kernel/div_min_neg_one_i16 cintc/cpu-sir-interp compared
+kernel/div_min_neg_one_i64 cintc compared
+kernel/div_min_neg_one_i64 cintc/cpu-sir-interp compared
 kernel/fuel_before_overflow cintc compared
 kernel/fuel_before_overflow cintc/cpu-sir-interp compared
 kernel/fuel_entry_charge cintc compared
@@ -1472,10 +1509,38 @@ kernel/lane_q_i16_halving cintc compared
 kernel/lane_q_i16_halving cintc/cpu-sir-interp compared
 kernel/min_no_contributions cintc compared
 kernel/min_no_contributions cintc/cpu-sir-interp compared
+kernel/neg_min_i64 cintc compared
+kernel/neg_min_i64 cintc/cpu-sir-interp compared
+kernel/ops_sweep_i16 cintc compared
+kernel/ops_sweep_i16 cintc/cpu-sir-interp compared
+kernel/ops_sweep_i32 cintc compared
+kernel/ops_sweep_i32 cintc/cpu-sir-interp compared
+kernel/ops_sweep_i64 cintc compared
+kernel/ops_sweep_i64 cintc/cpu-sir-interp compared
+kernel/ops_sweep_i8 cintc compared
+kernel/ops_sweep_i8 cintc/cpu-sir-interp compared
+kernel/ops_sweep_u16 cintc compared
+kernel/ops_sweep_u16 cintc/cpu-sir-interp compared
+kernel/ops_sweep_u32 cintc compared
+kernel/ops_sweep_u32 cintc/cpu-sir-interp compared
+kernel/ops_sweep_u64 cintc compared
+kernel/ops_sweep_u64 cintc/cpu-sir-interp compared
+kernel/ops_sweep_u8 cintc compared
+kernel/ops_sweep_u8 cintc/cpu-sir-interp compared
+kernel/private_array_index_fault cintc compared
+kernel/private_array_index_fault cintc/cpu-sir-interp compared
+kernel/private_array_param_item cintc compared
+kernel/private_array_param_item cintc/cpu-sir-interp compared
+kernel/private_array_scratch cintc compared
+kernel/private_array_scratch cintc/cpu-sir-interp compared
 kernel/scale_over_2d cintc compared
 kernel/scale_over_2d cintc/cpu-sir-interp compared
 kernel/shape_two_pass cintc compared
 kernel/shape_two_pass cintc/cpu-sir-interp compared
+kernel/shift_count_negative_i8 cintc compared
+kernel/shift_count_negative_i8 cintc/cpu-sir-interp compared
+kernel/shl_overflow_u32 cintc compared
+kernel/shl_overflow_u32 cintc/cpu-sir-interp compared
 kernel/sum_bound_plain_add cintc compared
 kernel/sum_bound_plain_add cintc/cpu-sir-interp compared
 kernel/total_checked_fold cintc compared
@@ -2206,6 +2271,18 @@ ternary/assert_t1 cintc compared
 ternary/assert_t1 cintc/cpu-sir-interp compared
 ternary/assert_t27 cintc compared
 ternary/assert_t27 cintc/cpu-sir-interp compared
+ternary/packed/arena4 cintc compared
+ternary/packed/arena4 cintc/cpu-sir-interp compared
+ternary/packed/arena5 cintc compared
+ternary/packed/arena5 cintc/cpu-sir-interp compared
+ternary/packed/rows cintc compared
+ternary/packed/rows cintc/cpu-sir-interp compared
+ternary/packed/shape4 cintc compared
+ternary/packed/shape4 cintc/cpu-sir-interp compared
+ternary/packed/shape5 cintc compared
+ternary/packed/shape5 cintc/cpu-sir-interp compared
+ternary/packed/tails cintc compared
+ternary/packed/tails cintc/cpu-sir-interp compared
 ternary/planes_add27 cintc compared
 ternary/planes_add27 cintc/cpu-sir-interp compared
 ternary/planes_adders cintc compared

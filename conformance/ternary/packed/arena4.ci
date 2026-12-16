@@ -1,0 +1,9 @@
+// case: ternary/packed/arena4
+// clause: SPEC-04 LS-110, SPEC-05 TR-PK-5 (the frame arena counts trits)
+// subset: cint-core-1 (private packed arrays)
+// entry: run; args: none
+// spec outcome: E_BOUNDS arena.alloc at capacity 2097152, 2097153 requested with 0 used
+
+export void run() {
+    PT4[2097153] w;
+}

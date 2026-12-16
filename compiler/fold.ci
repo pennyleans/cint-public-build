@@ -82,6 +82,13 @@ export const I64 TY_U512 = 0x27;
 // min_mag give the bounds, and wrapping is the balanced residue modulo 3 or 3^27 (t_wrap).
 export const I64 TY_T1 = 0x41;
 export const I64 TY_T27 = 0x42;
+// Storage tags only. Indexing either packed array yields a T1.
+export const I64 TY_PT5 = 0x43;
+export const I64 TY_PT4 = 0x44;
+
+export Bool ty_packed(I64 ty) {
+    return ty == TY_PT5 || ty == TY_PT4;
+}
 export const U64 T27_M = 3812798742493;
 const U64 T27_P = 7625597484987;
 
@@ -251,7 +258,7 @@ export I64 ty_width(I64 ty) {
         case TY_I256, TY_U256: return 256;
         case TY_I512, TY_U512: return 512;
         case TY_I1024: return 1024;
-        case TY_T1: return 8;
+        case TY_T1, TY_PT5, TY_PT4: return 8;
         case TY_T27: return 64;
         case TY_BOOL: return 1;
         default: return 0;

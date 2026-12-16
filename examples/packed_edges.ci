@@ -1,0 +1,15 @@
+// A horizontal edge filter on centered 3 by 3 sensor samples.
+// The bottom row minus the top row gives the signed contrast.
+void main() {
+    I8[9] samples = [-128, -20, 0, 3, -1, 10, 20, 23, 127];
+    PT4[9] fast;
+    PT5[9] dense;
+    for i in 0..9 {
+        T1 coefficient = (i / 3 - 1) as T1;
+        fast[i] = coefficient;
+        dense[i] = coefficient;
+    }
+    I32 a = tdot(I32, fast, samples);
+    I32 b = tdot(I32, dense, samples);
+    "PT4 {a} PT5 {b}\n";
+}

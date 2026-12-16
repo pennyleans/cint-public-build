@@ -93,6 +93,9 @@
 # denied_try_main and main_grants_print wait, with no line here, for cpu-sir-interp.
 # I/O services lane U5c (2026-10-22): cpu-sir-interp runs them (rt/OPEN.md RT-OQ-75), and
 # their rows are compared in T2, T3 and T4.
+# The widened cuda profile (2026-12-11, OQ-501): back_ptx writes the saturating forms, `/`,
+# `%` and the shifts, so the 8 cintc/gpu-cuda lines of the kernel tables of box 11 note 4.4
+# left this list, and their rows in T3.txt are compared.
 # S-1 U-1 (2026-11-04, OQ-338): the cintc/gpu-cuda line of kernel/lane_q_half_sweep gives the
 # BACK-05 capability `fixed`, as for the fixed-point kernels of box 15; its cintc rows compare it.
 # cpu-qbe Q1 and Q2 (2026-11-07, SPEC-09 BACK-18, Proposed): a module back_qbe refuses fails
@@ -105,6 +108,9 @@
 # the 53 lines of capability entry "a kernel is never admitted" left this list.
 # Unit TS (2026-12-12): back_qbe refuses a program with a T1 or T27 value (OQ-474 A, the C
 # backend only); the 23 ternary cases it refuses are listed for cintc/cpu-qbe.
+# Calls in kernel bodies (2026-12-11, OQ-502): the 6 kernel/call_ programs are refused on
+# cpu-qbe (capability entry) until back_qbe writes kernel copies; not measured here (no QBE
+# in the cloud container), read from back_qbe.fn_refusal, which admits no FN_KCOPY function.
 anchors/div_euclid_checked_i64 cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability symbol a public cx name of the module is longer than the 79 bytes QBE reads, which BACK-18 never shortens
 anchors/div_round_checked_i64_away cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability symbol a public cx name of the module is longer than the 79 bytes QBE reads, which BACK-18 never shortens
 anchors/div_round_checked_i64_ceil cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability symbol a public cx name of the module is longer than the 79 bytes QBE reads, which BACK-18 never shortens
@@ -135,6 +141,12 @@ control/nest_whiles_67 cint-seed C9004 SEED-15 the seed compiles at most 66 nest
 fixed/kernel_mul_overflow cintc/gpu-cuda E_UNSUPPORTED BACK-05 capability fixed the cuda profile refuses fixed point until back_ptx emits its operations (box 15 ruling BX15-01, a later unit)
 fixed/kernel_scale_reduce cintc/gpu-cuda E_UNSUPPORTED BACK-05 capability fixed the cuda profile refuses fixed point until back_ptx emits its operations (box 15 ruling BX15-01, a later unit)
 fixed/kernel_scale_reduce_q80_48 cintc/gpu-cuda E_UNSUPPORTED BACK-05 capability fixed the cuda profile refuses fixed point until back_ptx emits its operations (box 15 ruling BX15-01, a later unit; OQ-294)
+kernel/call_depth_limit cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability entry back_qbe writes no kernel copy, so a module whose kernel calls a function is refused (OQ-502)
+kernel/call_export_helper cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability entry back_qbe writes no kernel copy, so a module whose kernel calls a function is refused (OQ-502)
+kernel/call_fault_in_callee cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability entry back_qbe writes no kernel copy, so a module whose kernel calls a function is refused (OQ-502)
+kernel/call_fuel_in_callee cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability entry back_qbe writes no kernel copy, so a module whose kernel calls a function is refused (OQ-502)
+kernel/call_helpers cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability entry back_qbe writes no kernel copy, so a module whose kernel calls a function is refused (OQ-502)
+kernel/call_long_helper cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability entry back_qbe writes no kernel copy, so a module whose kernel calls a function is refused (OQ-502)
 kernel/lane_q_half_sweep cintc/gpu-cuda E_UNSUPPORTED BACK-05 capability fixed the cuda profile refuses fixed point until back_ptx emits its operations (box 15 ruling BX15-01; S-1 U-1, OQ-338)
 kernel/lane_q_i16_halving cintc/gpu-cuda E_UNSUPPORTED BACK-05 capability builtin the cuda profile refuses the lane Q built-ins in a kernel until back_ptx emits them (S-1 U-1, OQ-338)
 memory/frame_arena_counts_elements cint-seed C9003 EMIT-30 the seed admits a local array of at most 4,096 bytes
@@ -144,16 +156,14 @@ struct/constructor_shape_later_fault cint-seed C9102 SEED-OQ-06 the seed does no
 struct/constructor_shape_order cint-seed C9102 SEED-OQ-06 the seed does not support an array-field constructor argument
 struct/constructor_shape_runtime cint-seed C9102 SEED-OQ-06 the seed does not support an array-field constructor argument
 struct/constructor_shape_zero_elements cint-seed C9102 SEED-OQ-06 the seed does not support an array-field constructor argument
-tables/kernel_add_sat_i64 cintc/gpu-cuda E_UNSUPPORTED BACK-05 capability sat the cuda profile refuses saturating arithmetic until its kernel cases pass (box 11 note 4.4)
-tables/kernel_div_checked_i64 cintc/gpu-cuda E_UNSUPPORTED BACK-05 capability div the cuda profile refuses division and remainder until their kernel cases pass (box 11 note 4.4)
-tables/kernel_mul_sat_i64 cintc/gpu-cuda E_UNSUPPORTED BACK-05 capability sat the cuda profile refuses saturating arithmetic until its kernel cases pass (box 11 note 4.4)
-tables/kernel_rem_checked_i64 cintc/gpu-cuda E_UNSUPPORTED BACK-05 capability div the cuda profile refuses division and remainder until their kernel cases pass (box 11 note 4.4)
-tables/kernel_shl_checked_i64 cintc/gpu-cuda E_UNSUPPORTED BACK-05 capability shift the cuda profile refuses shifts until their kernel cases pass (box 11 note 4.4)
-tables/kernel_shl_wrap_i64 cintc/gpu-cuda E_UNSUPPORTED BACK-05 capability shift the cuda profile refuses shifts until their kernel cases pass (box 11 note 4.4)
-tables/kernel_shr_checked_i64 cintc/gpu-cuda E_UNSUPPORTED BACK-05 capability shift the cuda profile refuses shifts until their kernel cases pass (box 11 note 4.4)
-tables/kernel_sub_sat_i64 cintc/gpu-cuda E_UNSUPPORTED BACK-05 capability sat the cuda profile refuses saturating arithmetic until its kernel cases pass (box 11 note 4.4)
 ternary/assert_t1 cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no T1 or T27 value (OQ-474 A: unit TS has the C backend only)
 ternary/assert_t27 cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no T1 or T27 value (OQ-474 A: unit TS has the C backend only)
+ternary/packed/arena4 cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe has no private packed trit storage
+ternary/packed/arena5 cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe has no private packed trit storage
+ternary/packed/rows cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe has no private packed trit storage
+ternary/packed/shape4 cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe has no private packed trit storage
+ternary/packed/shape5 cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe has no private packed trit storage
+ternary/packed/tails cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe has no private packed trit storage
 ternary/scalar_digits cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no T1 or T27 value (OQ-474 A: unit TS has the C backend only)
 ternary/scalar_format cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no T1 or T27 value (OQ-474 A: unit TS has the C backend only)
 ternary/scalar_fuel cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no T1 or T27 value (OQ-474 A: unit TS has the C backend only)

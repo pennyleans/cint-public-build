@@ -24,7 +24,12 @@
 #endif
 
 #include "cint_rt_internal.h"
+#include "cint_simd.h"
+#if defined(CINT_SIMD_DOT)
+CINT_RT_INTERNAL const char cint_rt_simd_marker[] = "cint-simd-body-1:" CINT_SIMD_FEATURE;
+#endif
 #include "cint_ternary.h"  /* T1 and T27: their tags and carriers (SPEC-05 TR-VAL-2; unit TS) */
+#include "cint_par.h"  /* thread-parallel kernel dispatch (OQ-504; rt/cint_par.c) */
 #if defined(CINT_GPU_CUDA)
 #include "cint_cuda.h"  /* placement device(1): CUDA memory (SPEC-03 A-16a, M-28a) */
 #define DEVICES 1u
@@ -846,6 +851,8 @@ static void scratch_free(cint_ctx *ctx, int64_t mark)
     }
 }
 
+static int par_env(uint32_t *threads);  /* rt/cint_par.c */
+
 cint_status cint_ctx_create(const cint_ctx_config *config, cint_ctx **out)
 {
     cint_allocator a;
@@ -860,6 +867,9 @@ cint_status cint_ctx_create(const cint_ctx_config *config, cint_ctx **out)
           (config->module->record_count > 0u && config->module->records == NULL)))) {
         return CINT_REFUSED;
     }
+#if defined(CINT_SIMD_DOT)
+    if (!cint_simd_supported()) return CINT_REFUSED;
+#endif
     cap = config->max_buffers != 0u ? config->max_buffers : CINT_RT_MAX_BUFFERS;
     a = config->allocator;
     if (a.alloc == NULL) {
@@ -899,6 +909,11 @@ cint_status cint_ctx_create(const cint_ctx_config *config, cint_ctx **out)
     ctx->head.fuel_limit = CINT_FUEL_UNBOUNDED;
     ctx->head.stack = ctx->stack;
     {
+        uint32_t threads = 1u;
+        (void)par_env(&threads);  /* CINT_THREADS (rt/cint_par.h): never observable */
+        ctx->threads = threads;
+    }
+    {
         /* The host table (SPEC-03 A-10; rt/cint_host.c): a function that is missing or
          * disagrees refuses creation, and the allocator's failure fails it. */
         cint_status st = cint_rt_host_resolve(ctx, config);
@@ -914,7 +929,9 @@ cint_status cint_ctx_create(const cint_ctx_config *config, cint_ctx **out)
 #include "cint_mem.c"  /* arenas and pools (OQ-212), counted in their own 4.2 row */
 #include "cint_host.c" /* the host table and the extern call (RT-OQ-70), counted in their own 4.2 row */
 #include "cint_fs.c"   /* the fs/1 service of the standard service table (RT-OQ-72), counted in its own 4.2 row */
-#include "cint_console.c" /* the console/1 service and the service table's lookup (RT-OQ-73), counted in its own 4.2 row */
+#include "cint_console.c" /* the console/1 service (RT-OQ-73), counted in its own 4.2 row */
+#include "cint_wl.c" /* the wl/1 service and the service table's lookup (OQ-516 B), counted in its own 4.2 row */
+#include "cint_par.c" /* thread-parallel kernel dispatch (OQ-504, SIMD-5), counted in its own 4.2 row */
 /* The snapshot buffer of a speculation region (SPEC-09 BACK-17), at least `bytes` long; grown
  * by doubling, never shrunk; NULL when it cannot grow, and the region then runs checked. */
 void *cint_rt_spec_buffer(cint_ctx *ctx, size_t bytes)
@@ -937,6 +954,9 @@ void cint_ctx_destroy(cint_ctx *ctx)
     cint_allocator a;
     if (ctx == NULL) return;
     a = ctx->allocator;
+#if !defined(CINT_RT_NO_THREADS)
+    par_destroy(ctx);  /* joins the pool's threads before anything they read goes */
+#endif
     if (ctx->device != NULL) {  /* its first member is its release function */
         (*(void (**)(void *))ctx->device)(ctx->device);
     }
@@ -1089,6 +1109,7 @@ cint_status cint_ctx_clear_fault(cint_ctx *ctx)
     ctx->head.faulted = 0u;
     memset(&ctx->fault, 0, sizeof ctx->fault);
     ctx->desc_count = 0u;
+    cint_rt_wl_release(ctx);
     cint_rt_busy_give(ctx);
     return CINT_OK;
 }
@@ -2971,7 +2992,7 @@ bool cint_rt_fault_where(cint_ctx *ctx, cint_site site, int64_t index, int64_t l
     return fault_i64s(ctx, site, CINT_E_SHAPE, "bind.where", ops, 3u, false, 0);
 }
 
-static bool scratch_take(cint_ctx *ctx, cint_site site, int64_t count, size_t size, void **out, bool charged);
+static bool scratch_take(cint_ctx *ctx, cint_site site, int64_t count, size_t size, void **out, bool charged, unsigned group);
 
 bool cint_rt_dispatch_stage(cint_ctx *ctx, cint_site site, cint_vdesc *stage, const cint_vdesc *arg, size_t size,
                             bool copy_in)
@@ -2979,6 +3000,7 @@ bool cint_rt_dispatch_stage(cint_ctx *ctx, cint_site site, cint_vdesc *stage, co
     void *p = NULL;
     int64_t count = 1, step = 1, k;
     if (cint_rt_faulted(ctx)) return false;
+    if (ctx->par_slot != NULL) return par_stage(ctx, site, stage);  /* a worker writes the caller's staging */
     if (stage == NULL || arg == NULL || arg->rank < 1 || arg->rank > 4) return fault_refused(ctx, site);
     for (k = 0; k < arg->rank; k++) {
         /* A valid view's extents are not negative, and their product counts its elements. */
@@ -2988,9 +3010,9 @@ bool cint_rt_dispatch_stage(cint_ctx *ctx, cint_site site, cint_vdesc *stage, co
     }
 #if defined(CINT_GPU_CUDA)
     if (cint_cuda_placed(ctx, arg) ? !cint_cuda_stage(ctx, site, count, size, &p)  /* in device memory (B-16d) */
-                                   : !scratch_take(ctx, site, count, size, &p, false)) {
+                                   : !scratch_take(ctx, site, count, size, &p, false, 1u)) {
 #else
-    if (!scratch_take(ctx, site, count, size, &p, false)) {
+    if (!scratch_take(ctx, site, count, size, &p, false, 1u)) {
 #endif
         return false;
     }
@@ -3157,6 +3179,182 @@ static uint64_t load_elem(const unsigned char *p, uint32_t tag)
     return canon(tag, b);
 }
 
+#if defined(CINT_SIMD_DOT)
+/* SIMD-1 (docs/design/notes/2026-11-13-simd-unit.md, sections 4 and 5): the contiguous path of the view routines. A
+ * view is dense when its elements lie in order at consecutive positions from its origin: each extent above 1 has the
+ * row-major stride of the extents after it (an extent of 1 is never stepped, so its stride is not read). The walk then
+ * visits origin, origin + 1, ..., so one loop over that run reads the same elements in the same order. The loops take
+ * dense views of 8- to 32-bit integers, and of Bool for count, one loop per operation with no switch inside it.
+ * sum_sat and fold_checked stay on the walk, since their meaning is sequential (SPEC-01 IM-83, SPEC-02 R-10), and so
+ * do 64-bit and wider elements and fixed point except signed-byte dot, whose raw products use the same exact
+ * accumulator before one final rescaling. Fuel is charged before either path, and zacc_fit decides after it. A
+ * 64-bit partial takes at most CINT_RT_DENSE_FLUSH elements before it goes into the exact accumulator: 2^30 values
+ * below 2^32 in magnitude, or products of 16-bit values (each at most 2^32), stay below 2^62. */
+#ifndef CINT_RT_DENSE_FLUSH
+#define CINT_RT_DENSE_FLUSH (UINT64_C(1) << 30)  /* rt/tests/test_dense.c also builds it at 7 */
+#endif
+
+CINT_RT_STATIC_ASSERT(CINT_RT_DENSE_FLUSH > 0 && CINT_RT_DENSE_FLUSH <= (UINT64_C(1) << 30), "dense flush");
+
+/* The first element of a nonempty view whose elements of `size` bytes are dense, or NULL. */
+static const unsigned char *dense_run(const cint_vdesc *v, size_t size)
+{
+    int64_t run = 1;
+    unsigned k;
+    for (k = view_rank(v); k > 0u; k--) {
+        int64_t e = v->shape[k - 1u];
+        if (e > 1) {
+            if (v->stride[k - 1u] != run || run > INT64_MAX / e) return NULL;
+            run *= e;
+        }
+    }
+    return (const unsigned char *)v->base + cint_rt_sext((uint64_t)v->origin * (uint64_t)size, 64u);
+}
+
+/* A canonical initializer as the partial's type S: a signed one through cint_rt_sext, a defined mapping in C17, an
+ * unsigned one as its bits. */
+#define DENSE_INIT_int64_t(x) cint_rt_sext((x), 64u)
+#define DENSE_INIT_uint64_t(x) (x)
+
+/* sum, min and max of n elements of type T at p; S is the partial's type and PTAG its tag. */
+#define DENSE_LOOPS(name, T, S, PTAG)                                                                \
+    static void dense_sum_##name(const unsigned char *p, uint64_t n, cint_zacc *acc)                   \
+    {                                                                                                  \
+        uint64_t i = 0u;                                                                               \
+        while (i < n) {                                                                                \
+            uint64_t end = n - i > CINT_RT_DENSE_FLUSH ? i + CINT_RT_DENSE_FLUSH : n;                  \
+            S part = 0;                                                                                \
+            for (; i < end; i++) {                                                                     \
+                T v;                                                                                   \
+                memcpy(&v, p + i * sizeof v, sizeof v);                                                \
+                part += (S)v;                                                                          \
+            }                                                                                          \
+            cint_zacc_add(acc, PTAG, (uint64_t)part);                                                  \
+        }                                                                                              \
+    }                                                                                                  \
+    static uint64_t dense_min_##name(const unsigned char *p, uint64_t n, bool has, uint64_t init)     \
+    {                                                                                                  \
+        uint64_t i = has ? 0u : 1u;                                                                    \
+        T best = (T)DENSE_INIT_##S(init);                                                              \
+        if (!has) memcpy(&best, p, sizeof best);                                                       \
+        for (; i < n; i++) {                                                                           \
+            T v;                                                                                       \
+            memcpy(&v, p + i * sizeof v, sizeof v);                                                    \
+            if (v < best) best = v;                                                                    \
+        }                                                                                              \
+        return (uint64_t)(S)best;                                                                      \
+    }                                                                                                  \
+    static uint64_t dense_max_##name(const unsigned char *p, uint64_t n, bool has, uint64_t init)     \
+    {                                                                                                  \
+        uint64_t i = has ? 0u : 1u;                                                                    \
+        T best = (T)DENSE_INIT_##S(init);                                                              \
+        if (!has) memcpy(&best, p, sizeof best);                                                       \
+        for (; i < n; i++) {                                                                           \
+            T v;                                                                                       \
+            memcpy(&v, p + i * sizeof v, sizeof v);                                                    \
+            if (v > best) best = v;                                                                    \
+        }                                                                                              \
+        return (uint64_t)(S)best;                                                                      \
+    }
+
+/* The signed lane helpers take at most 65536 pairs, including the scalar tail. */
+static void dense_dot_signed(const unsigned char *p, const unsigned char *q, uint64_t n, size_t size, cint_zacc *acc)
+{
+    const uint64_t limit = CINT_RT_DENSE_FLUSH < 65536u ? CINT_RT_DENSE_FLUSH : 65536u;
+    uint64_t i = 0u;
+    while (i < n) {
+        size_t m = (size_t)(n - i < limit ? n - i : limit);
+        int64_t part = size == 1u ? cint_simd_dot_i8(p + i, q + i, m)
+                                  : cint_simd_dot_i16(p + i * 2u, q + i * 2u, m);
+        cint_zacc_add(acc, CINT_TAG_I64, (uint64_t)part);
+        i += m;
+    }
+}
+
+/* Unsigned dot of n pairs of 8- or 16-bit elements, flushed as sum's are. */
+#define DENSE_DOT(name, T, S, PTAG)                                                                  \
+    static void dense_dot_##name(const unsigned char *p, const unsigned char *q, uint64_t n, cint_zacc *acc) \
+    {                                                                                                  \
+        uint64_t i = 0u;                                                                               \
+        while (i < n) {                                                                                \
+            uint64_t end = n - i > CINT_RT_DENSE_FLUSH ? i + CINT_RT_DENSE_FLUSH : n;                  \
+            S part = 0;                                                                                \
+            for (; i < end; i++) {                                                                     \
+                T x, y;                                                                                \
+                memcpy(&x, p + i * sizeof x, sizeof x);                                                \
+                memcpy(&y, q + i * sizeof y, sizeof y);                                                \
+                part += (S)x * (S)y;                                                                   \
+            }                                                                                          \
+            cint_zacc_add(acc, PTAG, (uint64_t)part);                                                  \
+        }                                                                                              \
+    }
+
+DENSE_LOOPS(i8, int8_t, int64_t, CINT_TAG_I64)
+DENSE_LOOPS(i16, int16_t, int64_t, CINT_TAG_I64)
+DENSE_LOOPS(i32, int32_t, int64_t, CINT_TAG_I64)
+DENSE_LOOPS(u8, uint8_t, uint64_t, CINT_TAG_U64)
+DENSE_LOOPS(u16, uint16_t, uint64_t, CINT_TAG_U64)
+DENSE_LOOPS(u32, uint32_t, uint64_t, CINT_TAG_U64)
+DENSE_DOT(u8, uint8_t, uint64_t, CINT_TAG_U64)
+DENSE_DOT(u16, uint16_t, uint64_t, CINT_TAG_U64)
+
+/* dot of n pairs of 32-bit elements of type tag, each exact product through cint_zacc_add_product. */
+static void dense_dot_z(const unsigned char *p, const unsigned char *q, uint64_t n, uint32_t tag, cint_zacc *acc)
+{
+    uint64_t i;
+    for (i = 0u; i < n; i++) {
+        cint_zacc_add_product(acc, tag, load_elem(p + 4u * i, tag), load_elem(q + 4u * i, tag));
+    }
+}
+
+/* The contiguous path of reduce_mode over n > 0 elements: true when it took every one, leaving acc, bits, any and
+ * count as the walk would; false, with nothing changed, when the walk must take them. */
+static bool dense_reduce(uint32_t op, uint32_t elem, const cint_vdesc *xs, const cint_vdesc *ys, uint64_t n,
+                         cint_zacc *acc, uint64_t *bits, bool *any, uint64_t *count)
+{
+    size_t size = op == CINT_REDUCE_COUNT ? sizeof(bool) : cint_rt_tag_width(elem) / 8u;
+    const unsigned char *p, *q;
+    uint64_t i;
+    if (op == CINT_REDUCE_DOT && cint_q_is(elem) && (elem & 0xffu) == CINT_TAG_I8) elem = CINT_TAG_I8;
+    if (op == CINT_REDUCE_SUM_SAT || op == CINT_REDUCE_FOLD_ADD || op == CINT_REDUCE_FOLD_MUL ||
+        (op != CINT_REDUCE_COUNT && elem != CINT_TAG_I8 && elem != CINT_TAG_I16 && elem != CINT_TAG_I32 &&
+         elem != CINT_TAG_U8 && elem != CINT_TAG_U16 && elem != CINT_TAG_U32)) {
+        return false;
+    }
+    p = dense_run(xs, size);
+    q = op == CINT_REDUCE_DOT ? dense_run(ys, size) : p;
+    if (p == NULL || q == NULL) return false;
+    if (op == CINT_REDUCE_COUNT) {
+        for (i = 0u; i < n; i++) *count += p[i * sizeof(bool)] != 0u ? 1u : 0u;
+        return true;
+    }
+    if (op == CINT_REDUCE_SUM || op == CINT_REDUCE_SUM_WRAP) {
+        if (elem == CINT_TAG_I8) dense_sum_i8(p, n, acc);
+        if (elem == CINT_TAG_I16) dense_sum_i16(p, n, acc);
+        if (elem == CINT_TAG_I32) dense_sum_i32(p, n, acc);
+        if (elem == CINT_TAG_U8) dense_sum_u8(p, n, acc);
+        if (elem == CINT_TAG_U16) dense_sum_u16(p, n, acc);
+        if (elem == CINT_TAG_U32) dense_sum_u32(p, n, acc);
+    } else if (op == CINT_REDUCE_MIN || op == CINT_REDUCE_MAX) {
+        bool mx = op == CINT_REDUCE_MAX;
+        if (elem == CINT_TAG_I8) *bits = mx ? dense_max_i8(p, n, *any, *bits) : dense_min_i8(p, n, *any, *bits);
+        if (elem == CINT_TAG_I16) *bits = mx ? dense_max_i16(p, n, *any, *bits) : dense_min_i16(p, n, *any, *bits);
+        if (elem == CINT_TAG_I32) *bits = mx ? dense_max_i32(p, n, *any, *bits) : dense_min_i32(p, n, *any, *bits);
+        if (elem == CINT_TAG_U8) *bits = mx ? dense_max_u8(p, n, *any, *bits) : dense_min_u8(p, n, *any, *bits);
+        if (elem == CINT_TAG_U16) *bits = mx ? dense_max_u16(p, n, *any, *bits) : dense_min_u16(p, n, *any, *bits);
+        if (elem == CINT_TAG_U32) *bits = mx ? dense_max_u32(p, n, *any, *bits) : dense_min_u32(p, n, *any, *bits);
+        *any = true;
+    } else {  /* dot */
+        if (elem == CINT_TAG_I8 || elem == CINT_TAG_I16) dense_dot_signed(p, q, n, size, acc);
+        if (elem == CINT_TAG_U8) dense_dot_u8(p, q, n, acc);
+        if (elem == CINT_TAG_U16) dense_dot_u16(p, q, n, acc);
+        if (elem == CINT_TAG_I32 || elem == CINT_TAG_U32) dense_dot_z(p, q, n, elem, acc);
+    }
+    return true;
+}
+
+#endif  /* CINT_SIMD_DOT */
+
 /* cint_rt_reduce, with dot's rounding mode (0 when it does not round). */
 static bool reduce_mode(cint_ctx *ctx, cint_site site, uint32_t op, uint32_t elem, uint32_t result, uint32_t mode,
                         const cint_vdesc *xs, const cint_vdesc *ys, bool has_init, uint64_t init, uint64_t *out)
@@ -3196,7 +3394,11 @@ static bool reduce_mode(cint_ctx *ctx, cint_site site, uint32_t op, uint32_t ele
     memset(&acc, 0, sizeof acc);
     size = op == CINT_REDUCE_COUNT ? sizeof(bool) : cint_rt_tag_width(elem) / 8u;
     bits = fold || any ? canon(elem, init) : 0u;
+#if defined(CINT_SIMD_DOT)
+    if (n > 0u && !dense_reduce(op, elem, xs, ys, n, &acc, &bits, &any, &count)) {
+#else
     if (n > 0u) {
+#endif
         walk_start(&wx, xs);
         walk_start(&wy, op == CINT_REDUCE_DOT ? ys : xs);
         do {
@@ -3289,6 +3491,15 @@ bool cint_rt_equal(cint_ctx *ctx, cint_site site, uint32_t elem, const cint_vdes
     n = view_count(xs);
     if (n > 0u && !cint_fuel_charge(ctx, site, n / REDUCE_FUEL_BLOCK + (n % REDUCE_FUEL_BLOCK != 0u ? 1u : 0u)))
         return false;
+#if defined(CINT_SIMD_DOT)
+    if (n > 0u && !cint_q_is(elem) && size <= 4u && n <= SIZE_MAX / size) {
+        const unsigned char *p = dense_run(xs, size), *q = dense_run(ys, size);
+        if (p != NULL && q != NULL) {
+            *out = memcmp(p, q, (size_t)n * size) == 0;
+            return true;
+        }
+    }
+#endif
     if (n > 0u) {
         walk_start(&wx, xs);
         walk_start(&wy, ys);
@@ -3363,7 +3574,7 @@ void cint_rt_dispatch_fault(cint_ctx *ctx, const char *kernel, int64_t number, u
 
 /* cint_rt_scratch, or with charged false a dispatch's staging, which the arena does not count
  * (decision 2026-10-08 on OQ-237; rt/OPEN.md RT-OQ-34). */
-static bool scratch_take(cint_ctx *ctx, cint_site site, int64_t count, size_t size, void **out, bool charged)
+static bool scratch_take(cint_ctx *ctx, cint_site site, int64_t count, size_t size, void **out, bool charged, unsigned group)
 {
     static uint64_t none;  /* the storage of every request for 0 elements: never read */
     int64_t ops[3];
@@ -3380,9 +3591,11 @@ static bool scratch_take(cint_ctx *ctx, cint_site site, int64_t count, size_t si
         *out = &none;
         return true;
     }
-    if (size != 0u && (uint64_t)count > (SIZE_MAX - sizeof *b) / size)
+    /* Keep the logical charge on the block until release. Only the payload is packed. */
+    int64_t units = group == 1u ? count : cint_pt_bytes(count, group);
+    if (size != 0u && (uint64_t)units > (SIZE_MAX - sizeof *b) / size)
         return fault_i64s(ctx, site, CINT_E_UNSUPPORTED, "arena.alloc", ops, 3u, false, 0);
-    bytes = sizeof *b + (size_t)count * size;
+    bytes = sizeof *b + (size_t)units * size;
     b = (scratch_block *)ctx->allocator.alloc(ctx->allocator.user, bytes, 16u);
     if (b == NULL) return fault_i64s(ctx, site, CINT_E_UNSUPPORTED, "arena.alloc", ops, 3u, false, 0);
     memset(b, 0, bytes);
@@ -3398,7 +3611,13 @@ static bool scratch_take(cint_ctx *ctx, cint_site site, int64_t count, size_t si
 
 bool cint_rt_scratch(cint_ctx *ctx, cint_site site, int64_t count, size_t size, void **out)
 {
-    return scratch_take(ctx, site, count, size, out, true);
+    return scratch_take(ctx, site, count, size, out, true, 1u);
+}
+
+bool cint_rt_scratch_pt(cint_ctx *ctx, cint_site site, int64_t count, unsigned group, void **out)
+{
+    if (group != 4u && group != 5u) return fault_refused(ctx, site);
+    return scratch_take(ctx, site, count, 1u, out, true, group);
 }
 
 int64_t cint_rt_scratch_mark(const cint_ctx *ctx)

@@ -1,0 +1,36 @@
+// lib/wl.ci: the `wl/1` Wayland layer-shell service module (SPEC-07 SEC-CAP-13, SEC-OS-10;
+// SPEC-03 H-7, H-8a; docs/design/notes/2026-12-14-wakeboard-in-cint.md section 5; OQ-516 B).
+// One layer-shell surface per context. `denied` is the result of a call that no grant covers
+// (SPEC-03 A-10; SEC-OS-1); `unavailable` is where no display or no layer shell exists,
+// including Windows and macOS; `closed` is a surface closed by the compositor; `busy` is
+// `present` when both shared-memory buffers are held by the compositor.
+
+export error WlError { denied, unavailable, closed, busy }
+
+// Connects to `$WAYLAND_DISPLAY`, binds `wl_compositor`, `wl_shm`, `zwlr_layer_shell_v1` and
+// the seat, and creates one surface on `layer` (0 background, 1 bottom, 2 top, 3 overlay),
+// anchored on all edges, exclusive zone 0, no keyboard. The size arrives as a configure event.
+@service("wl/1", wl.surface)
+export extern observe WlError!void open(Grants g, I64 layer);
+
+// Blocks in `poll` on the display fd at most `wait_ms` (-1 forever, 0 polls), dispatches, and
+// writes the events as rows of four `I64`: kind, a, b, c (1 configure, 2 frame done with the
+// compositor's timestamp in ms, 3 pointer motion, 4 button, 5 idle, 6 closed; input rows 3 to 5
+// require `wl.input`). Returns the count.
+@service("wl/1", wl.surface)
+export extern observe WlError!I64 wait(Grants g, I64 wait_ms, out I64[] ev);
+
+// Copies rows `y0..y1`, columns `x0..x1` of `px` (row length `w`, XRGB8888) into a free
+// `wl_shm` buffer, damages that rectangle, asks for a frame callback before the commit, and
+// commits. `busy` also while a configure that `wait` has not yet delivered changes the size.
+// An output-only effect: recorded by rectangle SHA-256, not re-performed on replay (H-7).
+@service("wl/1", wl.surface)
+export extern observe WlError!void present(Grants g, in U32[] px, I64 w, I64 x0, I64 y0, I64 x1, I64 y1);
+
+// The pointer within this surface's output in logical pixels, Q24.8 as `wl_fixed`: from niri's
+// `CursorPosition` request on `$NIRI_SOCKET`, else Hyprland's `j/cursorpos`, else the last
+// `wl_pointer` motion. `at[2]` is 1 when the position came from the compositor, 2 when the
+// compositor bridge is live but the pointer is off this output (`at[0]` and `at[1]` are 0), and
+// 0 from `wl_pointer`.
+@service("wl/1", wl.input)
+export extern observe WlError!void pointer(Grants g, out I64[] at);

@@ -1,0 +1,24 @@
+// case: kernel/call_fuel_in_callee
+// clause: SPEC-02 X-8 (a call and the callee's loop charge fuel inside a work-item); SPEC-02 K-11; OQ-502, OQ-503
+// subset: cint-core-1 (kernel)
+// entry: run; args: none; fuel 9
+// spec outcome: fault E_FUEL at the loop of `total`, inside work-item 1: the entry, the dispatch, then per work-item the call and three iterations exceed the allowance 9 at work-item 1's second iteration
+
+I64 total(I64 x) {
+    I64 acc = 0;
+    for j in 0..3 {
+        acc = acc + x + j;
+    }
+    return acc;
+}
+
+kernel tot[n](in I64[n] a, out I64[n] r) over [i: n] {
+    r[i] = total(a[i]);
+}
+
+export I64 run() {
+    I64[2] a = [4, 7];
+    I64[2] r;
+    tot(a, r);
+    return r[0];
+}

@@ -1,0 +1,26 @@
+// case: kernel/call_state_c5024
+// clause: SPEC-02 K-11; SPEC-04 LS-250 (a call that reaches a function reading a module-level variable); OQ-502
+// subset: cint-core-1 (kernel)
+// entry: run; args: none
+// spec outcome: compile error C5024 at 18:12, the call of `outer`
+
+I64 bias = 3;
+
+I64 inner(I64 x) {
+    return x + bias;
+}
+
+I64 outer(I64 x) {
+    return inner(x) * 2;
+}
+
+kernel k[n](in I64[n] a, out I64[n] b) over [i: n] {
+    b[i] = outer(a[i]);
+}
+
+export I64 run() {
+    I64[3] a;
+    I64[3] b;
+    k(a, b);
+    return b[0];
+}

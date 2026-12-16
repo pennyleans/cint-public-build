@@ -1,7 +1,7 @@
 """Builds B0, seed-generated S1 and B1 at O0 with portable helpers, and cint from the same S1 at O2
 with the builtin helpers.
 
-    python tools/cint_bootstrap.py --leg msvc|gcc|clang [--out DIR]
+    python tools/cint_bootstrap.py --leg msvc|gcc|clang [--out DIR] [--simd BODY]
 
 Builds stay under <build>/boot/<leg>, where <build> is the CINT_BUILD environment
 variable or cint-build in the system temporary directory (tools/cint_check.py
@@ -16,7 +16,9 @@ Two toolchain files go beside cint. cint.toolchain, which cint run, cint build, 
 --lib and the Python loader read by default, is the release toolchain (decision 2026-10-08 on
 OQ-236): user programs and their runtime objects at -O2 (/O2) with the builtin helpers.
 cint-bootstrap.toolchain is the configuration B1 was built with, -O0 (/Od) with the portable
-helpers, which `--toolchain` selects.
+helpers, which `--toolchain` selects. With --simd, both toolchains name the same runtime
+body. The flag is retained for runtime rebuilds by Python and the workbench. Omitting
+--simd leaves the body macro, toolchain field and receipt field absent.
 
 The repository's lib/ modules (the standard service modules, SPEC-07 SEC-CAP-13) go to lib/
 beside cint, its default standard library root (SPEC-09 RCPT-07; `--stdlib DIR` names another).
@@ -88,6 +90,16 @@ def snapshot_inputs(root: pathlib.Path, dest: pathlib.Path) -> dict:
             if src.is_symlink() or not src.is_file():
                 raise ValueError("not a regular build input: %s" % src)
             files[src.relative_to(root).as_posix()] = src.read_bytes()
+        if group == "runtime" and (source_dir / "wl").exists():
+            wl_dir = source_dir / "wl"
+            if wl_dir.is_symlink() or not wl_dir.is_dir():
+                raise ValueError("linked or invalid wl input directory: %s" % wl_dir)
+            for src in sorted(wl_dir.iterdir(), key=lambda p: p.name.encode("utf-8")):
+                if src.suffix not in suffixes:
+                    continue
+                if src.is_symlink() or not src.is_file():
+                    raise ValueError("not a regular build input: %s" % src)
+                files[src.relative_to(root).as_posix()] = src.read_bytes()
         groups[group] = files
     host = root / "compiler" / "tests" / "golden_host.c"
     if host.is_symlink() or host.parent.is_symlink():
@@ -235,17 +247,18 @@ class LoggedToolchain(cc.Toolchain):
         return r
 
 
-def bootstrap(leg: str, out: pathlib.Path) -> pathlib.Path:
+def bootstrap(leg: str, out: pathlib.Path, simd: str | None = None) -> pathlib.Path:
     """The build points cint_check.RT at the retained inputs; a caller in the same process
     (cint_python.py, cint_measure.py) gets the checkout's RT back, which its digests need."""
     saved = cc.RT
     try:
-        return build(leg, out)
+        return build(leg, out, simd)
     finally:
         cc.RT = saved
 
 
-def build(leg: str, out: pathlib.Path) -> pathlib.Path:
+def build(leg: str, out: pathlib.Path, simd: str | None = None) -> pathlib.Path:
+    body_flags = cc.simd_flags(leg, simd)
     validate_output_root(ROOT, out)
     out.mkdir(parents=True, exist_ok=True)
     work = pathlib.Path(tempfile.mkdtemp(prefix="build-", dir=out)).resolve()
@@ -259,6 +272,7 @@ def build(leg: str, out: pathlib.Path) -> pathlib.Path:
         path.write_bytes(source_manifest(files))
         manifests[group] = path
     tc = LoggedToolchain(leg, work / "logs")
+    tc.flags += body_flags
     # Toolchain.compile uses this include root; every header is a retained input.
     cc.RT = inputs / "rt"
     rt_dir, rt_lib_dir, rel_dir, rel_lib_dir, b0_dir, s1_dir, s1_rel_dir, b1_dir, cli_dir = [
@@ -285,6 +299,8 @@ def build(leg: str, out: pathlib.Path) -> pathlib.Path:
         rel_lib_obj = tc.compile([inputs / "rt" / "cint_rt.c"], rel_lib_dir, "release library runtime")[0]
     finally:
         tc.flags = program_flags
+    for obj in (rt_obj, rt_lib_obj, rel_obj, rel_lib_obj):
+        cc.verify_simd_object(obj, simd)
     seed_sources = [inputs / p for p in groups["seed"] if p.endswith(".c")]
     seed_objs = tc.compile(seed_sources, b0_dir, "B0")
     b0 = tc.link_exe(seed_objs + [rt_obj, bridge_obj], b0_dir / "cint-seed", "B0")
@@ -330,6 +346,8 @@ def build(leg: str, out: pathlib.Path) -> pathlib.Path:
               "cc_version": tc.version, "include": inputs / "rt", "runtime_object": rt_obj,
               "runtime_library_object": rt_lib_obj,
               "cache": cache.resolve(), "host": cc.host_os(), "compiler_sources": manifests["compiler"]}
+    if simd is not None:
+        values["simd"] = simd
     environment = {k: v for k, v in tc.env.items() if k.upper() in ("PATH", "INCLUDE", "LIB", "LIBPATH")}
     bootstrap_config = executable_toolchain_bytes(cint, values, tc.flags, rt_sources, environment)
     config = executable_toolchain_bytes(cint, dict(values, runtime_object=rel_obj, runtime_library_object=rel_lib_obj),
@@ -342,6 +360,8 @@ def build(leg: str, out: pathlib.Path) -> pathlib.Path:
                 "compiler_sources": source_files("compiler"), "profile": "cint-core-1",
                 "runtime_contract_version": "cint-rt-3",
                 "runtime_sources": source_files("runtime"), "seed_source_identity": sha256(manifests["seed"].read_bytes())}
+    if simd is not None:
+        identity["simd"] = simd
     outcome = {"source_digest_verification": "pass"}
     observed = {"c0": tc.describe(), "commands": tc.commands,
                 "host": {"arch": platform.machine(), "os": cc.host_os()},
@@ -390,10 +410,17 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--leg", required=True, choices=("msvc", "gcc", "clang", "apple-clang"))
     parser.add_argument("--out", type=pathlib.Path)
+    parser.add_argument("--simd", choices=cc.SIMD_BODIES, action="append",
+                        help="select one runtime body for this build and both toolchains")
     args = parser.parse_args(argv)
+    if args.simd and len(args.simd) != 1:
+        parser.error("--simd takes one body, at most once")
+    simd = args.simd[0] if args.simd else None
     if os.name == "nt" and args.leg != "msvc":
         command = ["wsl", "-d", cc.WSL_DISTRO, "--", "python3", cc.wsl_path(pathlib.Path(__file__).resolve()),
                    "--leg", args.leg]
+        if simd is not None:
+            command += ["--simd", simd]
         if args.out is not None:
             command += ["--out", cc.wsl_path(args.out.resolve())]
         return subprocess.run(command, cwd=ROOT, env=cc.wsl_env()).returncode
@@ -401,7 +428,7 @@ def main(argv=None) -> int:
         parser.error("the msvc leg requires Windows")
     out = args.out or cc.build_root() / "boot" / args.leg
     try:
-        bootstrap(args.leg, out)
+        bootstrap(args.leg, out, simd)
     except (OSError, ValueError, cc.BuildError, subprocess.SubprocessError) as error:
         print("bootstrap: %s" % error, file=sys.stderr)
         return 1

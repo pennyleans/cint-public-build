@@ -1,0 +1,47 @@
+// case: kernel/call_helpers
+// clause: SPEC-02 K-11 (calls to kernel-admissible functions in a kernel body); SPEC-01 IM-113 (a call counts, and so do the callee's operations); OQ-502, OQ-503
+// subset: cint-core-1 (kernel)
+// entry: run; args: none
+// spec outcome: value I64 0; each work-item calls helpers of integer and Bool scalars, a helper calls another, and a helper keeps a loop, a private array and an early return
+
+I64 bound(I64 x, I64 lo, I64 hi) {
+    if (x < lo) {
+        return lo;
+    }
+    if (x > hi) {
+        return hi;
+    }
+    return x;
+}
+
+I32 weight(I32 d) {
+    I32 a = (d < 0) ? -d : d;
+    return 3 - a;
+}
+
+I64 spread(I64 x, Bool twice) {
+    I64[3] w;
+    I64 acc = 0;
+    for j in 0..3 {
+        w[j] = weight((j - 1) as I32) as I64;
+        acc += w[j] * bound(x + j - 1, -4, 4);
+    }
+    if (!twice) {
+        return acc;
+    }
+    return acc * 2;
+}
+
+kernel blur[n](in I64[n] a, out I64[n] r) over [i: n] {
+    r[i] = spread(a[i], i % 2 == 0) + bound(a[i], 0, 3);
+}
+
+export I64 run() {
+    I64[6] a = [-9, -2, 0, 1, 5, 40];
+    I64[6] r;
+    blur(a, r);
+    for i in 0..6 {
+        "{r[i]}\n";
+    }
+    return 0;
+}

@@ -1,0 +1,9 @@
+case kernel/private_array_scratch
+clause SPEC-02 K-11 (fixed-size private arrays in a kernel body); SPEC-04 LS-67 (zero each time the declaration runs); SPEC-09 BACK-05 (OQ-501)
+format 2
+source reference
+outcome value
+stdout-bytes 34
+stdout-sha256 47f83884239ba6e8caf53833c755d4faa0b568cf988e2f26b69c5b08d9c5e225
+return I64 0
+fuel-consumed 91

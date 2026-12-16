@@ -138,7 +138,7 @@ class StructVal:
 
 class ArrayVal:
     """A view of rank 1 to 4 over a buffer (SPEC-02 V-1): the element type, the buffer (a
-    list of element values), the origin, shape and strides in elements, and whether it
+    list or packed row), the origin, shape and strides in elements, and whether it
     may be written. Owned storage is a row-major view of its own buffer."""
     __slots__ = ("elem", "buf", "origin", "shape", "strides", "writable", "lease")
 
@@ -311,6 +311,8 @@ def zero_value(t, shape=None):
         return StructVal(t, {k: zero_value(ft) for k, ft in t.fields.items()})
     if isinstance(t, ArrayType):
         shape = tuple(t.extents if shape is None else shape)
+        if t.elem in views.PACKED_GROUP:
+            return ArrayVal.owned(t.elem, shape, views.PackedTrits(t.elem, shape[0]))
         return ArrayVal.owned(t.elem, shape, [zero_value(t.elem) for _ in range(views.count(shape))])
     return 0
 
@@ -483,6 +485,7 @@ class Machine:
         if self.depth + 1 > self.depth_limit:
             self.fault(Fault("E_DEPTH", "call.enter", (), None, Value("I64", self.depth_limit)), pos)
         self.charge(pos)
+        self.step()                    # a user call counts, before the callee's operations (IM-113)
         self.stack.append(pos)
         self.depth += 1
         saved = self.frame
@@ -722,6 +725,9 @@ class Machine:
                     self.fault(Fault("E_BOUNDS", "index.checked." + elem_ident(a.elem), lead + (Value("I64", v),),
                                      None, Value("I64", n)), e.pos)
                 origin += v * s
+        if e.view and a.elem in views.PACKED_GROUP and (origin % views.PACKED_GROUP[a.elem] or strides[0] != 1):
+            self.fault(Fault("E_UNSUPPORTED", "slice.checked." + elem_ident(a.elem),
+                             (Value("I64", origin), Value("I64", strides[0]))), e.pos)
         self.step()
         if not e.view:
             return a.buf, origin
@@ -848,6 +854,8 @@ class Machine:
                 return services.fs_call(x.name, grants, rest)
             if x.service == "console/1":
                 return services.console_call(x.name, rest, self.out)
+            if x.service == "wl/1":
+                return services.wl_call(x.name, rest)
         except services.ServiceStatus as st:
             return Failure(s.named(st.name)[0], s)
         except services.HostError as h:
@@ -1121,10 +1129,12 @@ class Machine:
         for v in vals:
             if isinstance(v, ArrayVal) and v.lease is not None:
                 self.check_lease(v, e.pos)
-        if e.callee == "dot":
+        if e.callee in ("dot", "tdot"):
             a, b = vals
             q = is_q(e.elem)
-            if q:
+            if e.callee == "tdot":
+                operation = "tdot.checked." + elem_ident(a.elem) + ".i8"
+            elif q:
                 qa, qr = fixed.q_type(e.elem), fixed.q_type(e.target)
                 operation = arith.op_id("dot", "checked", [qa.ident, qr.ident], e.mode)
             else:
@@ -1133,8 +1143,13 @@ class Machine:
             if n != nb:
                 self.fault(Fault("E_SHAPE", operation, (Value("I64", 0), Value("I64", nb)), None, Value("I64", n)),
                            e.pos)
-            self.charge_elements(n, e.pos)
-            total = sum(x * y for x, y in zip(a.values(), b.values()))
+            if e.callee == "tdot":
+                # TR-DOT-5, TR-FUEL-1: no charge or static length assumption. Walk
+                # just the selected slots, including the live prefix of a final byte.
+                total = sum(a.buf[a.origin + i] * b.buf[b.origin + i * b.strides[0]] for i in range(n))
+            else:
+                self.charge_elements(n, e.pos)
+                total = sum(x * y for x, y in zip(a.values(), b.values()))
             if q:
                 # The exact sum at scale 2^(2f), rounded once to R's grid (SPEC-01 IM-87, BX15-04).
                 shift = 2 * qa.f - qr.f
@@ -1727,7 +1742,7 @@ def _state(m, prog):
                        if not is_aggregate(t) and not isinstance(t, HandleType))
 
 
-SERVICES = ("fs/1", "console/1")  # the service tables cint_ref supplies (services.py; REF-OQ-48)
+SERVICES = ("fs/1", "console/1", "wl/1")  # the service tables cint_ref supplies (services.py; REF-OQ-48, OQ-516 B)
 
 
 def _run(prog, kind, target, args, fuel, depth) -> Outcome:

@@ -1,0 +1,17 @@
+// case: kernel/shift_count_negative_i8
+// clause: SPEC-01 4.6 (a shift count outside 0 to w - 1 faults, whatever its type: a negative I8 count); SPEC-09 BACK-05 (OQ-501)
+// subset: cint-core-1 (kernel)
+// entry: run; args: none
+// spec outcome: fault E_SHIFT at work-item 1
+
+kernel down[n](in I64[n] a, in I8[n] k, out I64[n] r) over [i: n] {
+    r[i] = a[i] >> k[i];
+}
+
+export I64 run() {
+    I64[3] a = [-64, 64, 7];
+    I8[3] k = [3, -1, 64];
+    I64[3] r;
+    down(a, k, r);
+    return r[0];
+}

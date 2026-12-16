@@ -1,0 +1,21 @@
+case kernel/div_min_neg_one_i16
+clause SPEC-01 4.4 (the quotient I16.min / -1 lies outside I16 and faults; the remainder is 0); SPEC-09 BACK-05 (OQ-501)
+format 4
+source reference
+outcome fault
+stdout-bytes 0
+fuel-consumed 4
+fault.code E_OVERFLOW
+fault.operation div.checked.i16
+fault.operand I16 -32768
+fault.operand I16 -1
+fault.exact 32768
+fault.limit I16 32767
+fault.position kernel/div_min_neg_one_i16.ci:9:18
+fault.revision self
+fault.source-map self
+fault.phase work-item
+fault.kernel kernel.div_min_neg_one_i16.quot
+fault.address 0 1 6
+fault.stack-depth 1
+fault.stack kernel/div_min_neg_one_i16.ci:16:5

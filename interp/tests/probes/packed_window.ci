@@ -1,0 +1,18 @@
+// case: probes/packed_window
+// clause: SPEC-05 TR-WR-1, TR-VIEW-3, TR-DOT-1 (nested writes and a reversed activation row)
+// entry: run; args: none
+
+I32 update(inout PT4[_] w, in I8[_] x) {
+    w[0] = -1;
+    w[4] = 1;
+    return tdot(I32, w, x);
+}
+
+export I32 run() {
+    PT4[12] w;
+    I8[5] x = [-128, 31, 51, 77, 109];
+    w[9] = -1;
+    in I8[_] r = reverse(x, 0);
+    I32 value = update(w[4..9], r);
+    return value + 10 * (w[9] as I32) + (w[4] as I32);
+}

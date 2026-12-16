@@ -159,7 +159,7 @@ RESULT_BUILTINS = {"add_result": "add", "sub_result": "sub", "mul_result": "mul"
 RESULT_MODES = frozenset({"mul_result", "div_result"})
 Q_ONLY_RESULTS = frozenset()
 # The reductions of SPEC-04 LS-145; `min` and `max` are reductions when their last argument is an array.
-REDUCTIONS = frozenset({"sum", "fold_checked", "sum_wrap", "sum_sat", "count", "dot"})
+REDUCTIONS = frozenset({"sum", "fold_checked", "sum_wrap", "sum_sat", "count", "dot", "tdot"})
 # The reductions a `reduce` statement names (SPEC-02 R-1, SPEC-04 LS-249).
 REDUCE_OPS = frozenset({"sum", "fold_checked", "sum_wrap", "sum_sat", "min", "max", "count"})
 VIEW_FUNCTIONS = frozenset({"transpose", "reverse", "reshape"})
@@ -513,6 +513,8 @@ class Checker:
         if not self.fixed:
             self.prelude = self.prelude - FIXED_PRELUDE - LANEQ_PRELUDE
         self.kernel = None           # the KernelDecl being checked
+        self.kbad = None             # the first LS-250 construct of the function checked, or None
+        self.kernel_calls: list = [] # (call node, callee) of each call in a kernel body (SPEC-02 K-11)
         self.kreduce: dict = {}      # scalar `out` name -> its `reduce` statement, in the kernel checked
         self.box12 = getattr(module, "box12", True)
         self.types = BUILTIN_TYPES | BOX12_TYPES if self.box12 else BUILTIN_TYPES
@@ -602,6 +604,11 @@ class Checker:
                 error("C3007", ref.pos, "`%s.%s` is not a type" % (ref.module, ref.name))
             elem = sym.type
         elif ref.name in INT_TYPES or ref.name == BOOL:
+            elem = ref.name
+        elif ref.name in views.PACKED_GROUP:
+            if (not self.box09 or ref.shape is None or len(ref.dims) != 1 or
+                    not (where == "param" or where == "local" and self.ctx == "function")):
+                raise Refused("packed trits require a rank-1 local array or private parameter (SPEC-05 TR-PK-2)", ref.pos)
             elem = ref.name
         elif ref.name == GRANTS:
             # A grant set is received as a parameter and passed on; it is not stored, returned
@@ -1000,6 +1007,8 @@ class Checker:
         for p in f.params:
             t = self.resolve_type(p.type, "param")
             if isinstance(t, ArrayType):
+                if t.elem in views.PACKED_GROUP and f.exported:
+                    raise Refused("packed parameters require a private function", p.type.pos)
                 t.writable = p.mode == "inout"
                 t.view = True
             elif p.mode == "inout" and not isinstance(t, (StructType, MemType)):
@@ -1029,6 +1038,8 @@ class Checker:
             for p in x.params:
                 t = self.resolve_type(p.type, "param")
                 if isinstance(t, ArrayType):
+                    if t.elem in views.PACKED_GROUP:
+                        raise Refused("packed parameters of an extern are outside the reference surface", p.type.pos)
                     t.writable = p.mode != "in"
                     t.view = True
                 elif not (is_num(t) or t == BOOL or t == GRANTS):
@@ -1167,6 +1178,7 @@ class Checker:
             params.append((p.name, p.pos, Sym("param", p.name, t, p.pos, mode=p.mode)))
         self.size_params = dict(f.size_params)
         self.check_body("function", f.result_type, params, f.body.stmts, f)
+        f.kbad = self.kbad                   # a kernel's call of it is C5024 (SPEC-04 LS-250)
         f.effect = self.effect               # its own class; callees are folded in by check_program (H-2)
         self.size_params = {}
         r = f.result_type
@@ -1355,8 +1367,7 @@ class Checker:
         """A dispatch statement (SPEC-04 LS-251; SPEC-02 K-4, K-7, A-8): arguments of the
         parameter types, writable places for `out` and `inout`, static shapes (C2012) and the
         same variable bound to a written parameter and another (C5010)."""
-        if self.ctx == "kernel":
-            error("C5023", e.start, "a kernel body does not dispatch a kernel (SPEC-04 LS-250)")
+        self.restrict("C5023", e.start, "a kernel body does not dispatch a kernel (SPEC-04 LS-250)")
         named = next((a for a in e.args if a.name is not None), None)
         if named is not None:
             raise Refused("a named argument in a dispatch is outside the surface cint_ref implements", named.pos)
@@ -1432,6 +1443,7 @@ class Checker:
         self.ctx, self.result, self.scopes, self.loops = ctx, result, [{}], []
         self.writes, self.callees = set(), set()
         self.effect = "pure"
+        self.kbad = None
         for name, pos, sym in params:
             self.declare(name, pos, sym)
         self.scopes.append({})
@@ -1439,6 +1451,14 @@ class Checker:
             self.check_stmt(s)
         if owner is not None:
             self.func_writes[owner] = (self.writes, self.callees)
+
+    def restrict(self, code, pos, msg):
+        """A construct SPEC-04 LS-250 keeps out of a kernel body: there `code`; in a function,
+        the first one makes the function not kernel-admissible (C5024 at a kernel's call)."""
+        if self.ctx == "kernel":
+            error(code, pos, msg)
+        if self.kbad is None:
+            self.kbad = code
 
     # -- expressions ----------------------------------------------------------------------
     def expect(self, e, t, narrow="C2001"):
@@ -1482,6 +1502,8 @@ class Checker:
                               "surface cint_ref implements)", e.start)
             got = array_of("U8", [len(e.parts[0])], False, True)
         elif isinstance(e, P.ArrayLit):
+            if t.elem in views.PACKED_GROUP:
+                raise Refused("a packed array literal is outside the reference surface", e.start)
             got = self._array_lit(e, t)
         else:
             got = self.infer(e)
@@ -1587,8 +1609,7 @@ class Checker:
     def _infer_Try(self, e):
         """`try e` (SPEC-04 LS-129): `e` is an error union whose set the function's error set
         holds; in a test block, an error of any set (LS-315). Its value is the success value."""
-        if self.ctx == "kernel":
-            error("C5022", e.pos, "a kernel body does not use `try` or error unions (SPEC-04 LS-250)")
+        self.restrict("C5022", e.pos, "a kernel body does not use `try` or error unions (SPEC-04 LS-250)")
         if any(k == "defer" for k, _ in self.loops):
             error("C4030", e.pos, "`try` would leave the deferred statement (SPEC-04 LS-187)")
         e.operand._consumed = True
@@ -1668,6 +1689,11 @@ class Checker:
         for k, item in enumerate(e.items):
             if isinstance(item, P.Slice):
                 dims.append(self._slice(item, t.dims[k]))
+                if t.elem in views.PACKED_GROUP:
+                    group = views.PACKED_GROUP[t.elem]
+                    if item.step_value != 1 or (item.lo is not None and self.is_const(item.lo)
+                                                and item.lo.const.value % group):
+                        raise Refused("a packed slice needs an aligned origin and unit stride (TR-VIEW-1)", e.pos)
                 continue
             ti = self.infer(item)
             if ti is None:
@@ -1678,7 +1704,7 @@ class Checker:
         e.view = len(e.items) < t.rank or bool(dims)
         e.partial = e.view and not dims
         if not e.view:
-            e.ty = t.elem
+            e.ty = "T1" if t.elem in views.PACKED_GROUP else t.elem
             return e.ty
         if self.ctx == "kernel":
             raise Refused("a slice or a partial index in a kernel body is outside the surface cint_ref implements",
@@ -1776,9 +1802,9 @@ class Checker:
             error("C3007", e.start, "the struct name `%s` is not a value" % e.name)
         if sym.kind == "module":
             error("C3007", e.start, "the module name `%s` is not a value" % e.name)
-        if self.ctx == "kernel" and sym.kind == "modvar":
-            error("C5025", e.start, "a kernel body does not read or write the module-level variable `%s` (SPEC-04 "
-                  "LS-250)" % e.name)
+        if sym.kind == "modvar":
+            self.restrict("C5025", e.start, "a kernel body does not read or write the module-level variable `%s` "
+                          "(SPEC-04 LS-250)" % e.name)
         if sym.kind == "param" and sym.mode == "out" and not getattr(e, "_write", False):
             raise Refused("a read of `out` parameter `%s` (SPEC-02 K-2): no clause gives the diagnostic" % e.name,
                           e.start)
@@ -1904,8 +1930,9 @@ class Checker:
         return t
 
     def _infer_Convert(self, e):
-        if e.op == "as?" and self.ctx == "kernel":
-            error("C5022", e.start, "a kernel body does not use error unions; `as?` returns one (SPEC-04 LS-250)")
+        if e.op == "as?":
+            self.restrict("C5022", e.start, "a kernel body does not use error unions; `as?` returns one (SPEC-04 "
+                          "LS-250)")
         target = self.resolve_type(e.target)
         # A literal operand, parenthesized or not, converts from its value in Z
         # (SPEC-01 IM-26, decision 2026-10-03, slice 2 patch D-21 option 1).
@@ -2008,9 +2035,9 @@ class Checker:
                 error("C3007", e.pos, "the struct name `%s` is not a value" % e.field)
             if sym.kind == "kernel":
                 error("C4010", e.pos, "`%s` names a kernel without calling it" % e.field)
-            if self.ctx == "kernel" and sym.kind == "modvar":
-                error("C5025", e.start, "a kernel body does not read or write the module-level variable `%s.%s` "
-                      "(SPEC-04 LS-250)" % (e.obj.name, e.field))
+            if sym.kind == "modvar":
+                self.restrict("C5025", e.start, "a kernel body does not read or write the module-level variable "
+                              "`%s.%s` (SPEC-04 LS-250)" % (e.obj.name, e.field))
             e.sym = sym
             e.ty = sym.type
             return e.ty
@@ -2246,7 +2273,7 @@ class Checker:
         """The reductions of SPEC-04 LS-145 over an array or view (SPEC-01 IM-77, IM-87):
         `sum(xs)`, `sum(R, xs)`, `fold_checked(op, init, xs)`, `sum_wrap(xs)`, `sum_sat(xs)`,
         `count(mask)`, `min(xs)`, `max(xs)`, `min(init, xs)`, `max(init, xs)` and
-        `dot(R, a, b)`. In a kernel body a reduction is a `reduce` statement."""
+        `dot(R, a, b)` or `tdot(I32, w, x)`. In a kernel body a reduction is a `reduce` statement."""
         name = e.callee
         if self.ctx == "kernel":
             raise Refused("the built-in `%s` in a kernel body is outside the surface cint_ref implements; a kernel "
@@ -2256,7 +2283,7 @@ class Checker:
             error("C2063", named.pos, "`%s` takes no named arguments" % name)
         args = [a.value for a in e.args]
         target = mode = None
-        if name in ("sum", "dot") and args and isinstance(args[0], P.TypeArg):
+        if name in ("sum", "dot", "tdot") and args and isinstance(args[0], P.TypeArg):
             ta = args.pop(0)
             if Q_SPELLING.match(ta.name) and self.fixed:
                 target = self.q_name(ta.name, ta.start)
@@ -2270,21 +2297,21 @@ class Checker:
                 error("C3007", ta.start, "the type argument of `%s` is an integer type" % name)
             else:
                 target = ta.name
-        elif name == "dot":
-            error("C3007", args[0].start if args else e.start, "the first argument of `dot` is its result type "
-                  "(SPEC-04 LS-145)")
+        elif name in ("dot", "tdot"):
+            error("C3007", args[0].start if args else e.start, "the first argument of `%s` is its result type "
+                  "(SPEC-04 LS-145)" % name)
         op = None
         if name == "fold_checked":
             if not args or not (isinstance(args[0], P.Name) and args[0].name in ("add", "mul")):
                 error("C3007", args[0].start if args else e.start, "the first argument of `fold_checked` is an "
                       "operation name, `add` or `mul` (SPEC-04 LS-146)")
             op = args.pop(0).name
-        counts = {"dot": (2,), "fold_checked": (2,), "min": (1, 2), "max": (1, 2)}.get(name, (1,))
+        counts = {"dot": (2,), "tdot": (2,), "fold_checked": (2,), "min": (1, 2), "max": (1, 2)}.get(name, (1,))
         if len(args) not in counts:
             error("C2022", e.start, "`%s` takes %s" % (name, " or ".join(
                 "%d array argument%s" % (n, "s" if n > 1 else "") for n in counts)))
-        arrays = args if name == "dot" else args[-1:]
-        init = args[0] if name != "dot" and len(args) == 2 else None
+        arrays = args if name in ("dot", "tdot") else args[-1:]
+        init = args[0] if name not in ("dot", "tdot") and len(args) == 2 else None
         types = []
         for a in arrays:
             t = self.infer(a)
@@ -2293,7 +2320,15 @@ class Checker:
                       % (name, type_name(t) if t is not None else "a literal"))
             types.append(t)
         elem = types[0].elem
-        if name == "count":
+        if name == "tdot":
+            if (target != "I32" or elem not in views.PACKED_GROUP or types[1].elem != "I8"
+                    or any(t.rank != 1 for t in types)):
+                raise Refused("`tdot` requires I32, a packed trit row and an I8 row", e.start)
+            nw, nx = (t.dims[0].extent for t in types)
+            if nw is not None and nx is not None and nw != nx:
+                error("C2012", e.start, "`tdot` needs equal lengths, found %d and %d (TR-DOT-2)" % (nw, nx))
+            result = target
+        elif name == "count":
             if elem != BOOL:
                 error("C2001", arrays[0].start, "`count` takes a Bool array, not elements of type %s (SPEC-04 LS-145)"
                       % type_name(elem))
@@ -2408,6 +2443,8 @@ class Checker:
         if not isinstance(t, ArrayType):
             error("C2103", a.start, "`%s` needs an array or a view, found %s"
                   % (name, type_name(t) if t is not None else "a literal"))
+        if t.elem in views.PACKED_GROUP and name not in ("extent", "size"):
+            raise Refused("packed views support slicing only (TR-VIEW-1)", e.start)
         if name in ("extent", "reverse"):
             d = args[1]
             self._constant_dim(d, t, name)
@@ -2472,6 +2509,8 @@ class Checker:
         if not isinstance(td, ArrayType):
             error("C2103", dst.start, "`%s` needs an array or a view, found %s"
                   % (e.callee, type_name(td) if td is not None else "a literal"))
+        if td.elem in views.PACKED_GROUP:
+            raise Refused("packed storage supports indexed writes only (TR-WR-1)", e.start)
         if not self._writable_place(dst):
             error("C2067", dst.start, "the destination of `%s` is not a writable place (SPEC-04 LS-145)" % e.callee)
         self._note_write(dst)
@@ -2533,12 +2572,18 @@ class Checker:
         return "I64"
 
     def _user_call(self, e, f):
-        if self.ctx == "kernel":
-            raise Refused("a call in a kernel body is outside the surface cint_ref implements (SPEC-02 K-11)", e.start)
         order, filled = self._bind_args(e, [p.name for p in f.params], "`%s`" % f.name)
         if len(filled) != len(f.params):
             error("C2022", e.start, "`%s` takes %d arguments" % (f.name, len(f.params)))
         self.ensure_signature(f, e.start)
+        if self.ctx == "kernel":
+            # A kernel body calls a function of integer and Bool scalars (SPEC-02 K-11; OQ-503);
+            # whether the callee is kernel-admissible is decided once every function is checked.
+            if not (all(p.mode == "in" and is_scalar_kt(t) for p, t in zip(f.params, f.param_types))
+                    and is_scalar_kt(f.result_type)):
+                raise Refused("a call in a kernel body of a function whose parameters or result are not `in` "
+                              "integer or Bool scalars is outside the surface cint_ref implements (OQ-503)", e.start)
+            self.kernel_calls.append((e, f))
         for idx, a in order:
             self.expect(a, f.param_types[idx])
             if f.params[idx].mode == "inout" and not self._writable_place(a):
@@ -2566,6 +2611,8 @@ class Checker:
         (SEC-CAP-1, C3040)."""
         if self.ctx == "kernel":
             raise Refused("a call in a kernel body is outside the surface cint_ref implements (SPEC-02 K-11)", e.start)
+        if self.kbad is None:
+            self.kbad = "C5024"              # an extern is not kernel-admissible (SPEC-04 LS-250)
         order, filled = self._bind_args(e, [p.name for p in x.params], "`%s`" % x.name)
         if len(filled) != len(x.params):
             error("C2022", e.start, "`%s` takes %d arguments" % (x.name, len(x.params)))
@@ -2814,9 +2861,8 @@ class Checker:
         and `sub_result` act on the raw values, and `mul_result` and `div_result` take an
         optional rounding mode, `half_even` without one (SPEC-01 IM-188, SPEC-04 LS-145;
         OQ-273, OQ-278)."""
-        if self.ctx == "kernel":
-            error("C5022", e.start, "a kernel body does not use error unions; `%s` returns one (SPEC-04 LS-250)"
-                  % e.callee)
+        self.restrict("C5022", e.start, "a kernel body does not use error unions; `%s` returns one (SPEC-04 LS-250)"
+                      % e.callee)
         args = list(e.args)
         named = next((a for a in args if a.name is not None), None)
         if named is not None:
@@ -3132,6 +3178,8 @@ class Checker:
             error("C4012", s.pos, "an arena or pool declaration is module-level, not a statement of a function, test "
                   "or block (SPEC-03 M-20)")
         t = self.resolve_type(s.type, "local")
+        if isinstance(t, ArrayType) and t.elem in views.PACKED_GROUP and (s.init is not None or t.extents is None):
+            raise Refused("a packed row requires a constant extent and zero initialization", s.name_pos)
         if isinstance(t, MemType) and s.init is None:
             raise Refused("an %s variable without an initializer: no clause gives the diagnostic (ref/OPEN.md "
                           "REF-OQ-45)" % t.name, s.name_pos)
@@ -3235,6 +3283,8 @@ class Checker:
 
     def _stmt_Assign(self, s):
         t = self._place(s.target, compound=s.op != "=")
+        if isinstance(t, ArrayType) and t.elem in views.PACKED_GROUP:
+            raise Refused("packed storage supports indexed writes only (TR-WR-1)", s.pos)
         if s.op == "=":
             if isinstance(t, ArrayType) and isinstance(s.value, P.StrLit):
                 raise Refused("a string literal assigned to an array (Str is outside the surface cint_ref "
@@ -3311,8 +3361,7 @@ class Checker:
         self.fold(s.expr)
 
     def _stmt_Print(self, s):
-        if self.ctx == "kernel":
-            error("C5020", s.pos, "a kernel body does not print (SPEC-04 LS-250)")
+        self.restrict("C5020", s.pos, "a kernel body does not print (SPEC-04 LS-250)")
         self.check_holes(s.parts)
         if self.effect == "pure":
             self.effect = "observe"          # an output-only effect (SPEC-03 H-7)
@@ -3411,6 +3460,8 @@ class Checker:
                     raise Refused("the rendering of an array of rank above 1 is outside the surface cint_ref "
                                   "implements", h.pos)
                 et = t.elem
+                if et in views.PACKED_GROUP:
+                    raise Refused("printing a packed view is outside the reference surface", h.pos)
                 if isinstance(et, StructType):
                     raise Refused("the rendering of a struct is Proposed (SPEC-04 LS-214)", h.pos)
             if isinstance(et, ErrorSet):
@@ -3652,7 +3703,7 @@ class Checker:
             if s.kind == "errdefer":
                 raise Refused("an `errdefer` in a kernel body is C5021 by SPEC-04 LS-250 and C4031 by LS-322: no "
                               "clause says which is reported (ref/OPEN.md REF-OQ-44)", s.pos)
-            error("C5021", s.pos, "a kernel body does not use `defer` (SPEC-04 LS-250)")
+        self.restrict("C5021", s.pos, "a kernel body does not use `defer` (SPEC-04 LS-250)")
         if s.kind == "errdefer":
             if inside:
                 error("C4031", s.pos, "an `errdefer` inside a deferred statement, which no error can leave "
@@ -4179,6 +4230,7 @@ def check_program(root: P.Module, load=None) -> Program:
         programs[m.path] = c.check()
         units[m.path] = c
     _check_module_state_args([units[m.path] for m in post])
+    _check_kernel_calls([units[m.path] for m in post])
     prog = programs[root.path]
     prog.state = [((u.name, name), t, v) for u in (units[m.path] for m in order) for name, t, v in u.module_vars]
     prog.memories = [x for u in (units[m.path] for m in order) for x in u.memories]
@@ -4224,6 +4276,45 @@ def _check_capabilities(checkers) -> list:
                 error("C3040", e.start, "`%s` is covered by the capability `%s`, which no `requires` of the program "
                                         "declares" % (x.name, ".".join(x.capability)))
     return sorted(texts, key=lambda s: s.encode("ascii"))
+
+
+def is_scalar_kt(t) -> bool:
+    """An integer of 8 to 64 bits or Bool: what a kernel body passes to and takes from a call (OQ-503)."""
+    return t == "Bool" or (isinstance(t, str) and t[:1] in "IU" and t[1:] in ("8", "16", "32", "64"))
+
+
+def _check_kernel_calls(checkers):
+    """Each call in a kernel body names a kernel-admissible function (SPEC-04 LS-250): no
+    function it reaches has an LS-250 construct or calls an extern (C5024), and none reaches
+    itself (C5026). Calls in check order; the first that fails is reported, at the call."""
+    callees = {}
+    for c in checkers:
+        for f, (_, cs) in c.func_writes.items():
+            if isinstance(f, P.FuncDecl):
+                callees[f] = [g for g in cs if isinstance(g, P.FuncDecl)]
+    for c in checkers:
+        for e, f in c.kernel_calls:
+            done, path, stack = set(), set(), [(f, iter(callees.get(f, ())))]
+            path.add(f)
+            if getattr(f, "kbad", None):
+                error("C5024", e.start, "a kernel body calls `%s`, which is not kernel-admissible (SPEC-04 LS-250)"
+                      % f.name)
+            while stack:
+                g, it = stack[-1]
+                h = next(it, None)
+                if h is None:
+                    stack.pop()
+                    path.discard(g)
+                    done.add(g)
+                elif h in path:
+                    error("C5026", e.start, "a kernel body calls `%s`, which reaches itself through `%s` (SPEC-04 "
+                          "LS-250)" % (f.name, h.name))
+                elif h not in done:
+                    if getattr(h, "kbad", None):
+                        error("C5024", e.start, "a kernel body calls `%s`, which reaches `%s`, which is not "
+                              "kernel-admissible (SPEC-04 LS-250)" % (f.name, h.name))
+                    path.add(h)
+                    stack.append((h, iter(callees.get(h, ()))))
 
 
 def _effect_classes(checkers) -> dict:

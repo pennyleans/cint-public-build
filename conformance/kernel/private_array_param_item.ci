@@ -1,0 +1,20 @@
+// case: kernel/private_array_param_item
+// clause: SPEC-02 K-11 (private arrays, OQ-501): an item of an array literal that names a scalar parameter used nowhere else
+// subset: cint-core-1 (kernel)
+// entry: run; args: none
+// spec outcome: value I64 0; prints 42 then 49: the parameter `v` reaches the work-item only through the literal
+
+kernel seed[n](in I64[n] a, in I64 v, out I64[n] r) over [i: n] {
+    I64[2] x = [v, a[i]];
+    r[i] = x[0] + x[1];
+}
+
+export I64 run() {
+    I64[2] a = [0, 7];
+    I64[2] r;
+    seed(a, 42, r);
+    for i in 0..2 {
+        "{r[i]}\n";
+    }
+    return 0;
+}

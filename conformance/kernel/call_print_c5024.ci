@@ -1,0 +1,21 @@
+// case: kernel/call_print_c5024
+// clause: SPEC-02 K-11; SPEC-04 LS-250 (a call of a function that is not kernel-admissible: it prints); OQ-502
+// subset: cint-core-1 (kernel)
+// entry: run; args: none
+// spec outcome: compile error C5024 at 13:12, the call
+
+I64 noisy(I64 x) {
+    "x={x}\n";
+    return x;
+}
+
+kernel k[n](in I64[n] a, out I64[n] b) over [i: n] {
+    b[i] = noisy(a[i]);
+}
+
+export I64 run() {
+    I64[3] a;
+    I64[3] b;
+    k(a, b);
+    return b[0];
+}

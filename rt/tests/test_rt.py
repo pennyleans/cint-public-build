@@ -42,6 +42,10 @@ quotients (RT-OQ-69), is built in every configuration twice, as is and with CINT
 keeps the limb loops for every width; the two builds must print the same digest lines, which every configuration with the
 same pair count shares. `--quick` lowers its pairs per operation from 2^20 to 2^12 in the -O2
 builds without sanitizers, where the others run 2^12 always.
+test_dense.c, the differential test of the contiguous path of the view routines against the walk
+(SIMD-1, docs/design/notes/2026-11-13-simd-unit.md section 5), is built in every configuration with the
+walk and the portable body, the latter also with CINT_RT_DENSE_FLUSH 7 to flush partials every 7 elements.
+All builds must print the same digest line.
 
 `--fuzz-receipt FILE` checks that every build of the leg printed the same three lines and
 writes them as a cint-fuzz-1 receipt with the leg, its build configurations and the SHA-256 of
@@ -77,6 +81,9 @@ HEADERS = [RT / name for name in ("cint_fixed.h", "cint_mem.h", "cint_rt.h", "ci
 # --quick) and in the others, which run the same paths for the sanitizers and at -O0.
 FAST_SOURCES = [RT / "cint_rt.c", RT / "cint_state.c", RT / "cint_rec.c", RT / "tests" / "test_wide_fast.c"]
 FAST_PAIRS, FAST_PAIRS_OTHER = 1 << 20, 1 << 12
+# test_dense.c, the contiguous path of the view routines against the walk (SIMD-1), with the runtime
+# as is and with the portable body at both partial lengths.
+DENSE_SOURCES = [RT / "cint_rt.c", RT / "cint_state.c", RT / "cint_rec.c", RT / "tests" / "test_dense.c"]
 FUZZ_TARGETS = ["checkpoint", "recording", "density"]
 FUZZ_LINE = re.compile(r"fuzz (\S+): seed (\d+), count (\d+), accepted (\d+), rejected (\d+), failures (\d+), "
                        r"inputs-sha256 ([0-9a-f]{64})")
@@ -354,6 +361,41 @@ class RuntimeLeg(unittest.TestCase):
                       + " | ".join(l for l in lines if l.startswith(("operands", "digest", "checks"))), flush=True)
                 first, first_lines = seen.setdefault(pairs, (name, lines))
                 self.assertEqual(lines, first_lines, f"{name} printed other lines than {first}")
+
+    def test_dense_paths(self):
+        variants = {"walk": [], "portable": ["CINT_SIMD_BODY_PORTABLE"],
+                    "flush7": ["CINT_SIMD_BODY_PORTABLE", "CINT_RT_DENSE_FLUSH=7"]}
+        seen = None
+        for name, opt, mode, sanitized in configurations(self.leg):
+            with self.subTest(config=name):
+                lines = {}
+                for variant, defines in variants.items():
+                    outdir = self.out / "dense" / f"{name}-{variant}"
+                    outdir.mkdir(parents=True, exist_ok=True)
+                    cmd, exe = compile_command(self.leg, opt, mode, sanitized, outdir, DENSE_SOURCES, "test_dense",
+                                               defines)
+                    build = subprocess.run(cmd, cwd=outdir, env=self.env, capture_output=True, text=True)
+                    self.assertEqual(build.returncode, 0,
+                                     f"{name} {variant} build failed:\n{build.stdout}\n{build.stderr}")
+                    if self.leg != "msvc":
+                        self.assertEqual(build.stderr.strip(), "", f"{name} {variant} build printed diagnostics")
+                    run_env = dict(self.env)
+                    run_env["ASAN_OPTIONS"] = "detect_leaks=1:abort_on_error=0"
+                    run_env["UBSAN_OPTIONS"] = "print_stacktrace=1:halt_on_error=1"
+                    run = subprocess.run([str(exe)], cwd=outdir, env=run_env, capture_output=True, text=True)
+                    self.assertEqual(run.returncode, 0, f"{name} {variant} run failed:\n{run.stdout}\n{run.stderr}")
+                    self.assertNotIn("runtime error", run.stderr)
+                    self.assertNotIn("AddressSanitizer", run.stderr)
+                    out = run.stdout.splitlines()
+                    self.assertEqual(out[0], f"helper mode: {mode}")
+                    lines[variant] = [l for l in out if l.startswith("digest")]
+                self.assertEqual(len(lines["walk"]), 1)
+                for variant in ("portable", "flush7"):
+                    self.assertEqual(lines["walk"], lines[variant], f"{name}: {variant} disagrees with the walk")
+                print(f"[{self.leg} {name}] dense paths: {lines['walk'][0]}", flush=True)
+                if seen is None:
+                    seen = (name, lines["walk"])
+                self.assertEqual(lines["walk"], seen[1], f"{name} printed another digest than {seen[0]}")
 
     def write_fuzz_receipt(self, fuzz):
         """The cint-fuzz-1 receipt of the seeded targets: the rows every build printed alike."""

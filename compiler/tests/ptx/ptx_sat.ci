@@ -1,0 +1,23 @@
+// Saturating `+|`, `-|`, `*|` in a work-item body (OQ-501; compiler/tests/ptx_suite.py): of
+// 64 bits by the overflow test of the checked form, narrower by clamping the exact result.
+
+kernel k[n](in I64[n] a, in U64[n] b, in I8[n] c, in U16[n] d, out I64[n] r, out U64[n] u) over [i: n] {
+    I64 x = (a[i] +| a[i]) -| (a[i] *| 3);
+    U64 y = (b[i] +| b[i]) *| 2;
+    U64 z = b[i] -| 5;
+    I8 v = c[i] *| c[i];
+    U16 g = d[i] -| 7;
+    r[i] = x + (v as I64) + (g as I64);
+    u[i] = y +| z;
+}
+
+export I64 run() {
+    I64[2] a = [-7, 4];
+    U64[2] b = [3, 4];
+    I8[2] c = [-128, 5];
+    U16[2] d = [3, 9];
+    I64[2] r;
+    U64[2] u;
+    k(a, b, c, d, r, u);
+    return r[0] + r[1];
+}

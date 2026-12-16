@@ -1,0 +1,42 @@
+// case: kernel/private_array_scratch
+// clause: SPEC-02 K-11 (fixed-size private arrays in a kernel body); SPEC-04 LS-67 (zero each time the declaration runs); SPEC-09 BACK-05 (OQ-501)
+// subset: cint-core-1 (kernel)
+// entry: run; args: none
+// spec outcome: value I64 0; each work-item's private arrays, an array literal, U8 and Bool elements, a rank-2 array through its row-major view, and an array declared in a loop, zero again on every iteration
+
+kernel mix[n](in I64[n] a, out I64[n] r) over [i: n] {
+    I64[3] t = [a[i], 1, 2];
+    U8[5] bytes;
+    Bool[4] seen;
+    I32[2, 3] m;
+    I64 acc = 0;
+    for j in 0..5 {
+        bytes[j] = (j + 1) as U8;
+    }
+    seen[a[i] % 4] = true;
+    for p in 0..2 {
+        for q in 0..3 {
+            m[p, q] = (p * 3 + q) as I32;
+        }
+    }
+    for j in 0..3 {
+        I64[2] fresh;
+        fresh[1] = fresh[0] + t[j];
+        fresh[0] = 100;
+        acc += fresh[1] + (bytes[j + 2] as I64) + (m[1, j] as I64) * 1000;
+    }
+    if (seen[1]) {
+        acc += 1000000;
+    }
+    r[i] = acc;
+}
+
+export I64 run() {
+    I64[5] a = [3, 4, -7, 9, 0];
+    I64[5] r;
+    mix(a, r);
+    for i in 0..5 {
+        "{r[i]}\n";
+    }
+    return 0;
+}

@@ -2,6 +2,18 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), with one section added: **Compiler coverage**, the conformance counts for the release and the cases that moved from unsupported to compared. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, a minor version may break anything.
 
+## [0.3.1] - 2026-12-16
+
+cint 0.3.1 is an experimental pre-release. Version 0.2.20 stays marked as Latest. The published specifications still describe 0.3.0. The [packed row tests](conformance/ternary/packed/README.md) describe the experimental semantics in this build.
+
+### Added
+
+- A private function can read a packed row of four trits per byte (`PT4`) or five (`PT5`). Pass the row or a byte-aligned slice to an `in` or `inout` parameter. Named local packed views are still unsupported.
+- `tdot(I32, w, x)` computes the exact sum of the trits times signed I8 activations. Only the final result must fit I32. Packed local arrays consume one unit of frame capacity per trit.
+- The C backend and SIR interpreter implement these operations. The Python evaluator supplies six reference cases, including mismatched lengths and frame exhaustion.
+- Select a CPU implementation explicitly when bootstrapping. The toolchain and receipt record the choice. SIMD paths include signed byte and 16-bit dots and in-register PT4 decoding.
+- Linux gains a Wayland surface service. Live tests require the Wayland development libraries. The standalone source distribution omits the application tree.
+
 ## [0.3.0] - 2026-12-12
 
 cint 0.3.0 is an experimental pre-release. Anything added since 0.2.16 may change in a later 0.3 release. On GitHub, 0.2.20 stays marked as the latest release.

@@ -34,7 +34,8 @@
 //
 // Registers. Every value is a .b64 register, sign-extended for a signed type,
 // zero-extended for an unsigned one, 0 or 1 for Bool: %t<k> temporary k, %s<j> slot
-// pslot0 + j, %x scratch, %p predicates, %ki the item index, %kf the fault word's address,
+// pslot0 + j, %x scratch, %p predicates, %kr0 to %kr2 the .b32 registers of the item's index
+// (%kr0 later a shift count), %ki the item index, %kf the fault word's address,
 // %kc, %ka and %ks the item's charge, the allowance and the charge's address. A checked
 // operation of 8, 16 or 32 bits computes its exact result in 64 bits and tests that it
 // fits its type; one of 64 bits tests the operands' and result's signs (add, sub) or the
@@ -47,10 +48,12 @@
 //   family                                forms                types              entry
 //   const, load.local, store.local,       -                    Bool, I8 to U64    native
 //     local, dispatch.step
-//   add, sub, mul                         checked, wrap        I8 to U64          native
-//   add, sub, mul                         sat, result          I8 to U64          unsupported (sat, result)
-//   div, rem; shl, shr; and, or, xor,     every                I8 to U64          unsupported (div, shift,
-//     not, !; neg                                                                   bits, neg)
+//   add, sub, mul                         checked, wrap, sat   I8 to U64          native
+//   add, sub, mul, div, rem, shl          result               I8 to U64          unsupported (result)
+//   div, rem (floor); shl, shr            checked; shl wrap    I8 to U64          native (OQ-501)
+//   and, or, xor                          -                    Bool, I8 to U64    native (OQ-501)
+//   not, neg                              checked, wrap        I8 to U64          native (OQ-501)
+//   !                                     -                    Bool               native
 //   cmp.eq to cmp.ge                      -                    Bool, I8 to U64    native
 //   as                                    checked              Bool, I8 to U64    native
 //   as                                    as%, as?             I8 to U64          unsupported (as.wrap)
@@ -66,10 +69,23 @@
 //   index.store into a view               -                    I32, U32, I64, U64 native
 //   index.store into a view               -                    Bool, 8, 16 bits   unsupported (store.narrow,
 //                                                                                   CR-11)
+//   private arrays: decl (zeroed),        -                    Bool, I8 to U64    native (OQ-501)
+//     literal items, index.checked,
+//     index.load, index.store, and the
+//     row-major view of rank 2 to 4
 //   reduce.add                            every reduction      Bool, I8 to U64    native
-//   local arrays, structs, view           every                every              unsupported (array, struct,
+//   call of a same-module function        -                    Bool, I8 to U64    native (OQ-502, OQ-503)
+//   array copies, structs, other view     every                every              unsupported (array, struct,
 //     construction, reduction of a view,                                            view.make, reduce.view,
-//     call, print, assert, module state                                             call, print, assert, state)
+//     other calls, print, assert, module                                            call, print, assert, state)
+//     state
+// A called function is a kernel copy (lowering FN_KCOPY), written once as a `.func` with its
+// parameters, then the item, the fault word, the depth left, the fuel word and the allowance;
+// the kernel takes the depth left as its last parameter, p_room. A call checks the depth left
+// and charges one unit of fuel; a copy leaves by `exit` at a fault or a stop, as the kernel does.
+// A private array is `.local` storage of the work-item (la<j> for slot j), at most 4,096
+// bytes as lowering keeps a static local array; its element stores race nothing, so 8- and
+// 16-bit elements are admitted there.
 //   every family                          every                I128 to I1024,     unsupported (wide; box 15
 //                                                                views of them      BX15-01)
 // A body that writes a value it does not define is refused (outer.write), as is an entry
@@ -131,6 +147,11 @@ void w_str[b, n](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] s) {
 }
 
 void nl[b](inout emit.Writer[_] w, inout U8[b] dst) {
+    emit.w_nl(w, dst);
+}
+
+void w_line[b, n](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] s) {
+    emit.w_text(w, dst, s);
     emit.w_nl(w, dst);
 }
 
@@ -205,9 +226,13 @@ I64 noperands(in lowering.Sir[_] sir, I64 i) {
         case lowering.SO_BIN, lowering.SO_CMP, lowering.SO_ESTORE: return 2;
         case lowering.SO_UN, lowering.SO_AS, lowering.SO_THEN, lowering.SO_TEST, lowering.SO_KRED,
                 lowering.SO_DISCARD, lowering.SO_STORE, lowering.SO_ICHECK, lowering.SO_ELOAD,
-                lowering.SO_EOFF:
+                lowering.SO_EOFF, lowering.SO_AINIT:
             return 1;
         case lowering.SO_BUILTIN: return lowering.builtin_arity(sir, i);
+        case lowering.SO_ARG:
+            if (sir[i].e == 0) { return 1; }
+            return 0;
+        case lowering.SO_RETURN: return sir[i].b as I64;
         default: return 0;
     }
 }
@@ -215,7 +240,7 @@ I64 noperands(in lowering.Sir[_] sir, I64 i) {
 I64 operand(in lowering.Sir[_] sir, I64 i, I64 j) {
     I32 k = sir[i].op & lowering.OP_MASK;
     if (k == lowering.SO_STORE || k == lowering.SO_ICHECK || k == lowering.SO_ELOAD || k == lowering.SO_EOFF ||
-            k == lowering.SO_ESTORE) {
+            k == lowering.SO_ESTORE || k == lowering.SO_AINIT) {
         if (j == 0) {
             return sir[i].b as I64;
         }
@@ -240,13 +265,30 @@ I64 slot_ref(in lowering.Sir[_] sir, I64 i) {
     }
 }
 
-// Whether the body from SO_KITEM node ki to `next` node ke defines slot k: an `over`
-// variable of the item, or a local declared in the body.
-Bool defined_in(in lowering.Sir[_] sir, I64 ki, I64 ke, I64 k) {
-    I64 b = sir[ki].b as I64;
-    if (k >= b && k < b + (sir[ki].f as I64)) {
-        return true;
+// Whether node ki starts a work-item (SO_KITEM): a kernel's body, not a kernel copy's, whose
+// body starts after node ki = first - 1 (OQ-502).
+Bool item(in lowering.Sir[_] sir, I64 ki) {
+    return (sir[ki].op & lowering.OP_MASK) == lowering.SO_KITEM;
+}
+
+// Whether function fn is a kernel copy (OQ-502): a `.func` that a kernel's or a copy's call runs.
+Bool kcopy(in lowering.SirFunc[_] funcs, I64 fn) {
+    return (funcs[fn].flags & lowering.FN_KCOPY) != 0 && (funcs[fn].flags & lowering.FN_IMPORT) == 0;
+}
+
+// Whether the body ki..ke calls a kernel copy: then it charges fuel (the call's unit) and
+// takes the depth left (p_room, ckd).
+export Bool calls(in lowering.Sir[_] sir, I64 ki, I64 ke) {
+    for i in ki + 1..ke {
+        if ((sir[i].op & lowering.OP_MASK) == lowering.SO_CALL && sir[i].b == 2 && live(sir, i)) {
+            return true;
+        }
     }
+    return false;
+}
+
+// Whether the body ki..ke declares slot k (SO_LOCAL).
+Bool local_in(in lowering.Sir[_] sir, I64 ki, I64 ke, I64 k) {
     for i in ki + 1..ke {
         if ((sir[i].op & lowering.OP_MASK) == lowering.SO_LOCAL && sir[i].a as I64 == k) {
             return true;
@@ -255,11 +297,41 @@ Bool defined_in(in lowering.Sir[_] sir, I64 ki, I64 ke, I64 k) {
     return false;
 }
 
+// A private array (OQ-501): an SK_ARRAY of static extent whose elements are Bool or
+// I8 to U64, its storage `.local` to the work-item (lowering.lower_array_var keeps such an
+// array at 4,096 bytes or less).
+Bool private_array(in lowering.SirSlot[_] slots, I64 k) {
+    return slots[k].kind == lowering.SK_ARRAY && slots[k].ty < lowering.T_STRUCT &&
+        scalar_type(lowering.array_elem(slots[k].ty));
+}
+
+// The SO_VBEGIN node in the body ki..ke that makes view slot k the view of rank 2 to 4 of a
+// private array the body declares, or -1: a private view, whose extents are static.
+I64 local_view(in lowering.Sir[_] sir, I64 ki, I64 ke, I64 k) {
+    for i in ki + 1..ke {
+        if ((sir[i].op & lowering.OP_MASK) == lowering.SO_VBEGIN && sir[i].a as I64 == k && sir[i].e == 0 &&
+                sir[i].b >= 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// Whether the body from SO_KITEM node ki to `next` node ke defines slot k: an `over`
+// variable of the item, a local declared in the body, or a private view.
+Bool defined_in(in lowering.Sir[_] sir, I64 ki, I64 ke, I64 k) {
+    I64 b = sir[ki].b as I64;
+    if (item(sir, ki) && k >= b && k < b + (sir[ki].f as I64)) {
+        return true;
+    }
+    return local_in(sir, ki, ke, k) || local_view(sir, ki, ke, k) >= 0;
+}
+
 // Whether the body names slot k: an extent of the item's `over` variables, the slot of a
 // live node, or a parameter operand.
 Bool named_in(in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs, I64 fn, I64 ki, I64 ke, I64 k) {
     I64 c = sir[ki].c as I64;
-    if (k >= c && k < c + (sir[ki].f as I64)) {
+    if (item(sir, ki) && k >= c && k < c + (sir[ki].f as I64)) {
         return true;
     }
     I64 p0 = funcs[fn].pslot0 as I64;
@@ -293,6 +365,9 @@ export Bool kernel_input(in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs, i
 // Whether the body charges fuel (p_fuel and p_allow), and its count of reductions whose
 // target's slot is below `below`: the j of p_r<j> and p_m<j> (compiler/back_c.ci replays them).
 export Bool charges(in lowering.Sir[_] sir, I64 ki, I64 ke) {
+    if (calls(sir, ki, ke)) {
+        return true;
+    }
     for i in ki + 1..ke {
         if ((sir[i].op & lowering.OP_MASK) == lowering.SO_FUEL && live(sir, i)) {
             return true;
@@ -381,6 +456,10 @@ I64 cap_of(in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs, in lowering.Sir
         case lowering.SO_LOAD, lowering.SO_STORE, lowering.SO_LOCAL:
             I32 kind = slots[a].kind;
             if (kind == lowering.SK_GLOBAL || kind == lowering.SK_IGLOBAL) { return CAP_STATE; }
+            if (kind == lowering.SK_ARRAY && (sir[i].op & lowering.OP_MASK) == lowering.SO_LOCAL &&
+                    private_array(slots, a)) {
+                return CAP_NATIVE;
+            }
             if (kind == lowering.SK_ARRAY) { return CAP_ARRAY; }
             if (kind == lowering.SK_NVIEW) { return CAP_VIEW; }
             if (kind == lowering.SK_STRUCT || kind == lowering.SK_SPLACE) { return CAP_STRUCT; }
@@ -391,17 +470,26 @@ I64 cap_of(in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs, in lowering.Sir
             return CAP_NATIVE;
         case lowering.SO_BIN:
             I32 op = sir[i].c;
-            if (op == lowering.B_DIV || op == lowering.B_REM) { return CAP_DIV; }
-            if (op == lowering.B_SHL || op == lowering.B_SHR) { return CAP_SHIFT; }
-            if (op >= lowering.B_AND) { return CAP_BITS; }
-            if (sir[i].f == 2) { return CAP_SAT; }
             if (sir[i].f == 3) { return CAP_RESULT; }
+            if (op >= lowering.B_AND) {
+                if (scalar_type(sir[i].ty)) { return CAP_NATIVE; }
+                return CAP_NODE;
+            }
             if (!lowering.is_int(sir[i].ty)) { return CAP_NODE; }
+            if (op == lowering.B_SHL || op == lowering.B_SHR) {
+                // The count: any scalar integer type (SPEC-01 4.6).
+                if (!lowering.is_int(lowering.value_type(sir, funcs, slots, fn, sir[i].b as I64))) {
+                    return CAP_NODE;
+                }
+            }
             return CAP_NATIVE;
         case lowering.SO_UN:
-            if (sir[i].c == lowering.U_NEG) { return CAP_NEG; }
-            if (sir[i].c == lowering.U_LNOT && sir[i].ty == lowering.T_BOOL) { return CAP_NATIVE; }
-            return CAP_BITS;
+            if (sir[i].c == lowering.U_LNOT) {
+                if (sir[i].ty == lowering.T_BOOL) { return CAP_NATIVE; }
+                return CAP_NODE;
+            }
+            if (!lowering.is_int(sir[i].ty)) { return CAP_NODE; }
+            return CAP_NATIVE;
         case lowering.SO_CMP:
             if (scalar_type(lowering.value_type(sir, funcs, slots, fn, a))) { return CAP_NATIVE; }
             return CAP_NODE;
@@ -423,23 +511,60 @@ I64 cap_of(in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs, in lowering.Sir
             if (scalar_type(lowering.value_type(sir, funcs, slots, fn, a))) { return CAP_NATIVE; }
             return CAP_NODE;
         case lowering.SO_ICHECK, lowering.SO_ELOAD, lowering.SO_EOFF:
+            I64 c = sir[i].c as I64;
+            if (slots[a].kind == lowering.SK_ARRAY) {
+                // A private array of rank 1, indexed by its element (not a struct field).
+                if ((sir[i].op & lowering.OP_MASK) == lowering.SO_EOFF || !private_array(slots, a) ||
+                        !local_in(sir, ki, ke, a) || ((sir[i].op & lowering.OP_MASK) == lowering.SO_ICHECK && c > 0)) {
+                    return CAP_ARRAY;
+                }
+                return CAP_NATIVE;
+            }
             if (slots[a].kind != lowering.SK_NVIEW) { return CAP_ARRAY; }
             if (!scalar_view(slots, a)) { return CAP_STRUCT; }
-            I64 c = sir[i].c as I64;
             if ((sir[i].op & lowering.OP_MASK) == lowering.SO_EOFF && c >= 0 && (c <= ki || c >= ke)) {
                 return CAP_NODE;
             }
             return CAP_NATIVE;
         case lowering.SO_ESTORE:
+            if (slots[a].kind == lowering.SK_ARRAY) {
+                if (!private_array(slots, a) || !local_in(sir, ki, ke, a)) { return CAP_ARRAY; }
+                return CAP_NATIVE;
+            }
             if (slots[a].kind != lowering.SK_NVIEW) { return CAP_ARRAY; }
             if (!scalar_view(slots, a)) { return CAP_STRUCT; }
             I32 e = lowering.array_elem(slots[a].ty);
-            if (e == lowering.T_BOOL || width(e) < 32) { return CAP_NARROW; }
+            // A private array's elements are the item's own, so narrow stores race nothing.
+            if (local_view(sir, ki, ke, a) < 0 && (e == lowering.T_BOOL || width(e) < 32)) { return CAP_NARROW; }
             return CAP_NATIVE;
+        case lowering.SO_AINIT:
+            if (slots[a].kind == lowering.SK_ARRAY && private_array(slots, a) && local_in(sir, ki, ke, a)) {
+                return CAP_NATIVE;
+            }
+            return CAP_ARRAY;
+        case lowering.SO_VBEGIN:
+            // The view of rank 2 to 4 of a private array's flat storage, row-major from 0.
+            I64 fb = sir[i].b as I64;
+            if (sir[i].e == 0 && fb >= 0 && slots[fb].kind == lowering.SK_ARRAY && private_array(slots, fb) &&
+                    local_in(sir, ki, ke, fb) && slots[a].kind == lowering.SK_NVIEW &&
+                    lowering.slot_rank(slots, a) >= 2 && lowering.slot_rank(slots, a) <= 4) {
+                return CAP_NATIVE;
+            }
+            return CAP_VIEW;
         case lowering.SO_SWITCH, lowering.SO_CASE, lowering.SO_DEFAULT, lowering.SO_ITEM, lowering.SO_HI,
                 lowering.SO_BODY, lowering.SO_CASE_END:
             return CAP_SWITCH;
-        case lowering.SO_CALL, lowering.SO_ARG, lowering.SO_KCALL:
+        case lowering.SO_CALL:
+            // A call of a kernel copy (OQ-502), whose own nodes check_copy takes.
+            if (sir[i].b == 2) { return CAP_NATIVE; }
+            return CAP_CALL;
+        case lowering.SO_ARG:
+            if (sir[i].e == 0) { return CAP_NATIVE; }
+            return CAP_CALL;
+        case lowering.SO_RETURN:
+            if (!item(sir, ki) && sir[i].b == 1) { return CAP_NATIVE; }
+            return CAP_NODE;
+        case lowering.SO_KCALL:
             return CAP_CALL;
         case lowering.SO_PRINT_BEGIN, lowering.SO_PRINT_BYTES, lowering.SO_PRINT_VALUE, lowering.SO_PRINT_END:
             return CAP_PRINT;
@@ -451,9 +576,9 @@ I64 cap_of(in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs, in lowering.Sir
             return CAP_STRUCT;
         case lowering.SO_SDATA, lowering.SO_SHAPE, lowering.SO_COPY_SHAPE, lowering.SO_ACOPY:
             return CAP_ARRAY;
-        case lowering.SO_VBEGIN, lowering.SO_VPICK, lowering.SO_VSLICE, lowering.SO_VEND, lowering.SO_VTRANS,
+        case lowering.SO_VPICK, lowering.SO_VSLICE, lowering.SO_VEND, lowering.SO_VTRANS,
                 lowering.SO_VREV, lowering.SO_VCOPY, lowering.SO_VEXT, lowering.SO_CALIAS, lowering.SO_VDIM,
-                lowering.SO_VALLOC, lowering.SO_AINIT, lowering.SO_VFILL, lowering.SO_VRESHAPE:
+                lowering.SO_VALLOC, lowering.SO_VFILL, lowering.SO_VRESHAPE:
             return CAP_VIEW;
         case lowering.SO_REDUCE:
             return CAP_REDUCE;
@@ -509,6 +634,9 @@ I64 check_kernel(in scan.Token[_] toks, in lowering.Sir[_] sir, in lowering.SirF
     if (charges(sir, ki, ke)) {
         n += 2;
     }
+    if (calls(sir, ki, ke)) {
+        n += 1;
+    }
     I64 bytes = 8 * (3 + n);
     for k in funcs[fn].pslot0 as I64..funcs[fn].lslot_end as I64 {
         if (kernel_input(sir, funcs, slots, fn, ki, ke, k)) {
@@ -533,12 +661,51 @@ I64 check_kernel(in scan.Token[_] toks, in lowering.Sir[_] sir, in lowering.SirF
 export I64 check_ptx(in scan.Token[_] toks, in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs,
         in lowering.SirSlot[_] slots, in lowering.LState[_] ls, inout I64[_] why) {
     for fn in 0..ls[0].nfunc {
+        I64 cap = CAP_NATIVE;
         if (device_kernel(funcs, fn)) {
-            I64 cap = check_kernel(toks, sir, funcs, slots, fn, why);
+            cap = check_kernel(toks, sir, funcs, slots, fn, why);
+        } else if (kcopy(funcs, fn)) {
+            cap = check_copy(toks, sir, funcs, slots, fn, why);
+        }
+        if (cap != CAP_NATIVE) {
+            return cap;
+        }
+    }
+    return CAP_NATIVE;
+}
+
+// Whether slot k is one of kernel copy fn's: a parameter or a local of its own.
+Bool copy_slot(in lowering.SirFunc[_] funcs, I64 fn, I64 k) {
+    I64 p0 = funcs[fn].pslot0 as I64;
+    return (k >= p0 && k < p0 + (funcs[fn].nparam as I64)) ||
+        (k >= funcs[fn].lslot0 as I64 && k < funcs[fn].lslot_end as I64);
+}
+
+// The capability the first refused node of kernel copy fn needs (OQ-502), or CAP_NATIVE:
+// its body from its first node is taken as a work-item's, and its `.func` takes its scalar
+// parameters, the item and fault word, the depth left, and the charge's address and allowance.
+I64 check_copy(in scan.Token[_] toks, in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs,
+        in lowering.SirSlot[_] slots, I64 fn, inout I64[_] why) {
+    I64 ki = (funcs[fn].first as I64) - 1;
+    I64 ke = funcs[fn].last as I64;
+    for k in funcs[fn].pslot0 as I64..funcs[fn].lslot_end as I64 {
+        if (copy_slot(funcs, fn, k) && wide_slot(slots, k)) {
+            return refuse(sir, toks, fn, ki + 1, CAP_WIDE, why);
+        }
+        if (copy_slot(funcs, fn, k) && fixed_slot(slots, k)) {
+            return refuse(sir, toks, fn, ki + 1, CAP_FIXED, why);
+        }
+    }
+    for i in ki + 1..ke {
+        if (live(sir, i)) {
+            I64 cap = cap_of(sir, funcs, slots, fn, ki, ke, i);
             if (cap != CAP_NATIVE) {
-                return cap;
+                return refuse(sir, toks, fn, i, cap, why);
             }
         }
+    }
+    if ((funcs[fn].nparam as I64) + 5 > MAX_PARAMS) {
+        return refuse(sir, toks, fn, ki + 1, CAP_PARAMS, why);
     }
     return CAP_NATIVE;
 }
@@ -568,7 +735,18 @@ void w_def[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir, I
 
 void w_slot[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.SirFunc[_] funcs, I64 fn, I64 k) {
     w_str(w, dst, "%s");
-    w_num(w, dst, k - (funcs[fn].pslot0 as I64));
+    w_num(w, dst, reg_of(funcs, fn, k));
+}
+
+// The register number of slot k in function fn: k - pslot0 in a kernel; in a kernel copy,
+// whose locals follow other functions' slots, its parameters then its locals.
+I64 reg_of(in lowering.SirFunc[_] funcs, I64 fn, I64 k) {
+    I64 p0 = funcs[fn].pslot0 as I64;
+    I64 np = funcs[fn].nparam as I64;
+    if (!kcopy(funcs, fn) || k < p0 + np) {
+        return k - p0;
+    }
+    return np + k - (funcs[fn].lslot0 as I64);
 }
 
 // The entry parameter of slot k: a<j> for parameter j, l<j> for local j.
@@ -708,7 +886,372 @@ void w_xab[b, n, m](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] 
     nl(w, dst);
 }
 
-// add, sub, mul: checked (form 0) or wrapping (form 1).
+// `    <text><temporary t>` without the line's end.
+void w_line_t[b, n](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, I64 t) {
+    w_str(w, dst, text);
+    w_str(w, dst, "%t");
+    w_num(w, dst, t);
+}
+
+// and, or, xor of Bool or I8 to U64: the canonical forms of both operands give the
+// canonical form of the result, bit for bit.
+void ptx_bits[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir, I64 i) {
+    I32 op = sir[i].c;
+    if (op == lowering.B_AND) {
+        w_three(w, dst, sir, i, "and.b64");
+    } else if (op == lowering.B_OR) {
+        w_three(w, dst, sir, i, "or.b64");
+    } else {
+        w_three(w, dst, sir, i, "xor.b64");
+    }
+}
+
+// `/` and `%` (SPEC-01 4.4): floor quotient and remainder from PTX's truncating div.s64
+// and rem.s64, as rt/cint_rt.h cint_div_<t> and cint_rem_<t> take them from C's: FAULT for
+// a zero divisor, and for the quotient MIN / -1 (64 bits; narrower types test the exact
+// quotient against the type). MIN % -1 is 0, the divisor -1 taken as 1.
+void ptx_div[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir, I64 i) {
+    I32 ty = sir[i].ty;
+    I64 t = sir[i].dst as I64;
+    I64 va = sir[i].a as I64;
+    I64 vb = sir[i].b as I64;
+    Bool quot = sir[i].c == lowering.B_DIV;
+    w_str(w, dst, "    setp.eq.u64 %p0, ");
+    w_op(w, dst, sir, vb);
+    w_str(w, dst, ", 0;");
+    nl(w, dst);
+    w_fault(w, dst);
+    if (!lowering.is_signed(ty)) {
+        if (quot) {
+            w_three(w, dst, sir, i, "div.u64");
+        } else {
+            w_three(w, dst, sir, i, "rem.u64");
+        }
+        return;
+    }
+    // %x2: the divisor, -1 taken as 1 for `%`.
+    if (quot) {
+        if (width(ty) == 64) {
+            w_str(w, dst, "    setp.eq.u64 %p0, ");
+            w_op(w, dst, sir, va);
+            w_str(w, dst, ", 0x8000000000000000;");
+            nl(w, dst);
+            w_str(w, dst, "    setp.eq.u64 %p1, ");
+            w_op(w, dst, sir, vb);
+            w_str(w, dst, ", 0xffffffffffffffff;");
+            nl(w, dst);
+            w_str(w, dst, "    and.pred %p0, %p0, %p1;");
+            nl(w, dst);
+            w_fault(w, dst);
+        }
+        w_str(w, dst, "    mov.b64 %x2, ");
+        w_op(w, dst, sir, vb);
+        emit.w_byte(w, dst, ';');
+        nl(w, dst);
+    } else {
+        w_str(w, dst, "    setp.eq.u64 %p0, ");
+        w_op(w, dst, sir, vb);
+        w_str(w, dst, ", 0xffffffffffffffff;");
+        nl(w, dst);
+        w_str(w, dst, "    selp.b64 %x2, 1, ");
+        w_op(w, dst, sir, vb);
+        w_str(w, dst, ", %p0;");
+        nl(w, dst);
+    }
+    // %x0: the truncated remainder; the floor result moves when it is not 0 and its sign
+    // differs from the divisor's.
+    w_str(w, dst, "    rem.s64 %x0, ");
+    w_op(w, dst, sir, va);
+    w_str(w, dst, ", %x2;");
+    nl(w, dst);
+    w_str(w, dst, "    xor.b64 %x1, %x0, %x2;");
+    nl(w, dst);
+    w_str(w, dst, "    setp.lt.s64 %p0, %x1, 0;");
+    nl(w, dst);
+    w_str(w, dst, "    setp.ne.s64 %p1, %x0, 0;");
+    nl(w, dst);
+    w_str(w, dst, "    and.pred %p0, %p0, %p1;");
+    nl(w, dst);
+    if (quot) {
+        w_line_t(w, dst, "    div.s64 ", t);
+        w_str(w, dst, ", ");
+        w_op(w, dst, sir, va);
+        w_str(w, dst, ", %x2;");
+        nl(w, dst);
+        w_line_t(w, dst, "    @%p0 sub.s64 ", t);
+        w_line_t(w, dst, ", ", t);
+        w_str(w, dst, ", 1;");
+        nl(w, dst);
+        w_fits(w, dst, t, ty);
+    } else {
+        w_str(w, dst, "    @%p0 add.s64 %x0, %x0, %x2;");
+        nl(w, dst);
+        w_line_t(w, dst, "    mov.b64 ", t);
+        w_str(w, dst, ", %x0;");
+        nl(w, dst);
+    }
+}
+
+// `<<`, `<<%` and `>>` (SPEC-01 4.6): FAULT for a count outside 0 to w - 1, whatever its
+// type (its 64-bit pattern, sign-extended for a signed type, against w - 1 unsigned); the
+// count in %kr0, which the entry no longer needs once it has found its item. `>>` is
+// arithmetic for a signed type. A checked `<<` of 8 to 32 bits tests the exact product in
+// 64 bits against the type; of 64 bits, that shifting back gives the operand (EMIT-10,
+// rt/cint_rt.h cint_rt_shl_ovf_<t>); `<<%` keeps the low w bits.
+void ptx_shift[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir, I64 i) {
+    I32 ty = sir[i].ty;
+    I64 t = sir[i].dst as I64;
+    I64 va = sir[i].a as I64;
+    I64 vb = sir[i].b as I64;
+    Bool sg = lowering.is_signed(ty);
+    w_str(w, dst, "    setp.gt.u64 %p0, ");
+    w_op(w, dst, sir, vb);
+    w_str(w, dst, ", ");
+    w_num(w, dst, width(ty) - 1);
+    emit.w_byte(w, dst, ';');
+    nl(w, dst);
+    w_fault(w, dst);
+    w_str(w, dst, "    cvt.u32.u64 %kr0, ");
+    w_op(w, dst, sir, vb);
+    emit.w_byte(w, dst, ';');
+    nl(w, dst);
+    if (sir[i].c == lowering.B_SHR) {
+        if (sg) {
+            w_line_t(w, dst, "    shr.s64 ", t);
+        } else {
+            w_line_t(w, dst, "    shr.u64 ", t);
+        }
+        w_str(w, dst, ", ");
+        w_op(w, dst, sir, va);
+        w_str(w, dst, ", %kr0;");
+        nl(w, dst);
+        return;
+    }
+    w_line_t(w, dst, "    shl.b64 ", t);
+    w_str(w, dst, ", ");
+    w_op(w, dst, sir, va);
+    w_str(w, dst, ", %kr0;");
+    nl(w, dst);
+    if (sir[i].f == 1) {
+        w_norm(w, dst, t, ty);
+        return;
+    }
+    if (width(ty) < 64) {
+        w_fits(w, dst, t, ty);
+        return;
+    }
+    if (sg) {
+        w_line_t(w, dst, "    shr.s64 %x0, ", t);
+    } else {
+        w_line_t(w, dst, "    shr.u64 %x0, ", t);
+    }
+    w_str(w, dst, ", %kr0;");
+    nl(w, dst);
+    w_str(w, dst, "    setp.ne.u64 %p0, %x0, ");
+    w_op(w, dst, sir, va);
+    emit.w_byte(w, dst, ';');
+    nl(w, dst);
+    w_fault(w, dst);
+}
+
+// MIN(ty) or MAX(ty) as a PTX literal.
+void w_bound[b](inout emit.Writer[_] w, inout U8[b] dst, I32 ty, Bool high) {
+    I64 wd = width(ty);
+    if (lowering.is_signed(ty)) {
+        if (wd == 64) {
+            if (high) {
+                w_str(w, dst, "0x7fffffffffffffff");
+            } else {
+                w_str(w, dst, "0x8000000000000000");
+            }
+            return;
+        }
+        I64 half = (1 as I64) << (wd - 1);
+        if (high) {
+            w_num(w, dst, half - 1);
+        } else {
+            w_num(w, dst, 0 - half);
+        }
+        return;
+    }
+    if (!high) {
+        emit.w_byte(w, dst, '0');
+    } else if (wd == 64) {
+        w_str(w, dst, "0xffffffffffffffff");
+    } else {
+        w_num(w, dst, ((1 as I64) << wd) - 1);
+    }
+}
+
+// `+|`, `-|`, `*|` (SPEC-01 4.1): sat(T, exact), MIN or MAX by the sign of the exact
+// result. Of 8 to 32 bits the exact result lies in 64 bits and is clamped; of 64 bits the
+// overflow test of the checked form picks the bound: a's sign for add and sub (signed),
+// the operands' signs for mul; MAX for an unsigned carry or product, 0 for a borrow.
+void ptx_sat[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir, I64 i) {
+    I32 ty = sir[i].ty;
+    I32 op = sir[i].c;
+    I64 t = sir[i].dst as I64;
+    I64 va = sir[i].a as I64;
+    I64 vb = sir[i].b as I64;
+    Bool sg = lowering.is_signed(ty);
+    if (width(ty) < 64) {
+        if (op == lowering.B_ADD) {
+            w_three(w, dst, sir, i, "add.s64");
+        } else if (op == lowering.B_SUB) {
+            w_three(w, dst, sir, i, "sub.s64");
+        } else {
+            w_three(w, dst, sir, i, "mul.lo.s64");
+        }
+        if (sg || op == lowering.B_SUB) {
+            w_line_t(w, dst, "    max.s64 ", t);
+            w_line_t(w, dst, ", ", t);
+            w_str(w, dst, ", ");
+            w_bound(w, dst, ty, false);
+            emit.w_byte(w, dst, ';');
+            nl(w, dst);
+        }
+        if (sg) {
+            w_line_t(w, dst, "    min.s64 ", t);
+        } else {
+            w_line_t(w, dst, "    min.u64 ", t);
+        }
+        w_line_t(w, dst, ", ", t);
+        w_str(w, dst, ", ");
+        w_bound(w, dst, ty, true);
+        emit.w_byte(w, dst, ';');
+        nl(w, dst);
+        return;
+    }
+    // %p0: the exact result lies outside the type; %x1: the bound it takes then.
+    if (op == lowering.B_MUL) {
+        if (sg) {
+            w_xab(w, dst, sir, "mul.hi.s64", "%x0", va, vb);
+            w_three(w, dst, sir, i, "mul.lo.s64");
+            w_line_t(w, dst, "    shr.s64 %x1, ", t);
+            w_str(w, dst, ", 63;");
+            nl(w, dst);
+            w_str(w, dst, "    setp.ne.s64 %p0, %x0, %x1;");
+            nl(w, dst);
+            w_xab(w, dst, sir, "xor.b64", "%x1", va, vb);
+        } else {
+            w_xab(w, dst, sir, "mul.hi.u64", "%x0", va, vb);
+            w_three(w, dst, sir, i, "mul.lo.u64");
+            w_str(w, dst, "    setp.ne.u64 %p0, %x0, 0;");
+            nl(w, dst);
+        }
+    } else if (!sg) {
+        if (op == lowering.B_ADD) {
+            w_three(w, dst, sir, i, "add.u64");
+            w_line_t(w, dst, "    setp.lt.u64 %p0, ", t);
+            w_str(w, dst, ", ");
+            w_op(w, dst, sir, va);
+        } else {
+            w_three(w, dst, sir, i, "sub.u64");
+            w_str(w, dst, "    setp.lt.u64 %p0, ");
+            w_op(w, dst, sir, va);
+            w_str(w, dst, ", ");
+            w_op(w, dst, sir, vb);
+        }
+        emit.w_byte(w, dst, ';');
+        nl(w, dst);
+    } else {
+        if (op == lowering.B_ADD) {
+            w_three(w, dst, sir, i, "add.s64");
+            w_str(w, dst, "    xor.b64 %x0, ");
+            w_op(w, dst, sir, va);
+            w_line_t(w, dst, ", ", t);
+            emit.w_byte(w, dst, ';');
+            nl(w, dst);
+            w_str(w, dst, "    xor.b64 %x1, ");
+            w_op(w, dst, sir, vb);
+        } else {
+            w_three(w, dst, sir, i, "sub.s64");
+            w_xab(w, dst, sir, "xor.b64", "%x0", va, vb);
+            w_str(w, dst, "    xor.b64 %x1, ");
+            w_op(w, dst, sir, va);
+        }
+        w_line_t(w, dst, ", ", t);
+        emit.w_byte(w, dst, ';');
+        nl(w, dst);
+        w_str(w, dst, "    and.b64 %x0, %x0, %x1;");
+        nl(w, dst);
+        w_str(w, dst, "    setp.lt.s64 %p0, %x0, 0;");
+        nl(w, dst);
+        w_str(w, dst, "    mov.b64 %x1, ");
+        w_op(w, dst, sir, va);
+        emit.w_byte(w, dst, ';');
+        nl(w, dst);
+    }
+    if (sg) {
+        // MIN when the sign in %x1 is set, MAX otherwise: (%x1 >> 63) ^ MAX.
+        w_str(w, dst, "    shr.s64 %x1, %x1, 63;");
+        nl(w, dst);
+        w_str(w, dst, "    xor.b64 %x1, %x1, 0x7fffffffffffffff;");
+        nl(w, dst);
+    } else if (op == lowering.B_SUB) {
+        w_str(w, dst, "    mov.b64 %x1, 0;");
+        nl(w, dst);
+    } else {
+        w_str(w, dst, "    mov.b64 %x1, 0xffffffffffffffff;");
+        nl(w, dst);
+    }
+    w_line_t(w, dst, "    selp.b64 ", t);
+    w_line_t(w, dst, ", %x1, ", t);
+    w_str(w, dst, ", %p0;");
+    nl(w, dst);
+}
+
+// Unary `-` (checked, form 0, or `0 -% a`, form 1) and `~` of I8 to U64; `!` of a Bool.
+void ptx_un[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir, I64 i) {
+    I32 ty = sir[i].ty;
+    I64 t = sir[i].dst as I64;
+    I64 va = sir[i].a as I64;
+    if (sir[i].c == lowering.U_LNOT) {
+        // The logical not of a Bool, held as 0 or 1.
+        w_line_t(w, dst, "    xor.b64 ", t);
+        w_str(w, dst, ", ");
+        w_op(w, dst, sir, va);
+        w_str(w, dst, ", 1;");
+        nl(w, dst);
+        return;
+    }
+    if (sir[i].c == lowering.U_NOT) {
+        w_line_t(w, dst, "    not.b64 ", t);
+        w_str(w, dst, ", ");
+        w_op(w, dst, sir, va);
+        emit.w_byte(w, dst, ';');
+        nl(w, dst);
+        w_norm(w, dst, t, ty);
+        return;
+    }
+    if (sir[i].f == 0 && !lowering.is_signed(ty)) {
+        // Only -0 lies in an unsigned type.
+        w_str(w, dst, "    setp.ne.u64 %p0, ");
+        w_op(w, dst, sir, va);
+        w_str(w, dst, ", 0;");
+        nl(w, dst);
+        w_fault(w, dst);
+    } else if (sir[i].f == 0 && width(ty) == 64) {
+        w_str(w, dst, "    setp.eq.u64 %p0, ");
+        w_op(w, dst, sir, va);
+        w_str(w, dst, ", 0x8000000000000000;");
+        nl(w, dst);
+        w_fault(w, dst);
+    }
+    w_line_t(w, dst, "    neg.s64 ", t);
+    w_str(w, dst, ", ");
+    w_op(w, dst, sir, va);
+    emit.w_byte(w, dst, ';');
+    nl(w, dst);
+    if (sir[i].f == 0) {
+        w_fits(w, dst, t, ty);
+    } else {
+        w_norm(w, dst, t, ty);
+    }
+}
+
+// add, sub, mul: checked (form 0) or wrapping (form 1); the other operators go to their
+// writers above.
 void ptx_bin[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir, I64 i) {
     I32 ty = sir[i].ty;
     I32 op = sir[i].c;
@@ -716,6 +1259,22 @@ void ptx_bin[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir,
     I64 va = sir[i].a as I64;
     I64 vb = sir[i].b as I64;
     Bool sg = lowering.is_signed(ty);
+    if (op >= lowering.B_AND) {
+        ptx_bits(w, dst, sir, i);
+        return;
+    }
+    if (op == lowering.B_DIV || op == lowering.B_REM) {
+        ptx_div(w, dst, sir, i);
+        return;
+    }
+    if (op == lowering.B_SHL || op == lowering.B_SHR) {
+        ptx_shift(w, dst, sir, i);
+        return;
+    }
+    if (sir[i].f == 2) {
+        ptx_sat(w, dst, sir, i);
+        return;
+    }
     if (sir[i].f == 1 || width(ty) < 64) {
         // The exact result of 8 to 32 bits in 64, or the wrapped one: the low 64 bits.
         if (op == lowering.B_ADD) {
@@ -1004,6 +1563,91 @@ void w_scratch[b, n](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] name, I64
     nl(w, dst);
 }
 
+// The `.local` name of private array slot k: la<j>, j its place among the kernel's slots.
+void w_local[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.SirFunc[_] funcs, I64 fn, I64 k) {
+    w_str(w, dst, "la");
+    w_num(w, dst, reg_of(funcs, fn, k));
+}
+
+// The bytes of private array slot k's storage: its elements, at least 8 and a multiple of
+// 8, so that zeroing it takes whole u64 stores.
+I64 local_bytes(in lowering.SirSlot[_] slots, I64 k) {
+    I64 n = lowering.array_extent(slots[k].ty) * (width(lowering.array_elem(slots[k].ty)) / 8);
+    if (n < 8) {
+        return 8;
+    }
+    return (n + 7) / 8 * 8;
+}
+
+// The extent of dimension d of the private view that SO_VBEGIN node vb makes: its 12-bit
+// field of val (lowering.lower_array_var), and its row-major stride.
+I64 view_extent(in lowering.Sir[_] sir, I64 vb, I64 d) {
+    return (sir[vb].val >> (12 * d)) & 4095;
+}
+
+I64 view_stride(in lowering.Sir[_] sir, in lowering.SirSlot[_] slots, I64 vb, I64 d) {
+    I64 s = 1;
+    for e in d + 1..lowering.slot_rank(slots, sir[vb].a as I64) {
+        s = s * view_extent(sir, vb, e);
+    }
+    return s;
+}
+
+// The address of element <v> (an operand) of private array slot k into %x0.
+void w_local_addr[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs,
+        in lowering.SirSlot[_] slots, I64 fn, I64 k, I64 v) {
+    w_str(w, dst, "    mov.u64 %x0, ");
+    w_local(w, dst, funcs, fn, k);
+    emit.w_byte(w, dst, ';');
+    nl(w, dst);
+    w_str(w, dst, "    mad.lo.s64 %x0, ");
+    w_op(w, dst, sir, v);
+    w_str(w, dst, ", ");
+    w_num(w, dst, width(lowering.array_elem(slots[k].ty)) / 8);
+    w_str(w, dst, ", %x0;");
+    nl(w, dst);
+}
+
+// The private array behind element node i's slot a: a itself, or the flat array of the
+// private view a; and the element type.
+I64 local_array(in lowering.Sir[_] sir, in lowering.SirSlot[_] slots, I64 ki, I64 ke, I64 a) {
+    if (slots[a].kind == lowering.SK_ARRAY) {
+        return a;
+    }
+    I64 vb = local_view(sir, ki, ke, a);
+    if (vb < 0) {
+        return -1;
+    }
+    return sir[vb].b as I64;
+}
+
+// SO_LOCAL of private array k at node i: every element 0, each time the declaration runs
+// (SPEC-04 LS-67).
+void ptx_zero[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.SirFunc[_] funcs, in lowering.SirSlot[_] slots,
+        I64 fn, I64 k, I64 i) {
+    w_str(w, dst, "    mov.u64 %x0, ");
+    w_local(w, dst, funcs, fn, k);
+    emit.w_byte(w, dst, ';');
+    nl(w, dst);
+    w_str(w, dst, "    add.u64 %x1, %x0, ");
+    w_num(w, dst, local_bytes(slots, k));
+    emit.w_byte(w, dst, ';');
+    nl(w, dst);
+    w_str(w, dst, "    mov.b64 %x2, 0;");
+    nl(w, dst);
+    w_label_line(w, dst, funcs, fn, i, 'z');
+    w_str(w, dst, "    st.local.u64 [%x0], %x2;");
+    nl(w, dst);
+    w_str(w, dst, "    add.u64 %x0, %x0, 8;");
+    nl(w, dst);
+    w_str(w, dst, "    setp.lt.u64 %p0, %x0, %x1;");
+    nl(w, dst);
+    w_str(w, dst, "    @%p0 bra ");
+    w_label(w, dst, funcs, fn, i, 'z');
+    emit.w_byte(w, dst, ';');
+    nl(w, dst);
+}
+
 // The instructions of live node i of the body ki..ke of kernel fn (check_ptx admitted it).
 void ptx_node[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs,
         in lowering.SirSlot[_] slots, I64 fn, I64 ki, I64 ke, I64 i) {
@@ -1041,13 +1685,7 @@ void ptx_node[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir
         case lowering.SO_BIN:
             ptx_bin(w, dst, sir, i);
         case lowering.SO_UN:
-            // The logical not of a Bool, held as 0 or 1: the one unary node cap_of admits.
-            w_str(w, dst, "    xor.b64 ");
-            w_def(w, dst, sir, i);
-            w_str(w, dst, ", ");
-            w_op(w, dst, sir, a);
-            w_str(w, dst, ", 1;");
-            nl(w, dst);
+            ptx_un(w, dst, sir, i);
         case lowering.SO_CMP:
             w_str(w, dst, "    setp.");
             switch (sir[i].c) {
@@ -1101,7 +1739,22 @@ void ptx_node[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir
             w_str(w, dst, "    @%p0 bra STOP;");
             nl(w, dst);
         case lowering.SO_ICHECK:
-            // 0 <= index < shape[f], one unsigned comparison.
+            // 0 <= index < shape[f], one unsigned comparison; a private array's or view's
+            // extent is static.
+            if (slots[a].kind == lowering.SK_ARRAY || local_view(sir, ki, ke, a) >= 0) {
+                I64 ext = lowering.array_extent(slots[a].ty);
+                if (slots[a].kind != lowering.SK_ARRAY) {
+                    ext = view_extent(sir, local_view(sir, ki, ke, a), sir[i].f as I64);
+                }
+                w_str(w, dst, "    setp.ge.u64 %p0, ");
+                w_op(w, dst, sir, bb);
+                w_str(w, dst, ", ");
+                w_num(w, dst, ext);
+                emit.w_byte(w, dst, ';');
+                nl(w, dst);
+                w_fault(w, dst);
+                return;
+            }
             w_str(w, dst, "    ld.param.u64 %x0, ");
             w_vfield(w, dst, funcs, fn, a, VD_SHAPE + 8 * (sir[i].f as I64));
             emit.w_byte(w, dst, ';');
@@ -1115,6 +1768,27 @@ void ptx_node[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir
             // origin, or the offset so far, plus index times stride[f]: the view was admitted,
             // so the sum lies in the buffer (V-6).
             I64 c = sir[i].c as I64;
+            I64 lv = local_view(sir, ki, ke, a);
+            if (lv >= 0) {
+                // A private view: origin 0, row-major strides.
+                if (c < 0) {
+                    w_str(w, dst, "    mul.lo.s64 ");
+                } else {
+                    w_str(w, dst, "    mad.lo.s64 ");
+                }
+                w_def(w, dst, sir, i);
+                w_str(w, dst, ", ");
+                w_op(w, dst, sir, bb);
+                w_str(w, dst, ", ");
+                w_num(w, dst, view_stride(sir, slots, lv, sir[i].f as I64));
+                if (c >= 0) {
+                    w_str(w, dst, ", ");
+                    w_op(w, dst, sir, c);
+                }
+                emit.w_byte(w, dst, ';');
+                nl(w, dst);
+                return;
+            }
             if (c < 0) {
                 w_str(w, dst, "    ld.param.u64 %x0, ");
                 w_vfield(w, dst, funcs, fn, a, VD_ORIGIN);
@@ -1138,14 +1812,31 @@ void ptx_node[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir
             emit.w_byte(w, dst, ';');
             nl(w, dst);
         case lowering.SO_ELOAD:
-            w_elem_addr(w, dst, sir, funcs, slots, fn, a, bb);
-            w_str(w, dst, "    ld.global.");
+            I64 la = local_array(sir, slots, ki, ke, a);
+            if (la >= 0) {
+                w_local_addr(w, dst, sir, funcs, slots, fn, la, bb);
+                w_str(w, dst, "    ld.local.");
+            } else {
+                w_elem_addr(w, dst, sir, funcs, slots, fn, a, bb);
+                w_str(w, dst, "    ld.global.");
+            }
             w_mem(w, dst, lowering.array_elem(slots[a].ty));
             emit.w_byte(w, dst, ' ');
             w_def(w, dst, sir, i);
             w_str(w, dst, ", [%x0];");
             nl(w, dst);
         case lowering.SO_ESTORE:
+            I64 ls = local_array(sir, slots, ki, ke, a);
+            if (ls >= 0) {
+                w_local_addr(w, dst, sir, funcs, slots, fn, ls, bb);
+                w_str(w, dst, "    st.local.");
+                w_mem(w, dst, lowering.array_elem(slots[a].ty));
+                w_str(w, dst, " [%x0], ");
+                w_op(w, dst, sir, sir[i].c as I64);
+                emit.w_byte(w, dst, ';');
+                nl(w, dst);
+                return;
+            }
             w_elem_addr(w, dst, sir, funcs, slots, fn, a, bb);
             w_str(w, dst, "    st.global.");
             w_mem(w, dst, lowering.array_elem(slots[a].ty));
@@ -1166,9 +1857,30 @@ void ptx_node[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir
             nl(w, dst);
             w_str(w, dst, "    st.global.u32 [%x0], %x1;");
             nl(w, dst);
+        case lowering.SO_LOCAL:
+            if (slots[a].kind == lowering.SK_ARRAY) {
+                ptx_zero(w, dst, funcs, slots, fn, a, i);
+            }
+        case lowering.SO_AINIT:
+            // Element val of private array a := b (an item of an array literal).
+            w_str(w, dst, "    mov.u64 %x0, ");
+            w_local(w, dst, funcs, fn, a);
+            emit.w_byte(w, dst, ';');
+            nl(w, dst);
+            w_str(w, dst, "    st.local.");
+            w_mem(w, dst, lowering.array_elem(slots[a].ty));
+            w_str(w, dst, " [%x0");
+            if (sir[i].val > 0) {
+                emit.w_byte(w, dst, '+');
+                w_num(w, dst, sir[i].val * (width(lowering.array_elem(slots[a].ty)) / 8));
+            }
+            w_str(w, dst, "], ");
+            w_op(w, dst, sir, bb);
+            emit.w_byte(w, dst, ';');
+            nl(w, dst);
         default:
-            // SO_LOCAL, SO_IF, SO_ARM, SO_ELSE, SO_KSTEP: no instruction of their own; the
-            // labels and jumps of the structure nodes are written by ptx_kernel.
+            // SO_IF, SO_ARM, SO_ELSE, SO_KSTEP, SO_VBEGIN of a private view: no instruction of
+            // their own; the labels and jumps of the structure nodes are written by ptx_kernel.
             k = k;
     }
 }
@@ -1184,6 +1896,216 @@ void w_next_param[b](inout emit.Writer[_] w, inout U8[b] dst) {
 }
 
 // The entry of kernel fn (check_ptx admitted it).
+// The body ki + 1 .. ke of kernel or kernel copy fn, with the labels and jumps of
+// back_c.c_func for its structure nodes, and its calls and returns (OQ-502).
+void ptx_body[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in scan.Token[t] toks,
+        in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs, in lowering.SirSlot[_] slots, in U8[_] prefix, I64 fn,
+        I64 ki, I64 ke) {
+    for i in ki + 1..ke {
+        I32 k = sir[i].op & lowering.OP_MASK;
+        I64 a = sir[i].a as I64;
+        if (k == lowering.SO_LOOP && (sir[i].op & lowering.FL_HEAD) != 0) {
+            w_label_line(w, dst, funcs, fn, i, 'h');
+        } else if (k == lowering.SO_ARM_END) {
+            if (live(sir, i)) {
+                w_bra(w, dst, funcs, fn, sir[i].b as I64, 'e');
+            }
+            if ((sir[a].op & lowering.FL_FALSE) != 0) {
+                w_label_line(w, dst, funcs, fn, a, 'f');
+            }
+        } else if (k == lowering.SO_NEXT) {
+            if ((sir[a].op & lowering.FL_NEXT) != 0) {
+                w_label_line(w, dst, funcs, fn, a, 'n');
+            }
+        } else if (k == lowering.SO_END) {
+            if (live(sir, i) && (sir[a].op & lowering.OP_MASK) == lowering.SO_LOOP) {
+                w_bra(w, dst, funcs, fn, a, 'h');
+            }
+            if ((sir[a].op & lowering.FL_END) != 0) {
+                w_label_line(w, dst, funcs, fn, a, 'e');
+            }
+        } else if (live(sir, i) && k == lowering.SO_CALL) {
+            ptx_call(w, dst, text, toks, sir, funcs, prefix, i);
+        } else if (live(sir, i) && k == lowering.SO_RETURN) {
+            // A kernel copy's result, after its charge (OQ-502).
+            w_str(w, dst, "    st.global.u64 [%ks], %kc;");
+            nl(w, dst);
+            w_str(w, dst, "    st.param.u64 [rv], ");
+            w_op(w, dst, sir, a);
+            emit.w_byte(w, dst, ';');
+            nl(w, dst);
+            w_str(w, dst, "    ret;");
+            nl(w, dst);
+        } else if (live(sir, i) && k != lowering.SO_ARG) {
+            ptx_node(w, dst, sir, funcs, slots, fn, ki, ke, i);
+        }
+    }
+}
+
+// `<prefix><name>_k`, the `.func` of kernel copy fn.
+void w_copy_name[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in scan.Token[t] toks,
+        in lowering.SirFunc[_] funcs, in U8[_] prefix, I64 fn) {
+    w_str(w, dst, prefix);
+    w_tok(w, dst, text, toks, funcs[fn].name as I64);
+    w_str(w, dst, "_k");
+}
+
+// The call at node i of a kernel copy (OQ-502), as compiled C makes it: E_DEPTH when no depth
+// is left (%kd, the depth left to this body), then the call's fuel unit (STOP past the
+// allowance), then the call with the charge in memory, the arguments q0 .. q<n-1> and then
+// the item, the fault word, the depth left to the callee, and the charge's address and
+// allowance; the callee leaves its charge at [%ks].
+void ptx_call[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in scan.Token[t] toks,
+        in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs, in U8[_] prefix, I64 i) {
+    I64 c = sir[i].a as I64;
+    I64 nargs = sir[i].c as I64;
+    w_line(w, dst, "    setp.lt.s64 %p0, %kd, 1;");
+    w_fault(w, dst);
+    w_line(w, dst, "    add.u64 %kc, %kc, 1;");
+    w_line(w, dst, "    setp.gt.u64 %p0, %kc, %ka;");
+    w_line(w, dst, "    @%p0 bra STOP;");
+    w_line(w, dst, "    st.global.u64 [%ks], %kc;");
+    w_line(w, dst, "    sub.s64 %x0, %kd, 1;");
+    w_line(w, dst, "    {{");
+    for j in 0..nargs + 5 {
+        w_str(w, dst, "    .param .u64 q");
+        w_num(w, dst, j);
+        emit.w_byte(w, dst, ';');
+        nl(w, dst);
+    }
+    w_line(w, dst, "    .param .u64 qr;");
+    for j in 0..nargs + 5 {
+        w_str(w, dst, "    st.param.u64 [q");
+        w_num(w, dst, j);
+        w_str(w, dst, "], ");
+        if (j < nargs) {
+            w_op(w, dst, sir, sir[i - nargs + j].a as I64);
+        } else if (j == nargs) {
+            w_str(w, dst, "%ki");
+        } else if (j == nargs + 1) {
+            w_str(w, dst, "%kf");
+        } else if (j == nargs + 2) {
+            w_str(w, dst, "%x0");
+        } else if (j == nargs + 3) {
+            w_str(w, dst, "%ks");
+        } else {
+            w_str(w, dst, "%ka");
+        }
+        emit.w_byte(w, dst, ';');
+        nl(w, dst);
+    }
+    w_str(w, dst, "    call (qr), ");
+    w_copy_name(w, dst, text, toks, funcs, prefix, c);
+    w_str(w, dst, ", (");
+    for j in 0..nargs + 5 {
+        if (j > 0) {
+            w_str(w, dst, ", ");
+        }
+        emit.w_byte(w, dst, 'q');
+        w_num(w, dst, j);
+    }
+    w_str(w, dst, ");");
+    nl(w, dst);
+    w_str(w, dst, "    ld.param.u64 ");
+    w_def(w, dst, sir, i);
+    w_str(w, dst, ", [qr];");
+    nl(w, dst);
+    w_line(w, dst, "    }}");
+    w_line(w, dst, "    ld.global.u64 %kc, [%ks];");
+}
+
+// The `.func` header of kernel copy fn, ended by `;` (its declaration) or by a line break.
+void ptx_copy_head[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in scan.Token[t] toks,
+        in lowering.SirFunc[_] funcs, in U8[_] prefix, I64 fn, Bool decl) {
+    nl(w, dst);
+    w_str(w, dst, ".func (.param .u64 rv) ");
+    w_copy_name(w, dst, text, toks, funcs, prefix, fn);
+    emit.w_byte(w, dst, '(');
+    for j in 0..(funcs[fn].nparam as I64) + 5 {
+        if (j > 0) {
+            emit.w_byte(w, dst, ',');
+        }
+        nl(w, dst);
+        w_str(w, dst, "    .param .u64 c");
+        if (j < funcs[fn].nparam as I64) {
+            w_num(w, dst, j);
+        } else {
+            I64 h = j - (funcs[fn].nparam as I64);
+            if (h == 0) { w_str(w, dst, "ki"); }
+            if (h == 1) { w_str(w, dst, "kf"); }
+            if (h == 2) { w_str(w, dst, "kd"); }
+            if (h == 3) { w_str(w, dst, "ks"); }
+            if (h == 4) { w_str(w, dst, "ka"); }
+        }
+    }
+    emit.w_byte(w, dst, ')');
+    if (decl) {
+        emit.w_byte(w, dst, ';');
+    }
+    nl(w, dst);
+}
+
+// Kernel copy fn as a `.func` (OQ-502): its body is a work-item's, with the item's
+// registers from its parameters and the charge kept in memory across calls and returns.
+void ptx_copy[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in scan.Token[t] toks,
+        in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs, in lowering.SirSlot[_] slots, in U8[_] prefix, I64 fn) {
+    I64 ki = (funcs[fn].first as I64) - 1;
+    I64 ke = funcs[fn].last as I64;
+    I64 np = funcs[fn].nparam as I64;
+    ptx_copy_head(w, dst, text, toks, funcs, prefix, fn, false);
+    w_line(w, dst, "{{");
+    w_line(w, dst, "    .reg .pred %p<4>;");
+    w_line(w, dst, "    .reg .b32 %kr<3>;");
+    w_line(w, dst, "    .reg .b64 %x<4>;");
+    if (funcs[fn].ntemp > 0) {
+        w_str(w, dst, "    .reg .b64 %t<");
+        w_num(w, dst, funcs[fn].ntemp as I64);
+        w_str(w, dst, ">;");
+        nl(w, dst);
+    }
+    I64 nregs = np + (funcs[fn].lslot_end as I64) - (funcs[fn].lslot0 as I64);
+    if (nregs > 0) {
+        w_str(w, dst, "    .reg .b64 %s<");
+        w_num(w, dst, nregs);
+        w_str(w, dst, ">;");
+        nl(w, dst);
+    }
+    w_line(w, dst, "    .reg .b64 %ki, %kf, %kd, %kc, %ka, %ks;");
+    for k in funcs[fn].lslot0 as I64..funcs[fn].lslot_end as I64 {
+        if (slots[k].kind == lowering.SK_ARRAY && local_in(sir, ki, ke, k)) {
+            w_str(w, dst, "    .local .align 8 .b8 ");
+            w_local(w, dst, funcs, fn, k);
+            emit.w_byte(w, dst, '[');
+            w_num(w, dst, local_bytes(slots, k));
+            w_str(w, dst, "];");
+            nl(w, dst);
+        }
+    }
+    for j in 0..np {
+        w_str(w, dst, "    ld.param.u64 %s");
+        w_num(w, dst, j);
+        w_str(w, dst, ", [c");
+        w_num(w, dst, j);
+        w_str(w, dst, "];");
+        nl(w, dst);
+    }
+    w_line(w, dst, "    ld.param.u64 %ki, [cki];");
+    w_line(w, dst, "    ld.param.u64 %kf, [ckf];");
+    w_line(w, dst, "    ld.param.u64 %kd, [ckd];");
+    w_line(w, dst, "    ld.param.u64 %ks, [cks];");
+    w_line(w, dst, "    ld.param.u64 %ka, [cka];");
+    w_line(w, dst, "    ld.global.u64 %kc, [%ks];");
+    ptx_body(w, dst, text, toks, sir, funcs, slots, prefix, fn, ki, ke);
+    w_line(w, dst, "FAULT:");
+    w_line(w, dst, "    atom.global.min.u64 %x0, [%kf], %ki;");
+    w_line(w, dst, "    exit;");
+    w_line(w, dst, "STOP:");
+    w_line(w, dst, "    min.u64 %kc, %kc, 0x7fffffffffffffff;");
+    w_line(w, dst, "    st.global.u64 [%ks], %kc;");
+    w_line(w, dst, "    exit;");
+    w_line(w, dst, "}}");
+}
+
 void ptx_kernel[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in scan.Token[t] toks,
         in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs, in lowering.SirSlot[_] slots, in U8[_] prefix, I64 fn) {
     I64 ki = body_first(sir, funcs, fn);
@@ -1229,6 +2151,11 @@ void ptx_kernel[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text,
             }
         }
     }
+    if (calls(sir, ki, ke)) {
+        // The depth left at the dispatch, the last argument (back_c.c_gpu_items; OQ-502).
+        w_next_param(w, dst);
+        w_str(w, dst, "    .param .u64 p_room");
+    }
     emit.w_byte(w, dst, ')');
     nl(w, dst);
     w_str(w, dst, "{{");
@@ -1253,9 +2180,24 @@ void ptx_kernel[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text,
     }
     w_str(w, dst, "    .reg .b64 %ki, %kf;");
     nl(w, dst);
+    // The private arrays the body declares, each the work-item's own (OQ-501).
+    for k in p0..end {
+        if (slots[k].kind == lowering.SK_ARRAY && local_in(sir, ki, ke, k)) {
+            w_str(w, dst, "    .local .align 8 .b8 ");
+            w_local(w, dst, funcs, fn, k);
+            emit.w_byte(w, dst, '[');
+            w_num(w, dst, local_bytes(slots, k));
+            w_str(w, dst, "];");
+            nl(w, dst);
+        }
+    }
     if (fuel) {
         w_str(w, dst, "    .reg .b64 %kc, %ka, %ks;");
         nl(w, dst);
+    }
+    if (calls(sir, ki, ke)) {
+        w_line(w, dst, "    .reg .b64 %kd;");
+        w_line(w, dst, "    ld.param.u64 %kd, [p_room];");
     }
     // i = base + ctaid.x * ntid.x + tid.x; nothing past the dispatch's last item, and nothing
     // above a fault already recorded (F-10).
@@ -1338,34 +2280,7 @@ void ptx_kernel[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text,
         w_str(w, dst, ", %x0;");
         nl(w, dst);
     }
-    // The body, with the labels and jumps of back_c.c_func for its structure nodes.
-    for i in ki + 1..ke {
-        I32 k = sir[i].op & lowering.OP_MASK;
-        I64 a = sir[i].a as I64;
-        if (k == lowering.SO_LOOP && (sir[i].op & lowering.FL_HEAD) != 0) {
-            w_label_line(w, dst, funcs, fn, i, 'h');
-        } else if (k == lowering.SO_ARM_END) {
-            if (live(sir, i)) {
-                w_bra(w, dst, funcs, fn, sir[i].b as I64, 'e');
-            }
-            if ((sir[a].op & lowering.FL_FALSE) != 0) {
-                w_label_line(w, dst, funcs, fn, a, 'f');
-            }
-        } else if (k == lowering.SO_NEXT) {
-            if ((sir[a].op & lowering.FL_NEXT) != 0) {
-                w_label_line(w, dst, funcs, fn, a, 'n');
-            }
-        } else if (k == lowering.SO_END) {
-            if (live(sir, i) && (sir[a].op & lowering.OP_MASK) == lowering.SO_LOOP) {
-                w_bra(w, dst, funcs, fn, a, 'h');
-            }
-            if ((sir[a].op & lowering.FL_END) != 0) {
-                w_label_line(w, dst, funcs, fn, a, 'e');
-            }
-        } else if (live(sir, i)) {
-            ptx_node(w, dst, sir, funcs, slots, fn, ki, ke, i);
-        }
-    }
+    ptx_body(w, dst, text, toks, sir, funcs, slots, prefix, fn, ki, ke);
     if (fuel) {
         w_str(w, dst, "    st.global.u64 [%ks], %kc;");
         nl(w, dst);
@@ -1406,6 +2321,17 @@ export void write_ptx[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n]
     nl(w, dst);
     w_str(w, dst, ".address_size 64");
     nl(w, dst);
+    // The kernel copies (OQ-502): each declared, then each defined, before the kernels.
+    for fn in 0..ls[0].nfunc {
+        if (kcopy(funcs, fn)) {
+            ptx_copy_head(w, dst, text, toks, funcs, prefix, fn, true);
+        }
+    }
+    for fn in 0..ls[0].nfunc {
+        if (kcopy(funcs, fn)) {
+            ptx_copy(w, dst, text, toks, sir, funcs, slots, prefix, fn);
+        }
+    }
     for fn in 0..ls[0].nfunc {
         if (device_kernel(funcs, fn)) {
             ptx_kernel(w, dst, text, toks, sir, funcs, slots, prefix, fn);

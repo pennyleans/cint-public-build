@@ -1,0 +1,9 @@
+case fixed/dot_module_state
+clause SPEC-01 IM-87; SPEC-04 LS-122 (a rounding fixed-point `dot` and a `fold_checked` over module-level arrays are no call sites of C5012; pennyleans/cint#1101)
+format 5
+source reference
+outcome value
+stdout-bytes 11
+stdout-sha256 154782d35eeaa9fd8557670a9314276e537e36ec7d0b202bede0515f562b9136
+return I64 2
+fuel-consumed 5

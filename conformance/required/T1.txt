@@ -118,6 +118,12 @@
 # refuses each with C9100 (outside cint-boot-1), so all 28 are outside_subset here. Measured
 # with --required T1.txt and --only ternary/ on Linux (gcc -O0, portable helpers; scratch run, no
 # receipt).
+# 2026-12-11 (OQ-501, the widened cuda profile): 17 rows for the 17 new conformance/kernel/
+# cases, cint-seed outside_subset as for every kernel case. No other row changes.
+# 2026-12-11 (OQ-502, calls in kernel bodies as kernel copies): 9 rows for the 9 new
+# conformance/kernel/call_ cases, cint-seed outside_subset. No other row changes.
+# 2026-12-15 (cint issue 1101): 1 row for the new fixed/dot_module_state, cint-seed
+# outside_subset as for every fixed-point case. No other row changes.
 anchors/abs.checked.i64.001 cint-seed not_applicable
 anchors/abs.checked.i64.002 cint-seed not_applicable
 anchors/abs.checked.i8.001 cint-seed not_applicable
@@ -703,6 +709,8 @@ fixed/div_table_q16_16 cint-seed outside_subset
 fixed/div_table_q96_32 cint-seed outside_subset
 fixed/div_zero_q16_16 cint-seed outside_subset
 fixed/div_zero_q96_32 cint-seed outside_subset
+fixed/dot_byte_filter cint-seed outside_subset
+fixed/dot_module_state cint-seed outside_subset
 fixed/dot_one_rounding cint-seed outside_subset
 fixed/dot_one_rounding_q80_48 cint-seed outside_subset
 fixed/dot_overflow_q8_8 cint-seed outside_subset
@@ -784,8 +792,21 @@ kernel/alias_same_view_c5010 cint-seed outside_subset
 kernel/alias_uncertain_columns cint-seed outside_subset
 kernel/body_print_c5020 cint-seed outside_subset
 kernel/bounds_in_block cint-seed outside_subset
+kernel/call_depth_limit cint-seed outside_subset
+kernel/call_export_helper cint-seed outside_subset
+kernel/call_fault_in_callee cint-seed outside_subset
+kernel/call_fuel_in_callee cint-seed outside_subset
+kernel/call_helpers cint-seed outside_subset
+kernel/call_long_helper cint-seed outside_subset
+kernel/call_print_c5024 cint-seed outside_subset
+kernel/call_recursive_c5026 cint-seed outside_subset
+kernel/call_state_c5024 cint-seed outside_subset
+kernel/call_state_array_c5024 cint-seed outside_subset
 kernel/coverage_c5031 cint-seed outside_subset
 kernel/dispatch_number_second cint-seed outside_subset
+kernel/div_floor_zero_i32 cint-seed outside_subset
+kernel/div_min_neg_one_i16 cint-seed outside_subset
+kernel/div_min_neg_one_i64 cint-seed outside_subset
 kernel/fuel_before_overflow cint-seed outside_subset
 kernel/fuel_entry_charge cint-seed outside_subset
 kernel/fuel_in_body_located cint-seed outside_subset
@@ -800,8 +821,22 @@ kernel/inout_copy_in_copy_out cint-seed outside_subset
 kernel/lane_q_half_sweep cint-seed outside_subset
 kernel/lane_q_i16_halving cint-seed outside_subset
 kernel/min_no_contributions cint-seed outside_subset
+kernel/neg_min_i64 cint-seed outside_subset
+kernel/ops_sweep_i16 cint-seed outside_subset
+kernel/ops_sweep_i32 cint-seed outside_subset
+kernel/ops_sweep_i64 cint-seed outside_subset
+kernel/ops_sweep_i8 cint-seed outside_subset
+kernel/ops_sweep_u16 cint-seed outside_subset
+kernel/ops_sweep_u32 cint-seed outside_subset
+kernel/ops_sweep_u64 cint-seed outside_subset
+kernel/ops_sweep_u8 cint-seed outside_subset
+kernel/private_array_index_fault cint-seed outside_subset
+kernel/private_array_param_item cint-seed outside_subset
+kernel/private_array_scratch cint-seed outside_subset
 kernel/scale_over_2d cint-seed outside_subset
 kernel/shape_two_pass cint-seed outside_subset
+kernel/shift_count_negative_i8 cint-seed outside_subset
+kernel/shl_overflow_u32 cint-seed outside_subset
 kernel/sum_bound_plain_add cint-seed outside_subset
 kernel/total_checked_fold cint-seed outside_subset
 kernel/total_empty cint-seed outside_subset
@@ -1182,6 +1217,12 @@ tables/sub_wrap_u512 cint-seed outside_subset
 tables/sub_wrap_u8 cint-seed compared
 ternary/assert_t1 cint-seed outside_subset
 ternary/assert_t27 cint-seed outside_subset
+ternary/packed/arena4 cint-seed outside_subset
+ternary/packed/arena5 cint-seed outside_subset
+ternary/packed/rows cint-seed outside_subset
+ternary/packed/shape4 cint-seed outside_subset
+ternary/packed/shape5 cint-seed outside_subset
+ternary/packed/tails cint-seed outside_subset
 ternary/planes_add27 cint-seed outside_subset
 ternary/planes_adders cint-seed outside_subset
 ternary/planes_digits cint-seed outside_subset

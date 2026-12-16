@@ -1,0 +1,41 @@
+// case: ternary/packed/tails
+// clause: SPEC-05 TR-VIEW-3, TR-DOT-1, TR-DOT-2, TR-DOT-5
+// subset: cint-core-1 (private packed arrays and dynamic views)
+// entry: run; args: none
+// spec outcome: prints 0, no faults
+
+I32 dot4(in PT4[_] w, in I8[_] x) {
+    return tdot(I32, w, x);
+}
+
+I32 dot5(in PT5[_] w, in I8[_] x) {
+    return tdot(I32, w, x);
+}
+
+export void run() {
+    PT4[72] a;
+    PT5[73] b;
+    I8[71] x;
+    I32 want = 0;
+    I64 errors = 0;
+    // Keep +1 and 127 in every position past each window, including
+    // live trits in the last byte. No two origins have the same offset.
+    for i in 0..68 {
+        a[4 + i] = 1;
+        b[5 + i] = 1;
+        x[3 + i] = 127;
+    }
+    for n in 0..64 {
+        I32 p = dot4(a[4..4 + n], x[3..3 + n]);
+        I32 q = dot5(b[5..5 + n], x[3..3 + n]);
+        if (p != want || q != want) { errors += 1; }
+        // Extend the next window and its independent unpacked sum.
+        I32 w = ((n * 7 + n / 5) % 3 - 1) as I32;
+        I32 v = ((n * 59) % 256 - 128) as I32;
+        a[4 + n] = w as T1;
+        b[5 + n] = w as T1;
+        x[3 + n] = v as I8;
+        want += w * v;
+    }
+    "{errors}\n";
+}

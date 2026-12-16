@@ -1,0 +1,17 @@
+// case: kernel/shl_overflow_u32
+// clause: SPEC-01 4.6 (a checked `<<` of U32 whose exact product leaves U32 faults); SPEC-09 BACK-05 (OQ-501)
+// subset: cint-core-1 (kernel)
+// entry: run; args: none
+// spec outcome: fault E_OVERFLOW at work-item 2
+
+kernel up[n](in U32[n] a, in U8[n] k, out I64[n] r) over [i: n] {
+    r[i] = (a[i] << k[i]) as I64;
+}
+
+export I64 run() {
+    U32[4] a = [1, 3, 3, 4294967295];
+    U8[4] k = [31, 30, 31, 1];
+    I64[4] r;
+    up(a, k, r);
+    return r[0];
+}

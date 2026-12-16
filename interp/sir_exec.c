@@ -53,7 +53,8 @@
  * array, a struct or a scalar has rank 1, origin 0 and stride 1. span counts the elements
  * from base its storage holds, so that no access leaves it. held is 1 plus the scratch mark
  * at which run-time storage was allocated for it (view.alloc, dispatch.stage), else 0, so
- * that a frame.release unbinds every place whose storage it gives back. */
+ * that a frame.release unbinds every place whose storage it gives back. PT4 and PT5 keep
+ * origin, shape, stride and span in trits and pack the bytes at base (SPEC-05 TR-PK-2). */
 typedef struct ex_ref {
     uint64_t *base;
     int64_t origin, rank, shape[4], stride[4];
@@ -172,6 +173,7 @@ typedef struct ex_frame {
     cint_site ks;
     uint32_t kw, kph;
     int64_t kd, kwi, kst, kn, kc;
+    int64_t *ksp;      /* the step ordinal this frame counts: a kernel's kst, a kernel copy's caller's */
     ex_acc *acc;
     uint64_t *h;       /* a handle temporary's four cells, by its number (box 12; si_func.handles) */
     uint64_t *w;       /* the wide temporaries' limbs (box 15), temporary k's from wat[k] */
@@ -235,6 +237,10 @@ static uint32_t print_tag(int sc)
  * in buf (box 15). */
 static const char *check_name(char *buf, const char *const *pre, int sc)
 {
+    if (sc_is_pt(sc)) {
+        snprintf(buf, 32, "%.14spt%u", pre[SC_BOOL], sc_group(sc));
+        return buf;
+    }
     if (sc_is_t(sc)) {   /* T1 and T27 (unit TS) */
         snprintf(buf, 32, "%.14s%s", pre[SC_BOOL], sc == SC_T1 ? "t1" : "t27");
         return buf;
@@ -1250,6 +1256,7 @@ static int call(cint_sir_image *x, cint_ctx *ctx, ex_frame *fr, const si_node *n
         }
         if (p < 3u && cm->params[cf->param + p].ty.kind == TK_SCALAR) args[p] = *cfr->par[p].base;
     }
+    cfr->ksp = fr->ksp;   /* a kernel copy counts its caller's work-item's steps (OQ-502) */
     uint64_t wr[16];   /* a wide result the call discards */
     uint64_t step = x->step++, *res = cf->result.kind == TK_STRUCT ? place(x, fr, o).base   /* `into` */
                                      : cf->result.kind == TK_HANDLE ? fr->h + HCELLS * (uint32_t)n->dst
@@ -1381,6 +1388,10 @@ static int view_op(cint_sir_image *x, cint_ctx *ctx, ex_frame *fr, const si_node
         st = cint_rt_slice(ctx, s, check_name(qb, SLICE, n->t1), a->rank > 1 ? d : -1, a->shape[d], a->stride[d], cint_rt_sext(v[0], 64u),
                            cint_rt_sext(v[1], 64u), o[4].value, (uint32_t)(fl / 64), &a->origin, &a->shape[d],
                            &a->stride[d]);
+        if (st && sc_is_pt(n->t1)) {
+            cint_vdesc packed = vdesc(a, 1u);
+            st = cint_pt_view(ctx, s, sc_group(n->t1), &packed);
+        }
         break;
     }
     case OP_VEND: {   /* the picked dimensions leave the view; the rest move down in order */
@@ -1455,15 +1466,20 @@ static int view_op(cint_sir_image *x, cint_ctx *ctx, ex_frame *fr, const si_node
     case OP_REDUCE: {
         /* each element is the low bytes of its cell (IM-146), so offsets count in cells; a wide one
          * is its limbs, so they count in elements (box 15) */
-        int eq = n->sub == REDUCE_EQUAL, dot = n->sub == CINT_REDUCE_DOT || eq, wide = is_wide(n->t1) || is_wide(n->t2);
-        uint64_t q = is_wide(n->t1) ? 1u : n->t1 == SC_BOOL ? 8u : 64u / width(n->t1);
+        int eq = n->sub == REDUCE_EQUAL, packed = n->sub == REDUCE_TDOT;
+        int dot = n->sub == CINT_REDUCE_DOT || eq || packed, wide = is_wide(n->t1) || is_wide(n->t2);
+        uint64_t q = packed || is_wide(n->t1) ? 1u : n->t1 == SC_BOOL ? 8u : 64u / width(n->t1);
         uint64_t init = n->form && !is_wide(n->t1) ? vget(fr, o + 1 + dot) : 0u;
         cint_vdesc xv = vdesc(a, q), yv;
         b = dot ? place(x, fr, o + 1) : *a;
-        yv = vdesc(&b, q);
+        yv = vdesc(&b, packed ? sizeof(uint64_t) : q);
         if (!inside(a) || !inside(&b))
             return cint_index_check(ctx, s, ICHECK[0], a->origin, a->span);
-        if (eq) {   /* equal (ruling OQ-307 A): a Bool */
+        if (packed) {   /* tdot: packed trit offsets in xv, the low I8 byte of each cell in yv */
+            int32_t total = 0;
+            st = cint_tdot_i32(ctx, s, sc_group(n->t1), &xv, &yv, &total);
+            r = EX_OUT_S(total);
+        } else if (eq) {   /* equal (ruling OQ-307 A): a Bool */
             bool same = false;
             st = cint_rt_equal(ctx, s, tag_of(n->t1), &xv, &yv, &same);
             r = same;
@@ -1516,7 +1532,8 @@ static int view_op(cint_sir_image *x, cint_ctx *ctx, ex_frame *fr, const si_node
             a->stride[g] = e;
             e = cint_rt_mul_ovf_i64_p(e, a->shape[g], &e) ? INT64_MAX : e;
         }
-        st = cint_rt_scratch(ctx, s, e, (size_t)n->value * sizeof(uint64_t), &p);
+        st = sc_is_pt(n->t1) ? cint_rt_scratch_pt(ctx, s, e, sc_group(n->t1), &p)
+                              : cint_rt_scratch(ctx, s, e, (size_t)n->value * sizeof(uint64_t), &p);
         a->base = st ? p : a->base;
         a->span = st ? e : 0;
         a->held = st ? at + 1 : a->held;
@@ -1793,6 +1810,7 @@ static int kernel_op(cint_sir_image *x, cint_ctx *ctx, ex_frame *fr, const si_no
         int64_t d = o[1].value, kr = cint_rt_sext(vget(fr, o), 64u), far = kr < 0 || kr >= fr->kn;
         fr->kwi = fr->kc;   /* the item's ordinal, which a fault of an item not run reports */
         fr->kst = 0;
+        fr->ksp = &fr->kst;
         if (far || fr->kc >= fr->kn) {   /* an item outside 0 to N - 1, or past the N charged: only an edited text */
             st = cint_index_check(ctx, s, ICHECK[SC_I64], far ? kr : fr->kc, fr->kn) ? 1 : 0;
             break;
@@ -1810,8 +1828,8 @@ static int kernel_op(cint_sir_image *x, cint_ctx *ctx, ex_frame *fr, const si_no
         }
         break;
     }
-    case OP_KSTEP:
-        fr->kst += 1;
+    case OP_KSTEP:   /* a step before any item, which only an edited text reaches, counts in kst */
+        *(fr->ksp != NULL ? fr->ksp : &fr->kst) += 1;
         break;
     case OP_KRED:   /* contribution v (back_c.ci, c_kred) */
         v = is_wide(n->t1) ? 0u : vget(fr, o + 1);
@@ -2319,7 +2337,14 @@ static int run_body(cint_sir_image *x, cint_ctx *ctx, ex_frame *fr, uint64_t *re
             if ((!n->view && (i < 0 || i >= a.shape[0])) || k < 0 || k >= a.span) {   /* not checked first */
                 return unchecked(ctx, m, fr->mi, n, n->view ? k : i, n->view ? a.span : a.shape[0]);
             }
-            if (is_wide(n->t2)) {   /* a wide element's limbs (box 15) */
+            if (sc_is_pt(n->t2)) {
+                unsigned group = sc_group(n->t2);
+                if (n->op == OP_ILOAD) {
+                    fr->t[n->dst] = EX_OUT_S(cint_pt_get(a.base, group, k));
+                } else {
+                    cint_pt_set(a.base, group, k, (int8_t)cint_rt_sext(vget(fr, o + 2), 8u));
+                }
+            } else if (is_wide(n->t2)) {   /* a wide element's limbs (box 15) */
                 uint32_t q = limbs(n->t2);
                 uint64_t *e = a.base + k * q, *w = n->op == OP_ILOAD ? fr->w + fr->wat[n->dst] : wget(fr, o + 2);
                 memmove(n->op == OP_ILOAD ? w : e, n->op == OP_ILOAD ? e : w, q * sizeof(uint64_t));
@@ -2830,7 +2855,8 @@ static void fast_form(const si_module *m, const si_func *f, const ex_fn *e, cons
         break;
     case OP_ILOAD:
     case OP_ISTORE:   /* an element of a local array */
-        if (own == EX_UNSET || n->view || is_wide(n->t2) || v1 == EX_UNSET || (n->op == OP_ISTORE && c->src == EX_UNSET))
+        if (own == EX_UNSET || n->view || is_wide(n->t2) || sc_is_pt(n->t2) ||
+            v1 == EX_UNSET || (n->op == OP_ISTORE && c->src == EX_UNSET))
             break;
         c->code = n->op == OP_ILOAD ? EXF_ILOAD : EXF_ISTORE;
         c->a = own;
@@ -2876,7 +2902,14 @@ static int prepare_body(cint_sir_image *x, uint32_t mi, uint32_t fi, size_t *byt
             sk = o[n->nopd].index;   /* the `into` slot, after the operands a call counts */
             need = x->p->mods[cf->result.smod].structs[cf->result.sidx].cells;
         }
-        if (n->op == OP_LOCAL) e->ext[sk] = n->ty.kind == TK_ARRAY ? n->ty.extent : 1;
+        if (n->op == OP_LOCAL) {
+            e->ext[sk] = n->ty.kind == TK_ARRAY ? n->ty.extent : 1;
+            if (sc_is_pt(n->ty.scalar)) {
+                /* OP_LOCAL zeros this many whole cells on every visit. */
+                int64_t bytes = cint_pt_bytes(e->ext[sk], sc_group(n->ty.scalar));
+                need = n->value = (bytes + 7) / 8;
+            }
+        }
         /* a kernel's scalars without a local line (sir_read.c, kernel_body): N, its extents, its
          * counter and its `over` variables, a cell each */
         int hidden = f->kind == FN_KERNEL && (n->op == OP_LOAD_LOCAL || n->op == OP_STORE_LOCAL || n->op == OP_KFUEL ||

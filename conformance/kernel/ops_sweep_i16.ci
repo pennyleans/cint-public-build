@@ -1,0 +1,103 @@
+// case: kernel/ops_sweep_i16
+// clause: SPEC-01 4.1, 4.4, 4.6 (sat, wrap, floor `/` and `%`, shifts, bit operators and unary `-` of I16 in a work-item body); SPEC-09 BACK-05 (OQ-501)
+// subset: cint-core-1 (kernel)
+// entry: run; args: none
+// spec outcome: value I64 0; every operator over the 8 by 8 pairs of the type's boundary values, widened to I64 and printed (kernel outputs of 8 and 16 bits wait on CR-11), the same bits on every backend (OQ-501)
+
+kernel pairs[n](in I16[n] a, in I16[n] dd, in I16[n] dr, in I64[n] c,
+        out I64[n, n] adds, out I64[n, n] subs, out I64[n, n] muls, out I64[n, n] addw,
+        out I64[n, n] subw, out I64[n, n] mulw, out I64[n, n] andr, out I64[n, n] orr,
+        out I64[n, n] xorr, out I64[n, n] quot, out I64[n, n] modr, out I64[n, n] shr,
+        out I64[n, n] shlw, out I64[n, n] shlc) over [i: n, j: n] {
+    adds[i, j] = (a[i] +| a[j]) as I64;
+    subs[i, j] = (a[i] -| a[j]) as I64;
+    muls[i, j] = (a[i] *| a[j]) as I64;
+    addw[i, j] = (a[i] +% a[j]) as I64;
+    subw[i, j] = (a[i] -% a[j]) as I64;
+    mulw[i, j] = (a[i] *% a[j]) as I64;
+    andr[i, j] = (a[i] & a[j]) as I64;
+    orr[i, j] = (a[i] | a[j]) as I64;
+    xorr[i, j] = (a[i] ^ a[j]) as I64;
+    quot[i, j] = (a[i] / dd[j]) as I64;
+    modr[i, j] = (a[i] % dr[j]) as I64;
+    shr[i, j] = (a[i] >> c[j]) as I64;
+    shlw[i, j] = (a[i] <<% c[j]) as I64;
+    shlc[i, j] = ((a[i] & 7) << (c[j] % 13)) as I64;
+}
+
+kernel unary[n](in I16[n] a, out I64[n] nots, out I64[n] negw, out I64[n] negc) over [i: n] {
+    nots[i] = (~a[i]) as I64;
+    negw[i] = (0 -% a[i]) as I64;
+    I16 m = 0;
+    if (a[i] != I16.min) {
+        m = -a[i];
+    }
+    negc[i] = m as I64;
+}
+
+void show[n](in I64[n, n] r) {
+    for i in 0..n {
+        for j in 0..n {
+            " {r[i, j]}";
+        }
+    }
+    "\n";
+}
+
+export I64 run() {
+    I16[8] a = [-32768, -32767, -2, -1, 0, 1, 7, 32767];
+    I16[8] dd = [-32768, -3, -2, 1, 2, 3, 7, 32767];
+    I16[8] dr = [-32768, -3, -1, 1, 2, 5, 7, 32767];
+    I64[8] c = [0, 1, 2, 3, 7, 8, 14, 15];
+    I64[8, 8] adds;
+    I64[8, 8] subs;
+    I64[8, 8] muls;
+    I64[8, 8] addw;
+    I64[8, 8] subw;
+    I64[8, 8] mulw;
+    I64[8, 8] andr;
+    I64[8, 8] orr;
+    I64[8, 8] xorr;
+    I64[8, 8] quot;
+    I64[8, 8] modr;
+    I64[8, 8] shr;
+    I64[8, 8] shlw;
+    I64[8, 8] shlc;
+    pairs(a, dd, dr, c, adds, subs, muls, addw, subw, mulw, andr, orr, xorr, quot, modr, shr, shlw, shlc);
+    "adds";
+    show(adds);
+    "subs";
+    show(subs);
+    "muls";
+    show(muls);
+    "addw";
+    show(addw);
+    "subw";
+    show(subw);
+    "mulw";
+    show(mulw);
+    "andr";
+    show(andr);
+    "orr";
+    show(orr);
+    "xorr";
+    show(xorr);
+    "quot";
+    show(quot);
+    "modr";
+    show(modr);
+    "shr";
+    show(shr);
+    "shlw";
+    show(shlw);
+    "shlc";
+    show(shlc);
+    I64[8] nots;
+    I64[8] negw;
+    I64[8] negc;
+    unary(a, nots, negw, negc);
+    for i in 0..8 {
+        "{nots[i]} {negw[i]} {negc[i]}\n";
+    }
+    return 0;
+}

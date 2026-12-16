@@ -1,0 +1,18 @@
+// case: kernel/div_min_neg_one_i16
+// clause: SPEC-01 4.4 (the quotient I16.min / -1 lies outside I16 and faults; the remainder is 0); SPEC-09 BACK-05 (OQ-501)
+// subset: cint-core-1 (kernel)
+// entry: run; args: none
+// spec outcome: fault at work-item 1, whose quotient is 32768
+
+kernel quot[n](in I16[n] a, in I16[n] b, out I64[n] q) over [i: n] {
+    I16 r = a[i] % b[i];
+    q[i] = (a[i] / b[i]) as I64 + (r as I64);
+}
+
+export I64 run() {
+    I16[3] a = [-32767, -32768, 9];
+    I16[3] b = [-1, -1, -1];
+    I64[3] q;
+    quot(a, b, q);
+    return q[0];
+}

@@ -1,0 +1,31 @@
+// Private arrays in a work-item body (OQ-501; compiler/tests/ptx_suite.py): `.local` storage
+// of the work-item, zeroed each time its declaration runs, an array literal, a narrow
+// element type, and a private array of rank 2 through its row-major view.
+
+kernel k[n](in I64[n] a, out I64[n] r) over [i: n] {
+    I64[3] t = [a[i], 1, 2];
+    U8[5] bytes;
+    I32[2, 3] m;
+    I64 acc = 0;
+    for j in 0..5 {
+        bytes[j] = (j + 1) as U8;
+    }
+    for p in 0..2 {
+        for q in 0..3 {
+            m[p, q] = (p * 3 + q) as I32;
+        }
+    }
+    for j in 0..3 {
+        I64[2] fresh;
+        fresh[1] = fresh[0] + t[j];
+        acc += fresh[1] + (bytes[j + 2] as I64) + (m[1, j] as I64);
+    }
+    r[i] = acc;
+}
+
+export I64 run() {
+    I64[2] a = [3, 4];
+    I64[2] r;
+    k(a, r);
+    return r[1];
+}

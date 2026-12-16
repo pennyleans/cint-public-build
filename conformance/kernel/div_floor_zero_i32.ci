@@ -1,0 +1,19 @@
+// case: kernel/div_floor_zero_i32
+// clause: SPEC-01 4.4 (floor `/` and `%` of I32, a zero divisor faults); SPEC-01 IM-113; SPEC-09 BACK-05 (OQ-501)
+// subset: cint-core-1 (kernel)
+// entry: run; args: none
+// spec outcome: fault E_DIV_ZERO at work-item 3, the lowest whose divisor is 0; floor results before it
+
+kernel split[n](in I32[n] a, in I32[n] b, out I64[n] q, out I64[n] m) over [i: n] {
+    q[i] = (a[i] / b[i]) as I64;
+    m[i] = (a[i] % b[i]) as I64;
+}
+
+export I64 run() {
+    I32[6] a = [-7, 7, -2147483648, 5, 1, 0];
+    I32[6] b = [2, -2, 2, 0, 3, 0];
+    I64[6] q;
+    I64[6] m;
+    split(a, b, q, m);
+    return q[0];
+}

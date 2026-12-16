@@ -1,0 +1,20 @@
+case kernel/private_array_index_fault
+clause SPEC-02 K-11 (fixed-size private arrays in a kernel body); SPEC-01 IM-113 (the lowest faulting work-item and its step); SPEC-09 BACK-05 (OQ-501)
+format 4
+source reference
+outcome fault
+stdout-bytes 0
+fuel-consumed 7
+fault.code E_BOUNDS
+fault.operation index.checked.i64
+fault.operand I64 4
+fault.exact none
+fault.limit I64 4
+fault.position kernel/private_array_index_fault.ci:9:13
+fault.revision self
+fault.source-map self
+fault.phase work-item
+fault.kernel kernel.private_array_index_fault.pick
+fault.address 0 2 2
+fault.stack-depth 1
+fault.stack kernel/private_array_index_fault.ci:15:5

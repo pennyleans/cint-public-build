@@ -101,8 +101,8 @@ VALUES.update({
                     'export I64 run() { return mid(1); }',
     'export_called': 'export I64 helper(I64 x) { return x / (x - 1); }\nI64 mid(I64 x) { return helper(x); }\n'
                      'export I64 run() { return mid(1); }',
-    # A kernel body makes no call (SPEC-02 K-11), so no lean frame runs under a dispatch position;
-    # a kernel's fault is format 4 (CONF-11 rule 13), which conformance/kernel covers.
+    # A kernel body calls kernel copies only (OQ-502), whose faults are format 4 (CONF-11 rule
+    # 13), which conformance/kernel/call_ covers.
 })
 
 UNWIND = 'cint_rt_lean_unwind(ctx, '

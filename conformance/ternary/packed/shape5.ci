@@ -1,0 +1,16 @@
+// case: ternary/packed/shape5
+// clause: SPEC-05 TR-DOT-2 (TDOT-02)
+// subset: cint-core-1 (private packed arrays and dynamic views)
+// entry: run; args: none
+// spec outcome: fault E_SHAPE, operation tdot.checked.pt5.i8, operands I64 0 and I64 4, exact none, limit I64 5
+
+I32 product(in PT5[_] w, in I8[_] x) {
+    return tdot(I32, w, x);
+}
+
+export void run() {
+    PT5[5] w;
+    I8[4] x;
+    I32 y = product(w, x);
+    "{y}\n";
+}

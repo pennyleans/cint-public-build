@@ -1,0 +1,7 @@
+case kernel/call_state_array_c5024
+clause SPEC-02 K-11; SPEC-04 LS-250 (a call that reaches a function copying a module-level array); OQ-502
+format 2
+source compile-error
+outcome compile-error
+diagnostic.code C5024
+diagnostic.position kernel/call_state_array_c5024.ci:15:12

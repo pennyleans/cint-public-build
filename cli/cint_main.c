@@ -2,9 +2,9 @@
  * (task 2.15), `cint emit-c` (task 2.12a), and `cint <name>`, which runs `cint-<name>` from this
  * executable's directory (SPEC-06 3.1, BX13-15; handoff below).
  *
- *   cint run [--json] [--receipt PATH | --width-report PATH] [--rebuild] [--root DIR] [--stdlib DIR] [--toolchain FILE] [--cache DIR] [--grant LINE]... FILE.ci
- *   cint build [--json] [--receipt PATH | --width-report] [--root DIR] [--out DIR] [--lib | --app] [--stdlib DIR] [--toolchain FILE] [--cache DIR] [--frame-arena N] [FILE.ci | DIR]
- *   cint test [--json] [--receipt PATH] [--root DIR] [--stdlib DIR] [--toolchain FILE] [--cache DIR] [--grant LINE]... [FILE.ci | DIR]
+ *   cint run [--json] [--receipt PATH | --width-report PATH] [--rebuild] [--root DIR] [--stdlib DIR] [--toolchain FILE] [--simd BODY] [--cache DIR] [--grant LINE]... FILE.ci
+ *   cint build [--json] [--receipt PATH | --width-report] [--root DIR] [--out DIR] [--lib | --app] [--stdlib DIR] [--toolchain FILE] [--simd BODY] [--cache DIR] [--frame-arena N] [FILE.ci | DIR]
+ *   cint test [--json] [--receipt PATH] [--root DIR] [--stdlib DIR] [--toolchain FILE] [--simd BODY] [--cache DIR] [--grant LINE]... [FILE.ci | DIR]
  *
  * Each reads FILE.ci through the bridge reader (rt/cint_bridge.h; the identity comes from the
  * reading handle) and, breadth first, every module its imports name (SPEC-06 3.3): an import
@@ -135,12 +135,13 @@ static void free_diag_paths(void)
 }
 
 static const char USAGE[] =
-    "usage: cint [--json] run [--receipt PATH | --width-report PATH] [--rebuild] [--root DIR] [--stdlib DIR] [--toolchain FILE] [--cache DIR] [--grant LINE]... [--frame-arena N] FILE.ci [-- ARG...]\n"
-    "       cint [--json] build [--receipt PATH | --width-report] [--root DIR] [--out DIR] [--lib | --app] [--stdlib DIR] [--toolchain FILE] [--cache DIR] [--frame-arena N] [FILE.ci | DIR]\n"
-    "       cint [--json] test [--receipt PATH] [--root DIR] [--stdlib DIR] [--toolchain FILE] [--cache DIR] [--grant LINE]... [FILE.ci | DIR]\n"
+    "usage: cint [--json] run [--receipt PATH | --width-report PATH] [--rebuild] [--root DIR] [--stdlib DIR] [--toolchain FILE] [--simd BODY] [--cache DIR] [--grant LINE]... [--frame-arena N] FILE.ci [-- ARG...]\n"
+    "       cint [--json] build [--receipt PATH | --width-report] [--root DIR] [--out DIR] [--lib | --app] [--stdlib DIR] [--toolchain FILE] [--simd BODY] [--cache DIR] [--frame-arena N] [FILE.ci | DIR]\n"
+    "       cint [--json] test [--receipt PATH] [--root DIR] [--stdlib DIR] [--toolchain FILE] [--simd BODY] [--cache DIR] [--grant LINE]... [FILE.ci | DIR]\n"
     "       cint [--json] emit-c|emit-qbe --root DIR --out DIR [--stdlib DIR] [--toolchain FILE] [--backend cpu-c17-spec] MODULE.ci...\n"
     "       cint [--json] NAME [ARG...]: runs cint-NAME from cint's directory, as cint debug or cint workbench\n"
-    "       cint [--json] --version | --help\n";
+    "       cint [--json] --version | --help\n"
+    "--simd requires the body selected by tools/cint_bootstrap.py --simd BODY.\n";
 
 static int usage(const char *why)
 {
@@ -1194,7 +1195,12 @@ static int ready(void)
     memset(&cfg, 0, sizeof cfg);
     cfg.size = (uint32_t)sizeof cfg;
     cfg.program = cm_4_main.program;
-    if (cint_ctx_create(&cfg, &g.ctx) != CINT_OK) {
+    int st = simd_require_runtime();
+    if (st != 0) return st;
+    cint_status created = cint_ctx_create(&cfg, &g.ctx);
+    if (created == CINT_REFUSED && g.tc.simd != NULL)
+        return tool_error(CINT_EXIT_ENVIRONMENT, NULL, 0, NULL, "E_UNSUPPORTED: %s", g.tc.simd);
+    if (created != CINT_OK) {
         return tool_error(CINT_EXIT_ENVIRONMENT, NULL, 0, NULL, "cannot create the compiler's context");
     }
     if (strlen(CINT_COMPILER_SOURCE_IDENTITY) != 64u || digest_file(g.tc.compiler_sources, compiler_hex) != 0 ||
@@ -1217,7 +1223,7 @@ static int ready(void)
 static int compile_c(outcome *oc, const outset *set, const char *driver, const char *bin, const char *log)
 {
     if (qbe_backend()) return compile_qbe(set, bin, oc->exe, log);
-    const char **argv = malloc((g.tc.nflags + set->n + 17u) * sizeof *argv);
+    const char **argv = malloc((g.tc.nflags + set->n + 19u) * sizeof *argv);
     sbuf inc = {0}, stage = {0}, fe = {0}, fo = {0}, install = {0};
     int msvc = strcmp(g.tc.leg, "msvc") == 0, st = 0;
     size_t na = 0u;
@@ -1254,6 +1260,10 @@ static int compile_c(outcome *oc, const outset *set, const char *driver, const c
     }
     if (driver != NULL) argv[na++] = driver;
     argv[na++] = g.tc.runtime_object;
+    if (wl_link()) {
+        if ((argv[na++] = write_wl_link(bin)) == NULL) return tool_error(CINT_EXIT_ENVIRONMENT, NULL, 0, NULL, "cannot write %s/cint-wl.c", bin);
+        argv[na++] = "-lwayland-client";
+    }
     if (msvc) {
         sb_f(&fe, "/Fe%s", oc->exe);
         sb_f(&fo, "/Fo%s" SEP, bin);
@@ -1279,6 +1289,7 @@ static int compile_c(outcome *oc, const outset *set, const char *driver, const c
     }
     oc->t_cc = now_ns() - oc->t_cc;
     if (st != 0) {
+        if (wl_link()) return wl_cc_failed(st, log);
         return tool_error(CINT_EXIT_INTERNAL, g.tc.cc, st, log, "the host C compiler %s rejected the generated source with "
                           "exit status %d; its output is in %s (SPEC-09 EMIT-26)", g.tc.cc, st, log);
     }
@@ -1435,6 +1446,7 @@ static int run(void)
                           "larger than 4 MiB, or a path the bridge reader refuses (SPEC-09 CINTC-12)", g.rel, g.dir);
     }
     if (found < 0) return tool_error(CINT_EXIT_ENVIRONMENT, NULL, 0, NULL, "cannot record the imports of %s (at most 2048 modules)", g.rel);
+    if (wl_link() && (st = wl_require_runtime()) != 0) return st;
     src_hex = g.mods[0].hex;
     sbuf key = {0};
     sb_s(&key, g.rel);
@@ -1685,6 +1697,7 @@ int main(int argc, char **argv)
         const char **slot = strcmp(a, "--receipt") == 0     ? &g.receipt
                             : strcmp(a, "--root") == 0      ? &g.root
                             : strcmp(a, "--toolchain") == 0 ? &g.toolchain
+                            : strcmp(a, "--simd") == 0 && !g.emit ? &g.simd
                             : strcmp(a, "--stdlib") == 0    ? &g.stdlib
                             : strcmp(a, "--cache") == 0     ? &g.cache
                             : strcmp(a, "--out") == 0 && (g.emit || g.mode == MODE_BUILD) ? &g.out
@@ -1734,6 +1747,8 @@ int main(int argc, char **argv)
             g.files[g.nfiles++] = argv[i];
         }
     }
+    if (g.simd != NULL && simd_macro(g.simd) == NULL)
+        return usage("--simd takes portable, sse2, ssse3, avx2, neon or wasm128");
     if (g.file == NULL && (g.mode == MODE_BUILD || g.mode == MODE_TEST)) g.file = ".";
     if (g.file == NULL) return usage("no FILE.ci given");
     if (g.receipt != NULL && g.receipt[0] == '\0' && !g.emit) return usage("--receipt needs a path");

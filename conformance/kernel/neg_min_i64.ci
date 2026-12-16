@@ -1,0 +1,17 @@
+// case: kernel/neg_min_i64
+// clause: SPEC-01 4.1 (checked unary `-` of I64.min faults; `0 -%` wraps it); SPEC-09 BACK-05 (OQ-501)
+// subset: cint-core-1 (kernel)
+// entry: run; args: none
+// spec outcome: fault E_OVERFLOW at work-item 2
+
+kernel flip[n](in I64[n] a, out I64[n] r) over [i: n] {
+    r[i] = (0 -% a[i]) + (-a[i]);
+}
+
+export I64 run() {
+    I64[3] a = [5, -5, 0];
+    a[2] = I64.min;
+    I64[3] r;
+    flip(a, r);
+    return r[0];
+}

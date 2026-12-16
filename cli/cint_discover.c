@@ -207,3 +207,125 @@ int snapshot_inputs(const char *dir, cint_bridge_root **snap)
     }
     return ok && cint_bridge_root_open(dir, snap) && same_inputs(*snap, NULL) ? 0 : -1;
 }
+
+/* Whether this Linux build imports the standard library's `wl` service module (OQ-516 B). */
+int wl_link(void)
+{
+#if defined(__linux__)
+    for (int k = 0; k < g.nmods; k++) {
+        if (g.mods[k].where == 2 && g.mods[k].src != NULL && strcmp(g.mods[k].rel, "wl.ci") == 0) return 1;
+    }
+#endif
+    return 0;
+}
+
+/* --simd asserts the toolchain's selection. Runtime rebuilds (Python and the
+ * workbench) use its flag rows, so the name and exactly one define must agree. */
+const char *simd_macro(const char *body)
+{
+    static const char *const names[][2] = {
+        {"portable", "CINT_SIMD_BODY_PORTABLE"}, {"sse2", "CINT_SIMD_BODY_SSE2"},
+        {"ssse3", "CINT_SIMD_BODY_SSSE3"}, {"avx2", "CINT_SIMD_BODY_AVX2"},
+        {"neon", "CINT_SIMD_BODY_NEON"}, {"wasm128", "CINT_SIMD_BODY_WASM128"}
+    };
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; i++)
+        if (strcmp(body, names[i][0]) == 0) return names[i][1];
+    return NULL;
+}
+
+int simd_require_runtime(void)
+{
+    static const char prefix[] = "cint-simd-body-1:";
+    const char *body = g.tc.simd, *macro = body != NULL ? simd_macro(body) : NULL;
+    const char *path = g.lib ? g.tc.runtime_library_object : g.tc.runtime_object;
+    uint8_t *obj = NULL;
+    size_t len = 0, count = 0;
+    if (g.simd != NULL && (body == NULL || strcmp(body, g.simd) != 0))
+        return tool_error(CINT_EXIT_ENVIRONMENT, NULL, 0, NULL, "--simd %s requires a matching toolchain", g.simd);
+#if defined(CINT_SIMD_BODY_PORTABLE) || defined(CINT_SIMD_BODY_SSE2) || defined(CINT_SIMD_BODY_SSSE3) || \
+    defined(CINT_SIMD_BODY_AVX2) || defined(CINT_SIMD_BODY_NEON) || defined(CINT_SIMD_BODY_WASM128)
+    extern CINT_RT_INTERNAL const char cint_rt_simd_marker[];
+    if (macro == NULL || strcmp(cint_rt_simd_marker + sizeof prefix - 1u, body) != 0) goto mismatch;
+#else
+    if (body != NULL) goto mismatch;
+#endif
+    for (size_t i = 0; i < g.tc.nflags; i++) {
+        const char *f = g.tc.flags[i];
+        if (strstr(f, "CINT_SIMD_BODY_") == NULL) continue;
+        if (macro == NULL || (f[0] != '-' && f[0] != '/') || f[1] != 'D' || strcmp(f + 2, macro) != 0) goto mismatch;
+        macro = NULL;
+    }
+    if (macro != NULL) goto mismatch;
+    if (g.emit || path == NULL) return 0;   /* emit links nothing; run diagnoses a missing --lib object */
+    if (read_file(path, &obj, &len) != 0)
+        return tool_error(CINT_EXIT_ENVIRONMENT, NULL, 0, NULL, "cannot read the runtime object %s", path);
+    for (size_t i = 0; i + sizeof prefix - 1u <= len; i++) {
+        if (obj[i] != 'c' || memcmp(obj + i, prefix, sizeof prefix - 1u) != 0) continue;
+        size_t start = i + sizeof prefix - 1u;
+        if (body == NULL || strlen(body) >= len - start || memcmp(obj + start, body, strlen(body) + 1u) != 0) goto mismatch;
+        count++;
+    }
+    if (count == (size_t)(body != NULL)) { free(obj); return 0; }
+mismatch:
+    free(obj);
+    return tool_error(CINT_EXIT_ENVIRONMENT, NULL, 0, NULL,
+                      "SIMD body mismatch between cint, toolchain and runtime; run tools/cint_bootstrap.py");
+}
+
+/* Refuses a Linux wl/1 build or run when the runtime object was built without <wayland-client.h>. */
+int wl_require_runtime(void)
+{
+    static const char tag[16] = "CINT_WL_READY_1";
+    uint8_t *obj = NULL;
+    size_t n = 0u;
+    int found = 0;
+    if (read_file(g.tc.runtime_object, &obj, &n) != 0) {
+        return tool_error(CINT_EXIT_ENVIRONMENT, NULL, 0, NULL, "cannot read the runtime object %s", g.tc.runtime_object);
+    }
+    for (size_t i = 0u; i + (sizeof tag - 1u) <= n; i++) {
+        if (obj[i] == (uint8_t)'C' && memcmp(obj + i, tag, sizeof tag - 1u) == 0) { found = 1; break; }
+    }
+    free(obj);
+    if (!found) {
+        return tool_error(CINT_EXIT_ENVIRONMENT, NULL, 0, NULL,
+                          "wl/1 requires <wayland-client.h> at runtime build (%s was built without it); "
+                          "install libwayland-dev and rebuild cint", g.tc.runtime_object);
+    }
+    return 0;
+}
+
+/* Strong reference to wl_display_connect (and header check) so `--as-needed` retains `-lwayland-client`. */
+char *write_wl_link(const char *bin)
+{
+    static const char src[] =
+        "#include <wayland-client.h>\n"
+        "#include \"cint_rt.h\"\n"
+        "extern CINT_RT_INTERNAL struct wl_display *(*cg_2_wl_link)(const char *);\n"
+        "CINT_RT_INTERNAL struct wl_display *(*cg_2_wl_link)(const char *) = wl_display_connect;\n";
+    char *path = join(bin, "cint-wl.c");
+    if (path != NULL && !cint_commit_output(path, (const uint8_t *)src, sizeof src - 1u, sizeof src)) {
+        free(path);
+        path = NULL;
+    }
+    return path;
+}
+
+int wl_cc_failed(int st, const char *log)
+{
+    uint8_t *text = NULL;
+    size_t len = 0u;
+    int missing_wl = 0;
+    if (read_file(log, &text, &len) == 0) {
+        for (size_t i = 0u; i + 14u <= len; i++) {
+            if (memcmp(text + i, "wayland-client", 14u) == 0) { missing_wl = 1; break; }
+        }
+        free(text);
+    }
+    if (missing_wl) {
+        return tool_error(CINT_EXIT_ENVIRONMENT, g.tc.cc, st, log,
+                          "cannot build wl/1 program with %s (exit status %d): <wayland-client.h> or "
+                          "libwayland-client is missing; install libwayland-dev (output in %s)", g.tc.cc, st, log);
+    }
+    return tool_error(CINT_EXIT_INTERNAL, g.tc.cc, st, log, "the host C compiler %s rejected the generated source with "
+                      "exit status %d; its output is in %s (SPEC-09 EMIT-26)", g.tc.cc, st, log);
+}

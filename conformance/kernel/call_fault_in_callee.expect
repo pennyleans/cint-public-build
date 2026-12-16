@@ -1,0 +1,22 @@
+case kernel/call_fault_in_callee
+clause SPEC-02 K-11, F-6 (the step ordinal counts the call and the callee's operations); SPEC-01 IM-113; OQ-502, OQ-503
+format 4
+source reference
+outcome fault
+stdout-bytes 0
+fuel-consumed 7
+fault.code E_OVERFLOW
+fault.operation mul.checked.i32
+fault.operand I32 50001
+fault.operand I32 50001
+fault.exact 2500100001
+fault.limit I32 2147483647
+fault.position kernel/call_fault_in_callee.ci:9:14
+fault.revision self
+fault.source-map self
+fault.phase work-item
+fault.kernel kernel.call_fault_in_callee.sq
+fault.address 0 2 4
+fault.stack-depth 2
+fault.stack kernel/call_fault_in_callee.ci:19:5
+fault.stack kernel/call_fault_in_callee.ci:13:12

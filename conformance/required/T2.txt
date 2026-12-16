@@ -314,6 +314,15 @@
 # cross-module calls, frozen from cint_ref: seed outside_subset (C9100), B1 compared. No other
 # row changes.
 # Reference: anchors/abs.checked.i64.001 cint-seed SPEC-09 CONF-14.5; SPEC-09 5.5; no cint-boot-1 operator form; anchor operation abs.checked.i64
+# Amended 2026-12-11 (OQ-501, the widened cuda profile): the 34 rows of the 17 new
+# conformance/kernel/ cases (8 operator sweeps, 3 private array cases, 6 faults), cintc
+# compared and cint-seed outside_subset. No other row changes.
+# Amended 2026-12-11 (OQ-502, calls in kernel bodies as kernel copies): the 18 rows of the 9
+# new conformance/kernel/call_ cases (5 programs, 3 faults inside a callee, 3 compile errors
+# C5024 and C5026), cintc compared and cint-seed outside_subset. No other row changes.
+# Amended 2026-12-15 (cint issue 1101): the 2 rows of the new fixed/dot_module_state (a
+# rounding fixed-point `dot` and `fold_checked` over module-level arrays), cintc compared and
+# cint-seed outside_subset. No other row changes.
 anchors/abs.checked.i64.001 cint-seed not_applicable
 # Reference: anchors/abs.checked.i64.001 cintc SPEC-09 5.5, CONF-14.1; D-15 rows 1/2/3; anchor operation abs.checked.i64
 anchors/abs.checked.i64.001 cintc compared
@@ -2617,6 +2626,14 @@ fixed/div_zero_q16_16 cintc compared
 fixed/div_zero_q96_32 cint-seed outside_subset
 # Reference: fixed/div_zero_q96_32 cintc SPEC-09 CONF-14.1; SPEC-09 5.5; compiler/OPEN.md CINTC-OQ-15; B1 from games wave G2b (OQ-293); frozen from cint_ref, games wave G2a (OQ-292)
 fixed/div_zero_q96_32 cintc compared
+# Reference: fixed/dot_byte_filter cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; measured C9100 at 12:5 (Q1.7); frozen from cint_ref, signed-byte filter
+fixed/dot_byte_filter cint-seed outside_subset
+# Reference: fixed/dot_byte_filter cintc SPEC-09 CONF-14.1; SPEC-09 5.5; SPEC-01 IM-87; frozen from cint_ref, signed-byte filter
+fixed/dot_byte_filter cintc compared
+# Reference: fixed/dot_module_state cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; a fixed-point type is outside cint-boot-1; frozen from cint_ref, cint issue 1101
+fixed/dot_module_state cint-seed outside_subset
+# Reference: fixed/dot_module_state cintc SPEC-09 CONF-14.1; SPEC-09 5.5; SPEC-01 IM-87; SPEC-04 LS-122; frozen from cint_ref, cint issue 1101
+fixed/dot_module_state cintc compared
 # Reference: fixed/dot_one_rounding cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; measured C9100 at 8:5 (a fixed-point type); frozen from cint_ref, box 15 unit 1
 fixed/dot_one_rounding cint-seed outside_subset
 # Reference: fixed/dot_one_rounding cintc SPEC-09 CONF-14.1; SPEC-09 5.5; compiler/OPEN.md CINTC-OQ-15; B1 from box 15 unit 4e (OQ-291); frozen from cint_ref, box 15 unit 1
@@ -2941,6 +2958,46 @@ kernel/body_print_c5020 cintc compared
 kernel/bounds_in_block cint-seed outside_subset
 # Reference: kernel/bounds_in_block cintc SPEC-09 CONF-14.1; OQ-197; compiler/OPEN.md CINTC-OQ-42 (box 09 forms); SPEC-02 K-10, K-10a pattern 2, F-6, X-8
 kernel/bounds_in_block cintc compared
+# Reference: kernel/call_depth_limit cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; C9100 (`kernel` at module level); OQ-502
+kernel/call_depth_limit cint-seed outside_subset
+# Reference: kernel/call_depth_limit cintc SPEC-09 CONF-14.1; SPEC-01 IM-119; SPEC-02 K-11 (OQ-502)
+kernel/call_depth_limit cintc compared
+# Reference: kernel/call_export_helper cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; C9100 (`kernel` at module level); OQ-502
+kernel/call_export_helper cint-seed outside_subset
+# Reference: kernel/call_export_helper cintc SPEC-09 CONF-14.1; SPEC-02 K-11 (OQ-502, OQ-503)
+kernel/call_export_helper cintc compared
+# Reference: kernel/call_fault_in_callee cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; C9100 (`kernel` at module level); OQ-502
+kernel/call_fault_in_callee cint-seed outside_subset
+# Reference: kernel/call_fault_in_callee cintc SPEC-09 CONF-14.1; SPEC-01 IM-113; SPEC-02 K-11 (OQ-502)
+kernel/call_fault_in_callee cintc compared
+# Reference: kernel/call_fuel_in_callee cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; C9100 (`kernel` at module level); OQ-502
+kernel/call_fuel_in_callee cint-seed outside_subset
+# Reference: kernel/call_fuel_in_callee cintc SPEC-09 CONF-14.1; SPEC-02 X-8, K-11 (OQ-502)
+kernel/call_fuel_in_callee cintc compared
+# Reference: kernel/call_helpers cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; C9100 (`kernel` at module level); OQ-502
+kernel/call_helpers cint-seed outside_subset
+# Reference: kernel/call_helpers cintc SPEC-09 CONF-14.1; SPEC-02 K-11 (OQ-502, OQ-503)
+kernel/call_helpers cintc compared
+# Reference: kernel/call_long_helper cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; C9100 (`kernel` at module level); OQ-502
+kernel/call_long_helper cint-seed outside_subset
+# Reference: kernel/call_long_helper cintc SPEC-09 CONF-14.1; SPEC-02 K-11 (OQ-502, OQ-503)
+kernel/call_long_helper cintc compared
+# Reference: kernel/call_print_c5024 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; C9100 (`kernel` at module level); OQ-502
+kernel/call_print_c5024 cint-seed outside_subset
+# Reference: kernel/call_print_c5024 cintc SPEC-09 CONF-14.1; SPEC-02 K-11; SPEC-04 LS-250 (OQ-502)
+kernel/call_print_c5024 cintc compared
+# Reference: kernel/call_recursive_c5026 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; C9100 (`kernel` at module level); OQ-502
+kernel/call_recursive_c5026 cint-seed outside_subset
+# Reference: kernel/call_recursive_c5026 cintc SPEC-09 CONF-14.1; SPEC-02 K-11; SPEC-04 LS-250 (OQ-502)
+kernel/call_recursive_c5026 cintc compared
+# Reference: kernel/call_state_c5024 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; C9100 (`kernel` at module level); OQ-502
+kernel/call_state_c5024 cint-seed outside_subset
+# Reference: kernel/call_state_c5024 cintc SPEC-09 CONF-14.1; SPEC-02 K-11; SPEC-04 LS-250 (OQ-502)
+kernel/call_state_c5024 cintc compared
+# Reference: kernel/call_state_array_c5024 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; C9100 (`kernel` at module level); OQ-502
+kernel/call_state_array_c5024 cint-seed outside_subset
+# Reference: kernel/call_state_array_c5024 cintc SPEC-09 CONF-14.1; SPEC-02 K-11; SPEC-04 LS-250 (OQ-502)
+kernel/call_state_array_c5024 cintc compared
 # Reference: kernel/coverage_c5031 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; measured C9100 at 7:1 (`kernel` at module level); box 09 freeze OQ-197
 kernel/coverage_c5031 cint-seed outside_subset
 # Reference: kernel/coverage_c5031 cintc SPEC-09 CONF-14.1; OQ-197; compiler/OPEN.md CINTC-OQ-42 (box 09 forms); SPEC-02 K-10a
@@ -2949,6 +3006,18 @@ kernel/coverage_c5031 cintc compared
 kernel/dispatch_number_second cint-seed outside_subset
 # Reference: kernel/dispatch_number_second cintc SPEC-09 CONF-14.1; box 09 freeze OQ-197, after B1's box 09 support; SPEC-02 F-1, F-3 (the second dispatch of an entry has number 1)
 kernel/dispatch_number_second cintc compared
+# Reference: kernel/div_floor_zero_i32 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; C9100 (`kernel` at module level); OQ-501
+kernel/div_floor_zero_i32 cint-seed outside_subset
+# Reference: kernel/div_floor_zero_i32 cintc SPEC-09 CONF-14.1; SPEC-01 4.4 (OQ-501)
+kernel/div_floor_zero_i32 cintc compared
+# Reference: kernel/div_min_neg_one_i16 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; C9100 (`kernel` at module level); OQ-501
+kernel/div_min_neg_one_i16 cint-seed outside_subset
+# Reference: kernel/div_min_neg_one_i16 cintc SPEC-09 CONF-14.1; SPEC-01 4.4 (OQ-501)
+kernel/div_min_neg_one_i16 cintc compared
+# Reference: kernel/div_min_neg_one_i64 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; C9100 (`kernel` at module level); OQ-501
+kernel/div_min_neg_one_i64 cint-seed outside_subset
+# Reference: kernel/div_min_neg_one_i64 cintc SPEC-09 CONF-14.1; SPEC-01 4.4 (OQ-501)
+kernel/div_min_neg_one_i64 cintc compared
 # Reference: kernel/fuel_before_overflow cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; measured C9100 at 7:1 (`kernel` at module level); box 11 unit 6
 kernel/fuel_before_overflow cint-seed outside_subset
 # Reference: kernel/fuel_before_overflow cintc SPEC-09 CONF-14.1, BACK-09 (its conformance case); SPEC-02 X-8, F-6a; box 11 unit 6
@@ -3005,6 +3074,54 @@ kernel/lane_q_i16_halving cintc compared
 kernel/min_no_contributions cint-seed outside_subset
 # Reference: kernel/min_no_contributions cintc SPEC-09 CONF-14.1; OQ-197; compiler/OPEN.md CINTC-OQ-42 (box 09 forms); SPEC-02 R-2, R-7 (min with no contributions faults E_SHAPE in the epilogue); O-9
 kernel/min_no_contributions cintc compared
+# Reference: kernel/neg_min_i64 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; C9100 (`kernel` at module level); OQ-501
+kernel/neg_min_i64 cint-seed outside_subset
+# Reference: kernel/neg_min_i64 cintc SPEC-09 CONF-14.1; SPEC-01 4.1 (OQ-501)
+kernel/neg_min_i64 cintc compared
+# Reference: kernel/ops_sweep_i16 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; C9100 (`kernel` at module level); OQ-501
+kernel/ops_sweep_i16 cint-seed outside_subset
+# Reference: kernel/ops_sweep_i16 cintc SPEC-09 CONF-14.1; SPEC-01 4.1, 4.4, 4.6 (OQ-501)
+kernel/ops_sweep_i16 cintc compared
+# Reference: kernel/ops_sweep_i32 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; C9100 (`kernel` at module level); OQ-501
+kernel/ops_sweep_i32 cint-seed outside_subset
+# Reference: kernel/ops_sweep_i32 cintc SPEC-09 CONF-14.1; SPEC-01 4.1, 4.4, 4.6 (OQ-501)
+kernel/ops_sweep_i32 cintc compared
+# Reference: kernel/ops_sweep_i64 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; C9100 (`kernel` at module level); OQ-501
+kernel/ops_sweep_i64 cint-seed outside_subset
+# Reference: kernel/ops_sweep_i64 cintc SPEC-09 CONF-14.1; SPEC-01 4.1, 4.4, 4.6 (OQ-501)
+kernel/ops_sweep_i64 cintc compared
+# Reference: kernel/ops_sweep_i8 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; C9100 (`kernel` at module level); OQ-501
+kernel/ops_sweep_i8 cint-seed outside_subset
+# Reference: kernel/ops_sweep_i8 cintc SPEC-09 CONF-14.1; SPEC-01 4.1, 4.4, 4.6 (OQ-501)
+kernel/ops_sweep_i8 cintc compared
+# Reference: kernel/ops_sweep_u16 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; C9100 (`kernel` at module level); OQ-501
+kernel/ops_sweep_u16 cint-seed outside_subset
+# Reference: kernel/ops_sweep_u16 cintc SPEC-09 CONF-14.1; SPEC-01 4.1, 4.4, 4.6 (OQ-501)
+kernel/ops_sweep_u16 cintc compared
+# Reference: kernel/ops_sweep_u32 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; C9100 (`kernel` at module level); OQ-501
+kernel/ops_sweep_u32 cint-seed outside_subset
+# Reference: kernel/ops_sweep_u32 cintc SPEC-09 CONF-14.1; SPEC-01 4.1, 4.4, 4.6 (OQ-501)
+kernel/ops_sweep_u32 cintc compared
+# Reference: kernel/ops_sweep_u64 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; C9100 (`kernel` at module level); OQ-501
+kernel/ops_sweep_u64 cint-seed outside_subset
+# Reference: kernel/ops_sweep_u64 cintc SPEC-09 CONF-14.1; SPEC-01 4.1, 4.4, 4.6 (OQ-501)
+kernel/ops_sweep_u64 cintc compared
+# Reference: kernel/ops_sweep_u8 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; C9100 (`kernel` at module level); OQ-501
+kernel/ops_sweep_u8 cint-seed outside_subset
+# Reference: kernel/ops_sweep_u8 cintc SPEC-09 CONF-14.1; SPEC-01 4.1, 4.4, 4.6 (OQ-501)
+kernel/ops_sweep_u8 cintc compared
+# Reference: kernel/private_array_index_fault cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; C9100 (`kernel` at module level); OQ-501
+kernel/private_array_index_fault cint-seed outside_subset
+# Reference: kernel/private_array_index_fault cintc SPEC-09 CONF-14.1; SPEC-02 K-11 (private arrays; OQ-501)
+kernel/private_array_index_fault cintc compared
+# Reference: kernel/private_array_param_item cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; C9100 (`kernel` at module level); OQ-501
+kernel/private_array_param_item cint-seed outside_subset
+# Reference: kernel/private_array_param_item cintc SPEC-09 CONF-14.1; SPEC-02 K-11 (private arrays; OQ-501)
+kernel/private_array_param_item cintc compared
+# Reference: kernel/private_array_scratch cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; C9100 (`kernel` at module level); OQ-501
+kernel/private_array_scratch cint-seed outside_subset
+# Reference: kernel/private_array_scratch cintc SPEC-09 CONF-14.1; SPEC-02 K-11 (private arrays; OQ-501)
+kernel/private_array_scratch cintc compared
 # Reference: kernel/scale_over_2d cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; measured C9100 at 7:1 (`kernel` at module level); box 09 freeze OQ-197
 kernel/scale_over_2d cint-seed outside_subset
 # Reference: kernel/scale_over_2d cintc SPEC-09 CONF-14.1; OQ-197; compiler/OPEN.md CINTC-OQ-42 (box 09 forms); SPEC-02 K-1, K-8, K-9
@@ -3013,6 +3130,14 @@ kernel/scale_over_2d cintc compared
 kernel/shape_two_pass cint-seed outside_subset
 # Reference: kernel/shape_two_pass cintc SPEC-09 CONF-14.1; OQ-197; compiler/OPEN.md CINTC-OQ-42 (box 09 forms); SPEC-02 K-6
 kernel/shape_two_pass cintc compared
+# Reference: kernel/shift_count_negative_i8 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; C9100 (`kernel` at module level); OQ-501
+kernel/shift_count_negative_i8 cint-seed outside_subset
+# Reference: kernel/shift_count_negative_i8 cintc SPEC-09 CONF-14.1; SPEC-01 4.6 (OQ-501)
+kernel/shift_count_negative_i8 cintc compared
+# Reference: kernel/shl_overflow_u32 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; C9100 (`kernel` at module level); OQ-501
+kernel/shl_overflow_u32 cint-seed outside_subset
+# Reference: kernel/shl_overflow_u32 cintc SPEC-09 CONF-14.1; SPEC-01 4.6 (OQ-501)
+kernel/shl_overflow_u32 cintc compared
 # Reference: kernel/sum_bound_plain_add cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; C9100 (`kernel` at module level); issue 541
 kernel/sum_bound_plain_add cint-seed outside_subset
 # Reference: kernel/sum_bound_plain_add cintc SPEC-09 CONF-14.1; SPEC-01 IM-77; issue 541 (the bounded sum's plain add and the checked add with its spill)
@@ -4473,6 +4598,30 @@ ternary/assert_t1 cintc compared
 ternary/assert_t27 cint-seed outside_subset
 # Reference: ternary/assert_t27 cintc SPEC-09 CONF-14.1; SPEC-04 LS-191; SPEC-01 IM-134; unit TS card TS-5 (OQ-471, OQ-488 A): frozen from cint_ref
 ternary/assert_t27 cintc compared
+# Reference: ternary/packed/arena4 cint-seed SPEC-09 CONF-14.4; SEED-14; packed arrays are outside cint-boot-1
+ternary/packed/arena4 cint-seed outside_subset
+# Reference: ternary/packed/arena4 cintc SPEC-09 CONF-14.1; SPEC-05 TR-PK-5, SPEC-04 LS-110; frozen from cint_ref
+ternary/packed/arena4 cintc compared
+# Reference: ternary/packed/arena5 cint-seed SPEC-09 CONF-14.4; SEED-14; packed arrays are outside cint-boot-1
+ternary/packed/arena5 cint-seed outside_subset
+# Reference: ternary/packed/arena5 cintc SPEC-09 CONF-14.1; SPEC-05 TR-PK-5, SPEC-04 LS-110; frozen from cint_ref
+ternary/packed/arena5 cintc compared
+# Reference: ternary/packed/rows cint-seed SPEC-09 CONF-14.4; SEED-14; packed arrays are outside cint-boot-1
+ternary/packed/rows cint-seed outside_subset
+# Reference: ternary/packed/rows cintc SPEC-09 CONF-14.1; SPEC-05 TR-VIEW-3, TR-DOT-1, TR-DOT-2; frozen from cint_ref
+ternary/packed/rows cintc compared
+# Reference: ternary/packed/shape4 cint-seed SPEC-09 CONF-14.4; SEED-14; packed arrays are outside cint-boot-1
+ternary/packed/shape4 cint-seed outside_subset
+# Reference: ternary/packed/shape4 cintc SPEC-09 CONF-14.1; SPEC-05 TR-VIEW-3, TR-DOT-1, TR-DOT-2; frozen from cint_ref
+ternary/packed/shape4 cintc compared
+# Reference: ternary/packed/shape5 cint-seed SPEC-09 CONF-14.4; SEED-14; packed arrays are outside cint-boot-1
+ternary/packed/shape5 cint-seed outside_subset
+# Reference: ternary/packed/shape5 cintc SPEC-09 CONF-14.1; SPEC-05 TR-VIEW-3, TR-DOT-1, TR-DOT-2; frozen from cint_ref
+ternary/packed/shape5 cintc compared
+# Reference: ternary/packed/tails cint-seed SPEC-09 CONF-14.4; SEED-14; packed arrays are outside cint-boot-1
+ternary/packed/tails cint-seed outside_subset
+# Reference: ternary/packed/tails cintc SPEC-09 CONF-14.1; SPEC-05 TR-VIEW-3, TR-DOT-1, TR-DOT-2; frozen from cint_ref
+ternary/packed/tails cintc compared
 # Reference: ternary/planes_add27 cint-seed SPEC-09 CONF-14.4; SEED-14; t27 set 1: print statements, outside cint-boot-1
 ternary/planes_add27 cint-seed outside_subset
 # Reference: ternary/planes_add27 cintc SPEC-09 CONF-14.1; SPEC-05 TR-T27-1, TR-T27-2, section 10; t27 set 1 (TT-01)

@@ -1,8 +1,9 @@
-// The refusal of a local array in a work-item body by compiler/back_ptx.ci (box 11 unit 3;
-// compiler/tests/ptx_suite.py).
+// The refusal of a whole-array copy into a private array in a work-item body by
+// compiler/back_ptx.ci (box 11 unit 3; OQ-501; compiler/tests/ptx_suite.py).
 
 kernel k[n](in I64[n] a, out I64[n] r) over [i: n] {
-    I64[2] t = [a[i], 1];
+    I64[2] s = [a[i], 1];
+    I64[2] t = s;
     r[i] = t[0] + t[1];
 }
 

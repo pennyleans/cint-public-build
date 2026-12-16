@@ -145,6 +145,37 @@ class Bootstrap(unittest.TestCase):
             with self.subTest(digest=digest), self.assertRaises(ValueError):
                 boot.cli_compile_flags([], "gcc", digest)
 
+    def test_simd_selection_is_explicit_and_local_to_the_build(self):
+        for leg, prefix in (("gcc", "-D"), ("clang", "-D"), ("apple-clang", "-D"), ("msvc", "/D")):
+            self.assertEqual(boot.cc.simd_flags(leg, None), [])
+            for body in ("portable", "sse2", "ssse3", "avx2", "neon", "wasm128"):
+                with self.subTest(leg=leg, body=body):
+                    self.assertEqual(boot.cc.simd_flags(leg, body), [prefix + "CINT_SIMD_BODY_" + body.upper()])
+        for body in ("", "native", "avx2 -mavx2"):
+            with self.assertRaises(ValueError):
+                boot.cc.simd_flags("gcc", body)
+        with mock.patch.object(sys, "stderr"), self.assertRaises(SystemExit) as error:
+            boot.main(["--leg", "gcc", "--simd", "sse2", "--simd", "avx2"])
+        self.assertEqual(error.exception.code, 2)
+
+    def test_simd_runtime_marker_binds_the_requested_body(self):
+        with tempfile.TemporaryDirectory() as temp:
+            obj = pathlib.Path(temp) / "runtime.o"
+            marker = b"cint-simd-body-1:avx2\0"
+            obj.write_bytes(b"object")
+            boot.cc.verify_simd_object(obj, None)
+            with self.assertRaises(ValueError):
+                boot.cc.verify_simd_object(obj, "avx2")
+            obj.write_bytes(b"object" + marker)
+            boot.cc.verify_simd_object(obj, "avx2")
+            for body in (None, "sse2", "portable"):
+                with self.assertRaises(ValueError):
+                    boot.cc.verify_simd_object(obj, body)
+            for malformed in (marker + marker, marker[:-1], marker[:-1] + b"x\0"):
+                obj.write_bytes(malformed)
+                with self.assertRaises(ValueError):
+                    boot.cc.verify_simd_object(obj, "avx2")
+
     def test_release_flags_raise_optimization_and_helpers_only(self):
         gnu = boot.cc.GNU_WARNINGS + ["-O0", "-DCINT_RT_HELPERS_PORTABLE", "-fPIC"]
         msvc = boot.cc.MSVC_WARNINGS + ["/Od", "/DCINT_RT_HELPERS_PORTABLE"]

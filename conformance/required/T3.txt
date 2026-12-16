@@ -165,6 +165,23 @@
 # (B1 of compiler source identity ea917679; gcc -O0, portable helpers), on cpu-c17 and on
 # gpu-cuda with the stand-in: 39 records compared on each, none disagreeing. No other row
 # changes.
+# Amended 2026-12-11 (OQ-501, the widened cuda profile, a rows change OQ-220 A provided for):
+# back_ptx writes `/`, `%`, the shifts, the saturating forms, the bit operators, unary `-`
+# and `~`, and private arrays, so the 8 cintc/gpu-cuda rows of tables/kernel_add_sat_i64,
+# kernel_div_checked_i64, kernel_mul_sat_i64, kernel_rem_checked_i64,
+# kernel_shl_checked_i64, kernel_shl_wrap_i64, kernel_shr_checked_i64 and
+# kernel_sub_sat_i64 move from unsupported BACK-05 to compared, and the 16 new
+# conformance/kernel/ cases add 32 rows, compared on both backends. Measured on Linux with
+# the stand-in driver (B1 of compiler source identity cfe2b2aa; gcc -O0, builtin helpers):
+# --only tables/kernel_ 3,584 records, none disagreeing, none refused; --only kernel/ 48
+# records, none disagreeing. cintc/gpu-cuda: 1128 compared, 10 held, 67 not_applicable,
+# 10 unsupported.
+# Amended 2026-12-11 (OQ-502, calls in kernel bodies as kernel copies): the 9 new
+# conformance/kernel/call_ cases add 18 rows, compared on both backends; back_ptx writes each
+# callee a kernel body reaches as a `.func`. kernel/private_array_param_item (OQ-501, a
+# parameter that only a private array's literal reads) adds 2 more. No other row changes.
+# Amended 2026-12-15 (cint issue 1101): fixed/dot_module_state adds 2 rows, compared on both
+# backends. No other row changes.
 anchors/abs.checked.i64.001 cintc compared
 anchors/abs.checked.i64.001 cintc/gpu-cuda compared
 anchors/abs.checked.i64.002 cintc compared
@@ -1317,6 +1334,10 @@ fixed/div_zero_q16_16 cintc compared
 fixed/div_zero_q16_16 cintc/gpu-cuda compared
 fixed/div_zero_q96_32 cintc compared
 fixed/div_zero_q96_32 cintc/gpu-cuda compared
+fixed/dot_byte_filter cintc compared
+fixed/dot_byte_filter cintc/gpu-cuda compared
+fixed/dot_module_state cintc compared
+fixed/dot_module_state cintc/gpu-cuda compared
 fixed/dot_one_rounding cintc compared
 fixed/dot_one_rounding cintc/gpu-cuda compared
 fixed/dot_one_rounding_q80_48 cintc compared
@@ -1479,10 +1500,36 @@ kernel/body_print_c5020 cintc compared
 kernel/body_print_c5020 cintc/gpu-cuda compared
 kernel/bounds_in_block cintc compared
 kernel/bounds_in_block cintc/gpu-cuda compared
+kernel/call_depth_limit cintc compared
+kernel/call_depth_limit cintc/gpu-cuda compared
+kernel/call_export_helper cintc compared
+kernel/call_export_helper cintc/gpu-cuda compared
+kernel/call_fault_in_callee cintc compared
+kernel/call_fault_in_callee cintc/gpu-cuda compared
+kernel/call_fuel_in_callee cintc compared
+kernel/call_fuel_in_callee cintc/gpu-cuda compared
+kernel/call_helpers cintc compared
+kernel/call_helpers cintc/gpu-cuda compared
+kernel/call_long_helper cintc compared
+kernel/call_long_helper cintc/gpu-cuda compared
+kernel/call_print_c5024 cintc compared
+kernel/call_print_c5024 cintc/gpu-cuda compared
+kernel/call_recursive_c5026 cintc compared
+kernel/call_recursive_c5026 cintc/gpu-cuda compared
+kernel/call_state_c5024 cintc compared
+kernel/call_state_c5024 cintc/gpu-cuda compared
+kernel/call_state_array_c5024 cintc compared
+kernel/call_state_array_c5024 cintc/gpu-cuda compared
 kernel/coverage_c5031 cintc compared
 kernel/coverage_c5031 cintc/gpu-cuda compared
 kernel/dispatch_number_second cintc compared
 kernel/dispatch_number_second cintc/gpu-cuda compared
+kernel/div_floor_zero_i32 cintc compared
+kernel/div_floor_zero_i32 cintc/gpu-cuda compared
+kernel/div_min_neg_one_i16 cintc compared
+kernel/div_min_neg_one_i16 cintc/gpu-cuda compared
+kernel/div_min_neg_one_i64 cintc compared
+kernel/div_min_neg_one_i64 cintc/gpu-cuda compared
 kernel/fuel_before_overflow cintc compared
 kernel/fuel_before_overflow cintc/gpu-cuda compared
 kernel/fuel_entry_charge cintc compared
@@ -1511,10 +1558,38 @@ kernel/lane_q_i16_halving cintc compared
 kernel/lane_q_i16_halving cintc/gpu-cuda unsupported BACK-05
 kernel/min_no_contributions cintc compared
 kernel/min_no_contributions cintc/gpu-cuda compared
+kernel/neg_min_i64 cintc compared
+kernel/neg_min_i64 cintc/gpu-cuda compared
+kernel/ops_sweep_i16 cintc compared
+kernel/ops_sweep_i16 cintc/gpu-cuda compared
+kernel/ops_sweep_i32 cintc compared
+kernel/ops_sweep_i32 cintc/gpu-cuda compared
+kernel/ops_sweep_i64 cintc compared
+kernel/ops_sweep_i64 cintc/gpu-cuda compared
+kernel/ops_sweep_i8 cintc compared
+kernel/ops_sweep_i8 cintc/gpu-cuda compared
+kernel/ops_sweep_u16 cintc compared
+kernel/ops_sweep_u16 cintc/gpu-cuda compared
+kernel/ops_sweep_u32 cintc compared
+kernel/ops_sweep_u32 cintc/gpu-cuda compared
+kernel/ops_sweep_u64 cintc compared
+kernel/ops_sweep_u64 cintc/gpu-cuda compared
+kernel/ops_sweep_u8 cintc compared
+kernel/ops_sweep_u8 cintc/gpu-cuda compared
+kernel/private_array_index_fault cintc compared
+kernel/private_array_index_fault cintc/gpu-cuda compared
+kernel/private_array_param_item cintc compared
+kernel/private_array_param_item cintc/gpu-cuda compared
+kernel/private_array_scratch cintc compared
+kernel/private_array_scratch cintc/gpu-cuda compared
 kernel/scale_over_2d cintc compared
 kernel/scale_over_2d cintc/gpu-cuda compared
 kernel/shape_two_pass cintc compared
 kernel/shape_two_pass cintc/gpu-cuda compared
+kernel/shift_count_negative_i8 cintc compared
+kernel/shift_count_negative_i8 cintc/gpu-cuda compared
+kernel/shl_overflow_u32 cintc compared
+kernel/shl_overflow_u32 cintc/gpu-cuda compared
 kernel/sum_bound_plain_add cintc compared
 kernel/sum_bound_plain_add cintc/gpu-cuda compared
 kernel/total_checked_fold cintc compared
@@ -2016,29 +2091,29 @@ tables/div_checked_u8 cintc/gpu-cuda compared
 tables/kernel_add_checked_i64 cintc compared
 tables/kernel_add_checked_i64 cintc/gpu-cuda compared
 tables/kernel_add_sat_i64 cintc compared
-tables/kernel_add_sat_i64 cintc/gpu-cuda unsupported BACK-05
+tables/kernel_add_sat_i64 cintc/gpu-cuda compared
 tables/kernel_add_wrap_i64 cintc compared
 tables/kernel_add_wrap_i64 cintc/gpu-cuda compared
 tables/kernel_div_checked_i64 cintc compared
-tables/kernel_div_checked_i64 cintc/gpu-cuda unsupported BACK-05
+tables/kernel_div_checked_i64 cintc/gpu-cuda compared
 tables/kernel_mul_checked_i64 cintc compared
 tables/kernel_mul_checked_i64 cintc/gpu-cuda compared
 tables/kernel_mul_sat_i64 cintc compared
-tables/kernel_mul_sat_i64 cintc/gpu-cuda unsupported BACK-05
+tables/kernel_mul_sat_i64 cintc/gpu-cuda compared
 tables/kernel_mul_wrap_i64 cintc compared
 tables/kernel_mul_wrap_i64 cintc/gpu-cuda compared
 tables/kernel_rem_checked_i64 cintc compared
-tables/kernel_rem_checked_i64 cintc/gpu-cuda unsupported BACK-05
+tables/kernel_rem_checked_i64 cintc/gpu-cuda compared
 tables/kernel_shl_checked_i64 cintc compared
-tables/kernel_shl_checked_i64 cintc/gpu-cuda unsupported BACK-05
+tables/kernel_shl_checked_i64 cintc/gpu-cuda compared
 tables/kernel_shl_wrap_i64 cintc compared
-tables/kernel_shl_wrap_i64 cintc/gpu-cuda unsupported BACK-05
+tables/kernel_shl_wrap_i64 cintc/gpu-cuda compared
 tables/kernel_shr_checked_i64 cintc compared
-tables/kernel_shr_checked_i64 cintc/gpu-cuda unsupported BACK-05
+tables/kernel_shr_checked_i64 cintc/gpu-cuda compared
 tables/kernel_sub_checked_i64 cintc compared
 tables/kernel_sub_checked_i64 cintc/gpu-cuda compared
 tables/kernel_sub_sat_i64 cintc compared
-tables/kernel_sub_sat_i64 cintc/gpu-cuda unsupported BACK-05
+tables/kernel_sub_sat_i64 cintc/gpu-cuda compared
 tables/kernel_sub_wrap_i64 cintc compared
 tables/kernel_sub_wrap_i64 cintc/gpu-cuda compared
 tables/mul_checked_i1024 cintc compared
@@ -2245,6 +2320,18 @@ ternary/assert_t1 cintc compared
 ternary/assert_t1 cintc/gpu-cuda compared
 ternary/assert_t27 cintc compared
 ternary/assert_t27 cintc/gpu-cuda compared
+ternary/packed/arena4 cintc compared
+ternary/packed/arena4 cintc/gpu-cuda compared
+ternary/packed/arena5 cintc compared
+ternary/packed/arena5 cintc/gpu-cuda compared
+ternary/packed/rows cintc compared
+ternary/packed/rows cintc/gpu-cuda compared
+ternary/packed/shape4 cintc compared
+ternary/packed/shape4 cintc/gpu-cuda compared
+ternary/packed/shape5 cintc compared
+ternary/packed/shape5 cintc/gpu-cuda compared
+ternary/packed/tails cintc compared
+ternary/packed/tails cintc/gpu-cuda compared
 ternary/planes_add27 cintc compared
 ternary/planes_add27 cintc/gpu-cuda compared
 ternary/planes_adders cintc compared

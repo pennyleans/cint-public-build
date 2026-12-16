@@ -1,0 +1,21 @@
+case kernel/shift_count_negative_i8
+clause SPEC-01 4.6 (a shift count outside 0 to w - 1 faults, whatever its type: a negative I8 count); SPEC-09 BACK-05 (OQ-501)
+format 4
+source reference
+outcome fault
+stdout-bytes 0
+fuel-consumed 4
+fault.code E_SHIFT
+fault.operation shr.checked.i64
+fault.operand I64 64
+fault.operand I8 -1
+fault.exact none
+fault.limit I64 63
+fault.position kernel/shift_count_negative_i8.ci:8:17
+fault.revision self
+fault.source-map self
+fault.phase work-item
+fault.kernel kernel.shift_count_negative_i8.down
+fault.address 0 1 3
+fault.stack-depth 1
+fault.stack kernel/shift_count_negative_i8.ci:15:5

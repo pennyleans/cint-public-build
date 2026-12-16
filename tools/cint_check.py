@@ -7,7 +7,7 @@ sections 9.2 to 9.8 (CONF-01 to CONF-12, and CONF-16 of box 10 default BX10-29),
 Usage (from the repository root):
 
     python tools/cint_check.py --leg {msvc,gcc,clang,apple-clang} --opt {0,2}
-                               --helpers {portable,builtin} [--quick]
+                               --helpers {portable,builtin} [--simd BODY] [--quick]
                                [--sanitize] [--only TEXT] [--verify-tables]
                                [--jobs N] [--out DIR] [--compiler {seed,b1}]
                                [--cint PATH] [--emit-cache DIR] [--required FILE]
@@ -21,7 +21,7 @@ A gcc or clang leg started on Windows runs itself again in WSL
 2.2a) runs on macOS with the system `clang`, which must report itself as
 Apple clang, and takes no --sanitize (the stage's Apple Clang configurations
 are unsanitized, CONF-15). Build outputs go under
-<build>/check/<leg>-<opt>-<helpers>[-san][-quick], never inside the repository.
+<build>/check/<leg>-<opt>-<helpers>[-san][-quick][-simd-BODY], never inside the repository.
 <build> is the CINT_BUILD environment variable, or cint-build in the system
 temporary directory when it is unset; CINT_CHECK_OUT, when set, replaces
 <build>/check. A run relaunched in WSL receives CINT_BUILD as a WSL path.
@@ -138,7 +138,7 @@ One run:
    and runs the checked call (docs/design/notes/2026-11-04-s1-u2-speculation-mode.md, 5.3).
    The mode has no rows in a required list and writes no receipt.
 7. A receipt of schema `cint-conformance-receipt-2`,
-   results/cint/slice2/t1/receipt-<leg>-<opt>-<helpers>[-san][-quick].json (the
+   results/cint/slice2/t1/receipt-<leg>-<opt>-<helpers>[-san][-quick][-simd-BODY].json (the
    schema 1 receipts of slice 1 under results/cint/t1/ are never rewritten), in
    the RCPT-02 form: RFC 8785 serialization (ASCII keys, integers and
    strings only), then one LF. `outcome.not_compared` holds the four
@@ -220,10 +220,21 @@ EMIT31_SUPPORT = {"memcpy", "memset", "memmove", "memcmp", "__chkstk", "__securi
 # CPU feature level `__isa_available` from the object of box 09's reduce/dot_value (OQ-215).
 # GCC and Clang on x86-64 Linux take the runtime fast path's 128-by-64 quotient through
 # `__udivti3`; GCC also leaves an undefined `__divti3` with no relocation against it (OQ-271).
+# The libwayland-client entry points and wl_interface symbols of the wl/1 service on Linux (OQ-516 B).
+EMIT31_WL = frozenset({
+    "wl_buffer_interface", "wl_callback_interface", "wl_compositor_interface",
+    "wl_display_cancel_read", "wl_display_connect", "wl_display_disconnect",
+    "wl_display_dispatch_pending", "wl_display_flush", "wl_display_get_error",
+    "wl_display_get_fd", "wl_display_prepare_read", "wl_display_read_events",
+    "wl_display_roundtrip", "wl_output_interface", "wl_pointer_interface",
+    "wl_proxy_add_listener", "wl_proxy_destroy", "wl_proxy_get_version",
+    "wl_proxy_marshal_flags", "wl_registry_interface", "wl_seat_interface",
+    "wl_shm_interface", "wl_shm_pool_interface", "wl_surface_interface",
+})
 EMIT31_TARGET = {"apple-clang": frozenset({"__chkstk_darwin", "___chkstk_darwin", "bzero"}),
                  "msvc": frozenset({"__report_rangecheckfailure", "__isa_available"}),
-                 "gcc": frozenset({"__udivti3", "__divti3"}),
-                 "clang": frozenset({"__udivti3", "__divti3"})}
+                 "gcc": frozenset({"__udivti3", "__divti3"}) | EMIT31_WL,
+                 "clang": frozenset({"__udivti3", "__divti3"}) | EMIT31_WL}
 # The operator spelling per (op, form) of SPEC-01 4.1 for the cint-boot-1 binary forms.
 BOOT_BINARY = {("add", "checked"): "+", ("sub", "checked"): "-", ("mul", "checked"): "*",
                ("div", "checked"): "/", ("rem", "checked"): "%", ("shl", "checked"): "<<",
@@ -434,6 +445,26 @@ def apple_sdk() -> list:
         with open(sdk / "System/Library/CoreServices/SystemVersion.plist", "rb") as f:
             build = plistlib.load(f)["ProductBuildVersion"]
         return [version, build]
+
+
+SIMD_BODIES = ("portable", "sse2", "ssse3", "avx2", "neon", "wasm128")
+
+
+def simd_flags(leg: str, body: str | None) -> list[str]:
+    if body is None:
+        return []
+    if body not in SIMD_BODIES:
+        raise ValueError("unknown SIMD body: %s" % body)
+    return [("/D" if leg == "msvc" else "-D") + "CINT_SIMD_BODY_" + body.upper()]
+
+
+def verify_simd_object(path: pathlib.Path, body: str | None) -> None:
+    """Check the runtime itself before running it or publishing a toolchain."""
+    data = path.read_bytes()
+    prefix = b"cint-simd-body-1:"
+    if data.count(prefix) != int(body is not None) or (
+            body is not None and prefix + body.encode("ascii") + b"\0" not in data):
+        raise ValueError("SIMD body mismatch in %s" % path)
 
 
 class Toolchain:
@@ -896,7 +927,7 @@ def encodings(compiler: str = COMPILERS["seed"]) -> dict:
     # of a conformance run reaches yet, so a run relies on the encoder's other version.
     fault = sorted(set(re.findall(r'"(cint-core-1/fault/v\d+)"', rt)) - {"cint-core-1/fault/v3"})
     formats = set()
-    for path in CONF.glob("*/*.expect"):
+    for path in CONF.rglob("*.expect"):
         m = re.search(rb"^format (\d+)$", path.read_bytes(), re.M)
         formats.add(int(m.group(1)) if m else 1)
     if len(fault) != 1:
@@ -2101,14 +2132,14 @@ def ptx_headers(c_files) -> set:
     return found
 
 
-def build_tools(tc: Toolchain, out: pathlib.Path, backend=None) -> dict:
+def build_tools(tc: Toolchain, out: pathlib.Path, backend=None, rt_defines=()) -> dict:
     """The runtime object, the seed and the harness; with `backend` (--backend gpu-cuda: its
     block size and whether the stand-in driver runs the kernels) also the CUDA objects linked
     into every program, and the stand-in driver library, which CINT_CUDA_DRIVER names."""
     tools = {}
     rt_dir = out / "rt"
     rt_dir.mkdir(parents=True, exist_ok=True)
-    tools["rt_obj"] = tc.compile([RT / "cint_rt.c"], rt_dir, "runtime")[0]
+    tools["rt_obj"] = tc.compile([RT / "cint_rt.c"], rt_dir, "runtime", rt_defines)[0]
     tools["link"], tools["program_defines"] = [tools["rt_obj"]], ()
     if backend is not None:
         cuda_defines = ["CINT_CUDA_BLOCK=%du" % backend["block"]] + \
@@ -2241,6 +2272,8 @@ def main(argv=None) -> int:
     ap.add_argument("--leg", choices=["msvc", "gcc", "clang", "apple-clang"], required=True)
     ap.add_argument("--opt", choices=["0", "2"], required=True)
     ap.add_argument("--helpers", choices=["portable", "builtin"], required=True)
+    ap.add_argument("--simd", choices=SIMD_BODIES, action="append",
+                    help="select one runtime body for the programs under test")
     ap.add_argument("--quick", action="store_true", help="anchors and program cases only")
     ap.add_argument("--sanitize", action="store_true", help="ASan and UBSan (gcc and clang)")
     ap.add_argument("--only", action="append", default=[], help="programs whose name contains TEXT")
@@ -2278,6 +2311,11 @@ def main(argv=None) -> int:
     ap.add_argument("--qbe", metavar="PATH",
                     help="with --backend cpu-qbe: the QBE binary, one of the verified pins of "
                          "tools/cint_qbe_check.py (default: qbe on PATH)")
+    ap.add_argument("--threads", type=int, choices=range(1, 65), metavar="T",
+                    help="with --compiler b1 on cpu-c17: run every program with CINT_THREADS=T and a "
+                         "runtime built with CINT_PAR_MIN_ITEMS=2, so each dispatch of 2 or more "
+                         "work-items runs on T threads (OQ-504; rt/cint_par.h); takes --receipt or "
+                         "--no-receipt")
     ap.add_argument("--spec-rerun", action="store_true",
                     help="with --backend cpu-c17-spec: compile with CINT_SPEC_FORCE_RERUN, so "
                          "every region restores and reruns")
@@ -2293,6 +2331,9 @@ def main(argv=None) -> int:
                          "and T4 are for --compiler b1")
     raw = list(argv if argv is not None else sys.argv[1:])
     ns = ap.parse_args(raw)
+    if ns.simd and len(ns.simd) != 1:
+        ap.error("--simd takes one body, at most once")
+    simd = ns.simd[0] if ns.simd else None
     for flag, value in (("--out", ns.out), ("--emit-cache", ns.emit_cache)):
         if value and pathlib.Path(value).resolve().is_relative_to(ROOT.resolve()):
             ap.error("%s must be outside the repository: %s" % (flag, value))
@@ -2312,6 +2353,10 @@ def main(argv=None) -> int:
                  "and no --required or --stage: it has no rows until the ruling on OQ-339")
     if ns.spec_rerun and not spec:
         ap.error("--spec-rerun is for --backend cpu-c17-spec")
+    if ns.threads and (ns.compiler != "b1" or ns.interp or ns.backend not in (None, "cpu-c17")):
+        ap.error("--threads is for --compiler b1 on cpu-c17 without --interp")
+    if ns.threads and not ns.receipt and not ns.no_receipt:
+        ap.error("--threads takes --receipt or --no-receipt: the default path is a stage's")
     if spec:
         B1_EMIT_ARGS[:] = ["--backend", "cpu-c17-spec"]
     qbe = ns.backend == "cpu-qbe"
@@ -2359,7 +2404,10 @@ def main(argv=None) -> int:
     tag = "%s-%s-%s%s%s%s%s" % (ns.leg, ns.opt, ns.helpers, "-san" if ns.sanitize else "",
                                 "-quick" if ns.quick else "", "-interp" if ns.interp else "",
                                 ("-gpu-cuda-b%d%s" % (block, "-stand-in" if ns.stand_in else ""))
-                                if gpu else "") + ("-cpu-qbe" if qbe else "")
+                                if gpu else "") + ("-cpu-qbe" if qbe else "") + \
+        ("-t%d" % ns.threads if ns.threads else "")
+    if simd is not None:
+        tag += "-simd-" + simd
     base = default_base()
     out = pathlib.Path(ns.out) if ns.out else base / tag
     started = time.monotonic_ns()
@@ -2411,7 +2459,12 @@ def main(argv=None) -> int:
 
     try:
         tc = Toolchain(ns.leg, ns.opt, ns.helpers, ns.sanitize)
-        tools = build_tools(tc, out, {"block": block, "stand_in": ns.stand_in} if gpu else None)
+        tc.flags += simd_flags(ns.leg, simd)
+        if ns.threads:
+            tc.env["CINT_THREADS"] = str(ns.threads)
+        tools = build_tools(tc, out, {"block": block, "stand_in": ns.stand_in} if gpu else None,
+                            ("CINT_PAR_MIN_ITEMS=2",) if ns.threads else ())
+        verify_simd_object(tools["rt_obj"], simd)
         if ns.spec_rerun:
             tools["program_defines"] = tuple(tools["program_defines"]) + ("CINT_SPEC_FORCE_RERUN",)
         device = cuda_device(tc, out) if gpu and not ns.stand_in else None
@@ -2428,7 +2481,7 @@ def main(argv=None) -> int:
                                                  tools["qbe"]["pin"]), flush=True)
         if ns.interp:
             tools["interp"] = build_interp(tc, tools, out)
-    except (BuildError, OSError, subprocess.CalledProcessError) as e:
+    except (BuildError, OSError, ValueError, subprocess.CalledProcessError) as e:
         print("BLOCKED: build failed: %s" % e)
         return 3
     if gpu and not ns.stand_in and "error" in device:
@@ -2531,13 +2584,16 @@ def main(argv=None) -> int:
                                                 [RT / "tests" / "ptx_interp.h"])}
                if ns.stand_in else {})} if gpu else {}),
         "encodings": encodings(compiler),
+        **({"simd": simd} if simd is not None else {}),
         "runtime_contract_version": runtime_contract(),
         "runtime_header_sha256": runtime_header_digest(),
         "runtime_library_sha256": files_digest([RT / "cint_rt.c", RT / "cint_rt_internal.h",
-                                                 RT / "cint_host.c", RT / "cint_fs.c", RT / "cint_console.c", RT / "cint_program.c", RT / "cint_qbe.c", RT / "cint_qbe_wide.c", RT / "cint_qbe_fixed.c", RT / "cint_mem.c", RT / "cint_mem.h",
+                                                 RT / "cint_host.c", RT / "cint_fs.c", RT / "cint_console.c", RT / "cint_wl.c", *sorted((RT / "wl").glob("*.[ch]")), RT / "cint_program.c", RT / "cint_qbe.c", RT / "cint_qbe_wide.c", RT / "cint_qbe_fixed.c", RT / "cint_mem.c", RT / "cint_mem.h",
                                                  RT / "cint_wide.c", RT / "cint_wide.h",
                                                  RT / "cint_fixed.c", RT / "cint_fixed.h",
-                                                 RT / "cint_ternary.c", RT / "cint_ternary.h"]),
+                                                 RT / "cint_ternary.c", RT / "cint_ternary.h",
+                                                 RT / "cint_simd.h",
+                                                 RT / "cint_par.c", RT / "cint_par.h"]),
         "schema": "cint-conformance-receipt-2",
         "scope": "quick" if ns.quick else "full",
         "seed_sha256": files_digest(sorted(SEED.glob("*.c")) + sorted(SEED.glob("*.h"))),
@@ -2589,6 +2645,7 @@ def main(argv=None) -> int:
         "elapsed_s": elapsed_ms // 1000,
         "executions": sum(r["executions"] for r in ran),
         "helpers": ns.helpers,
+        **({"simd": simd} if simd is not None else {}),
         "host": {"arch": platform.machine().lower().replace("amd64", "x86-64").replace(
             "x86_64", "x86-64"), "os": host_os()},
         "leg": ns.leg,

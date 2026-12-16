@@ -405,7 +405,9 @@ static int write_identity(sbuf *b, const char *source_hex, outset *set)
         sb_jz(b, basename_utf8(g.tc.rt_sources[i]));
         sb_f(b, ":\"%s\"", hex);
     }
-    sb_f(b, "}},\"schema\":\"cint-receipt-1/%s\",\"source\":{\"dirty\":", KINDS[g.mode]);
+    sb_s(b, "}");
+    if (g.tc.simd != NULL) sb_jkey(b, ",\"simd\":", g.tc.simd);
+    sb_f(b, "},\"schema\":\"cint-receipt-1/%s\",\"source\":{\"dirty\":", KINDS[g.mode]);
     sb_s(b, g.source_dirty < 0 ? "null" : g.source_dirty ? "true" : "false");
     sb_s(b, ",\"files\":{");
     {
@@ -483,6 +485,7 @@ static int write_receipt(const outcome *oc, const char *source_hex)
         sb_s(&rec, i > 0u ? "," : "");
         sb_jz(&rec, g.tc.flags[i]);
     }
+    if (oc->exe != NULL && wl_link()) sb_s(&rec, g.tc.nflags > 0u ? ",\"-lwayland-client\"" : "\"-lwayland-client\"");
     sb_jkey(&rec, "],\"log\":\"cc.log\",\"name\":", g.tc.leg);
     sb_jkey(&rec, ",\"version\":", g.tc.cc_version != NULL ? g.tc.cc_version : "unknown");
     sb_s(&rec, "},\"executables\":{");
