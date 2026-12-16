@@ -1,0 +1,43 @@
+// case: probes/indexed_bins
+// clause: SPEC-02 R-1a, R-1b, R-7
+// entry: run, first, second; args: none
+
+kernel tally[n, k](in U64[n] a, in I128[n] b, out U64[k] u, out I8[k] v, out I64 total)
+    over [i: n] {
+    reduce u[i % 2] = sum(a[i]);
+    reduce v[i % 2] = sum(b[i]);
+    reduce total = sum(i);
+}
+
+// Narrow only after two opposite I128 values cancel. Both views run backwards.
+export I64 run() {
+    U64[4] a = [1, 2, 3, 4];
+    I128[4] b = [92233720368547758080, 5, -92233720368547758079, 2];
+    U64[3] u;
+    I8[3] v;
+    I64 total = 0;
+    tally(a, b, u[.. by -1], v[.. by -1], total);
+    return total + (u[1] as I64) * 10 + (u[2] as I64) * 100 +
+        (v[1] as I64) * 1000 + (v[2] as I64) * 10000;
+}
+
+// An overflow in the first target takes precedence over both bins of the second.
+export I64 first() {
+    U64[4] a = [0, 18446744073709551615, 0, 1];
+    I128[4] b = [-128, 127, -1, 1];
+    U64[2] u;
+    I8[2] v;
+    I64 total = 0;
+    tally(a, b, u, v, total);
+    return 0;
+}
+
+export I64 second() {
+    U64[4] a;
+    I128[4] b = [-92233720368547758080, 127, -1, 1];
+    U64[2] u;
+    I8[2] v;
+    I64 total = 0;
+    tally(a, b, u, v[.. by -1], total);
+    return 0;
+}

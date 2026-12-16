@@ -1,0 +1,46 @@
+// case: gpu_ternary/gt_literals
+// clause: SPEC-05 TR-LIT-1, TR-FMT-1, TR-FMT-2
+// subset: cint-core-1 (GT kernels)
+// entry: run; args: none
+// Ports of ternary/scalar_literals and ternary/scalar_format. Format the device values on the host.
+
+kernel values[n](in T27 delta, out T27[n] dst) over [i: n] {
+    T27 value = 0;
+    switch (i) {
+        case 0: value = 0tP0N;
+        case 1: value = 0tPPPPPPPPPPPPPPPPPPPPPPPPPPP;
+        case 2: value = 0tNPP;
+        case 3: value = 0tN;
+        case 4: value = 0tPNN;
+        case 5: value = 0tPPPPP;
+        case 6: value = 0tNNNNNNNNNNNNNNNNNNNNNNNNNNN;
+        case 7: value = 0t000P0N;
+        case 8: value = 0t0;
+        case 9: value = 0tP0N + 0tPNN * 0tN;
+        default: value = 0tP0N - 1;
+    }
+    dst[i] = value + delta;
+}
+
+export I64 run() {
+    T27[11] x;
+    values(0, x);
+    for i in 0..11 { "{x[i]} "; }
+    T27 a = x[0];
+    T27 m = x[1];
+    T1 t = x[3] as T1;
+    T1 z = x[8] as T1;
+    "\nFMT-01 {a:t} {z:t} {x[2]:t}\n";
+    "T27 {m} {m:t} {-m:t} {a:t}\n";
+    "T1 {t} {t:t} {z:t} {-t:t}\n";
+    I8 lo = I8.min;
+    U64 hi = U64.max;
+    I128 w = I128.min;
+    "binary {lo:t} {hi:t} {w:t}\n";
+    "pad [{a:>8t}] [{a:<8t}] [{a:_^9t}] [{t:>4}]\n";
+    "sign [{a:+}] [{-m:+}] [{a:08}]\n";
+    I128 r41 = 0tPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP;
+    U64 u = 0tPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP;
+    "wide {r41} {u}\n";
+    return 0;
+}

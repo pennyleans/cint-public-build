@@ -1,0 +1,21 @@
+case gpu_ternary/gt_mma_limits.overflow
+clause SPEC-02 B-22a, B-23b, SPEC-05 TR-GT-5
+format 7
+source reference
+outcome fault
+stdout-bytes 0
+fuel-consumed 4107
+fault.code E_OVERFLOW
+fault.operation dot.checked.i8.i32
+fault.operand I64 131072
+fault.exact 2147483648
+fault.limit I32 2147483647
+fault.position gpu_ternary/gt_mma_limits.ci:7:15
+fault.revision self
+fault.source-map self
+fault.phase work-item
+fault.kernel gpu_ternary.gt_mma_limits.dense
+fault.address 0 1 3
+fault.stack-depth 2
+fault.stack gpu_ternary/gt_mma_limits.ci:50:12
+fault.stack gpu_ternary/gt_mma_limits.ci:38:5

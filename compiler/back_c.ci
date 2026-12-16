@@ -56,8 +56,8 @@
 // `#if defined(CINT_GPU_CUDA)`, so one file serves both backends: its PTX, which
 // compiler/back_ptx.ci writes, as `cg<P>_ptx`, one string literal per line ending with an
 // empty one, and in each kernel's function a block at the first work-item that runs the
-// work-items [0, N) on the device (rt/cint_cuda.h cint_cuda_dispatch), replays the
-// contributions of the items below k = min(k_b, k_f) into the accumulators in ascending
+// work-items [0, N) and the B-21 folds on the device (rt/cint_cuda.h cint_cuda_dispatch_gt),
+// replays the other contributions of the items below k = min(k_b, k_f) in ascending
 // order, lowering k to the first `fold_checked` overflow (k_r), charges the fuel of the
 // items below k, and then lets the item loop run item k alone on the host, whose first
 // fault is the canonical record; item k completing is a divergence (host.divergence). When
@@ -4031,7 +4031,9 @@ void c_view_node[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text
             fault_tail(w, dst, o);
         case lowering.SO_REDUCE:
             if ((d & 15) == 11) {
-                w_str(w, dst, "    if (!cint_tdot_i32(ctx, ");
+                w_str(w, dst, "    if (!cint_tdot_");
+                ty_suffix(w, dst, ty);
+                w_str(w, dst, "(ctx, ");
                 c_site(w, dst, o, sir[i].site as I64);
                 c_unsigned(w, dst, lowering.group_size(sir[i].val as I32));
                 w_str(w, dst, ", ");
@@ -4201,20 +4203,25 @@ void c_view_node[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text
                 gd -= 1;
             }
             if (lowering.group_size(ty) > 1) {
-                w_str(w, dst, "    if (!cint_rt_scratch_pt(ctx, ");
+                w_str(w, dst, "    if (!cint_rt_pt_alloc(ctx, ");
+                c_site(w, dst, o, sir[i].site as I64);
+                w_str(w, dst, ", &");
+                c_slot(w, dst, text, toks, funcs, slots, fn, a);
+                w_str(w, dst, ", e");
+                emit.w_i64(w, dst, j);
+                c_unsigned(w, dst, lowering.group_size(ty));
+                w_str(w, dst, ", true");
+                fault_tail(w, dst, o);
+                return;
             } else {
                 w_str(w, dst, "    if (!cint_rt_scratch(ctx, ");
             }
             c_site(w, dst, o, sir[i].site as I64);
             w_str(w, dst, ", e");
             emit.w_i64(w, dst, j);
-            if (lowering.group_size(ty) > 1) {
-                c_unsigned(w, dst, lowering.group_size(ty));
-            } else {
-                w_str(w, dst, ", sizeof(");
-                c_type(w, dst, ty);
-                emit.w_byte(w, dst, ')');
-            }
+            w_str(w, dst, ", sizeof(");
+            c_type(w, dst, ty);
+            emit.w_byte(w, dst, ')');
             w_str(w, dst, ", &");
             c_slot(w, dst, text, toks, funcs, slots, fn, a);
             w_str(w, dst, ".base");
@@ -4302,6 +4309,9 @@ void sir_view_node[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] te
         // A byte string's view of its data (ruling OQ-307 A): `view.begin $v: U8[_], %s3, 0, 0`.
         w_str(w, dst, ", %s");
         emit.w_i64(w, dst, sir[i].val - o[0].first);
+    }
+    if (k == lowering.SO_REDUCE && sir[i].f == 11 && sir[i].ty == lowering.T_I64) {
+        w_str(w, dst, ", I64");
     }
     if (k == lowering.SO_REDUCE && (sir[i].c as I64) != lowering.NO_OPERAND) {
         w_str(w, dst, ", ");
@@ -4403,7 +4413,11 @@ void sir_kernel_node[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] 
             w_str(w, dst, ", ");
             sir_slot(w, dst, text, toks, funcs, slots, fn, bb);
             w_str(w, dst, ", ");
-            emit.w_i64(w, dst, sir[i].f as I64);
+            if (sir[i].f == 3 && wide_acc(sir, funcs, slots, fn, bb)) {
+                emit.w_byte(w, dst, '4');
+            } else {
+                emit.w_i64(w, dst, sir[i].f as I64);
+            }
         case lowering.SO_KACC:
             w_str(w, dst, "reduce.init ");
             sir_slot(w, dst, text, toks, funcs, slots, fn, a);
@@ -4437,8 +4451,16 @@ void sir_kernel_node[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] 
                 sir_slot(w, dst, text, toks, funcs, slots, fn, bb);
                 w_str(w, dst, ", ");
                 sir_operand(w, dst, text, toks, sir, funcs, slots, fn, a);
+                if (nview(slots, bb)) {
+                    w_str(w, dst, ", ");
+                    sir_operand(w, dst, text, toks, sir, funcs, slots, fn, sir[i].c as I64);
+                }
             } else {
                 sir_slot(w, dst, text, toks, funcs, slots, fn, a);
+                if (nview(slots, a)) {
+                    w_str(w, dst, ", ");
+                    sir_slot(w, dst, text, toks, funcs, slots, fn, bb);
+                }
             }
         case lowering.SO_KPHASE:
             w_str(w, dst, "dispatch.phase ");
@@ -6768,7 +6790,18 @@ void c_node[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in 
             I64 id = sir[i].f as I64;
             I32 bo = lowering.builtin_opty(sir, i);
             I64 nv = lowering.builtin_arity(sir, i);
-            if (!lowering.builtin_faults(sir, i)) {
+            if (id == fold.BI_RAND_U64) {
+                w_str(w, dst, "    t");
+                emit.w_i64(w, dst, sir[i].dst as I64);
+                w_str(w, dst, " = cint_rand_u64(");
+                c_operand(w, dst, text, toks, sir, funcs, slots, fn, a);
+                w_str(w, dst, ", ");
+                c_operand(w, dst, text, toks, sir, funcs, slots, fn, bb);
+                w_str(w, dst, ", ");
+                c_operand(w, dst, text, toks, sir, funcs, slots, fn, sir[i].c as I64);
+                w_str(w, dst, ");");
+                nl(w, dst);
+            } else if (!lowering.builtin_faults(sir, i)) {
                 // uabs, min, max and mul_full never fault (rt/cint_rt.h section 13).
                 w_str(w, dst, "    t");
                 emit.w_i64(w, dst, sir[i].dst as I64);
@@ -6788,8 +6821,10 @@ void c_node[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in 
                 // The other built-ins go through cint_builtin_<result type> with the
                 // operand tag, the mode, and the count's tag (rotations) or the result's
                 // (muldiv); the values as 64-bit patterns.
+                // For a ternary muldiv result, store through the carrier helper.
+                // The result tag below still checks the balanced range (IM-53).
                 w_str(w, dst, "    if (!cint_builtin_");
-                ty_suffix(w, dst, ty);
+                ty_suffix(w, dst, lowering.carrier(ty));
                 w_str(w, dst, "(ctx, ");
                 c_site(w, dst, o, sir[i].site as I64);
                 w_str(w, dst, ", ");
@@ -7624,7 +7659,7 @@ void ksum_add[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, i
 }
 
 // Whether node r of the body after work-item node ki is a live contribution whose target no
-// earlier contribution of the body has: one replay per accumulator.
+// earlier contribution of the body has: one descriptor per accumulator.
 Bool gpu_red(in lowering.Sir[_] sir, I64 ki, I64 r) {
     if ((sir[r].op & lowering.OP_MASK) != lowering.SO_KRED || (sir[r].op & lowering.FL_LIVE) == 0) {
         return false;
@@ -7636,6 +7671,96 @@ Bool gpu_red(in lowering.Sir[_] sir, I64 ki, I64 r) {
         }
     }
     return true;
+}
+
+Bool gpu_fold(I32 op) {
+    return op == 1 || op == 6 || op == 7;
+}
+
+// For an indexed sum the item reads only the output shape (SO_ICHECK).
+// Pass the staging descriptor, avoiding a copy of the original destination.
+I64 gpu_stage(in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs, I64 fn, I64 ki, I64 k) {
+    for i in funcs[fn].first as I64..ki {
+        if ((sir[i].op & lowering.OP_MASK) == lowering.SO_KSTAGE && sir[i].f == 3 && sir[i].b as I64 == k) {
+            return sir[i].a as I64;
+        }
+    }
+    return k;
+}
+
+void gpu_record[b](inout emit.Writer[_] w, inout U8[b] dst, I64 j) {
+    w_str(w, dst, "kgr[");
+    emit.w_i64(w, dst, j);
+    w_str(w, dst, "].");
+}
+
+// Parameters of the fold for reduction j, in the entry's scratch order.
+void gpu_descriptor[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in scan.Token[t] toks,
+        in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs, in lowering.SirSlot[_] slots,
+        I64 fn, I64 ki, I64 ke, I64 r) {
+    I64 k = sir[r].b as I64;
+    I64 j = back_ptx.reductions(sir, ki, ke, k);
+    w_str(w, dst, "        ");
+    gpu_record(w, dst, j);
+    w_str(w, dst, "op = ");
+    emit.w_i64(w, dst, sir[r].f as I64);
+    w_str(w, dst, "u;");
+    nl(w, dst);
+    w_str(w, dst, "        ");
+    gpu_record(w, dst, j);
+    w_str(w, dst, "elem = ");
+    tag_name(w, dst, sir[r].val as I32);
+    w_str(w, dst, ";");
+    nl(w, dst);
+    if (nview(slots, k)) {
+        w_str(w, dst, "        ");
+        gpu_record(w, dst, j);
+        w_str(w, dst, "bins = &bins");
+        emit.w_i64(w, dst, k);
+        w_str(w, dst, ";");
+        nl(w, dst);
+        w_str(w, dst, "        ");
+        gpu_record(w, dst, j);
+        w_str(w, dst, "stage = &");
+        c_slot(w, dst, text, toks, funcs, slots, fn, gpu_stage(sir, funcs, fn, ki, k));
+        w_str(w, dst, ";");
+        nl(w, dst);
+        w_str(w, dst, "        ");
+        gpu_record(w, dst, j);
+        w_str(w, dst, "size = sizeof(");
+        c_type(w, dst, sir[r].ty);
+        w_str(w, dst, ");");
+        nl(w, dst);
+    }
+}
+
+// Feed the existing scalar epilogue with the complete aggregate. A sum
+// has no residual in ka. Empty extrema are diagnosed there from the count.
+void gpu_result[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir,
+        in lowering.SirFunc[_] funcs, I64 fn, I64 ki, I64 ke, I64 r) {
+    I64 k = sir[r].b as I64;
+    I64 j = back_ptx.reductions(sir, ki, ke, k);
+    w_str(w, dst, "        ");
+    acc_name(w, dst, funcs, fn, 'n', k);
+    w_str(w, dst, " = ");
+    gpu_record(w, dst, j);
+    w_str(w, dst, "result.n;");
+    nl(w, dst);
+    w_str(w, dst, "        ");
+    if (sir[r].f == 1) {
+        acc_name(w, dst, funcs, fn, 'z', k);
+        w_str(w, dst, " = ");
+        gpu_record(w, dst, j);
+        w_str(w, dst, "result.z;");
+    } else {
+        acc_name(w, dst, funcs, fn, 'r', k);
+        w_str(w, dst, " = (");
+        c_type(w, dst, sir[r].ty);
+        w_str(w, dst, ")");
+        gpu_record(w, dst, j);
+        w_str(w, dst, "result.z.limb[0];");
+    }
+    nl(w, dst);
 }
 
 // `if (kg.mark[j][kgi] != 0u) {` and kx, the contribution of item kgi to the accumulator of
@@ -7669,6 +7794,39 @@ void gpu_value[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, 
     } else {
         c_slot(w, dst, text, toks, funcs, slots, fn, k);
     }
+}
+
+// Map SIR slots to the same descriptor array as the scalar PTX path.
+void projection_arg[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir,
+        in lowering.SirFunc[_] funcs, in lowering.SirSlot[_] slots, I64 fn, I64 ki, I64 ke, I64 target) {
+    I64 index = 0;
+    for k in funcs[fn].pslot0 as I64..target {
+        if (back_ptx.kernel_input(sir, funcs, slots, fn, ki, ke, k)) { index += 1; }
+    }
+    emit.w_i64(w, dst, index);
+}
+
+void projection_plan[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir,
+        in lowering.SirFunc[_] funcs, in lowering.SirSlot[_] slots, I64 fn, I64 ki, I64 ke, I64 sites) {
+    w_str(w, dst, "        static const cint_cuda_projection kgp[] = {{");
+    nl(w, dst);
+    for j in 0..sites {
+        I64 pos = ki + 1 + j * back_ptx.MMA_SITE;
+        w_str(w, dst, "            {{");
+        projection_arg(w, dst, sir, funcs, slots, fn, ki, ke, sir[pos + 8].b as I64);
+        w_str(w, dst, ", ");
+        projection_arg(w, dst, sir, funcs, slots, fn, ki, ke, sir[pos + 15].b as I64);
+        w_str(w, dst, ", ");
+        projection_arg(w, dst, sir, funcs, slots, fn, ki, ke, sir[pos + 23].a as I64);
+        w_str(w, dst, ", ");
+        projection_arg(w, dst, sir, funcs, slots, fn, ki, ke, sir[ki].c as I64);
+        w_str(w, dst, ", ");
+        projection_arg(w, dst, sir, funcs, slots, fn, ki, ke, (sir[ki].c as I64) + 1);
+        w_str(w, dst, "}},");
+        nl(w, dst);
+    }
+    w_str(w, dst, "        }};");
+    nl(w, dst);
 }
 
 // The device path at work-item node ki of kernel o[0].fn (gpu-cuda; the file comment): at
@@ -7722,10 +7880,16 @@ void c_gpu_items[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text
                 w_str(w, dst, "            {{");
                 if (slots[k].kind == lowering.SK_NVIEW) {
                     emit.w_byte(w, dst, '&');
-                    c_slot(w, dst, text, toks, funcs, slots, fn, k);
-                    w_str(w, dst, ", sizeof(");
-                    c_type(w, dst, lowering.array_elem(slots[k].ty));
-                    w_str(w, dst, "), 0u");
+                    c_slot(w, dst, text, toks, funcs, slots, fn, gpu_stage(sir, funcs, fn, ki, k));
+                    I32 elem = lowering.array_elem(slots[k].ty);
+                    if (lowering.group_size(elem) > 1) {
+                        w_str(w, dst, ", 0u");
+                        c_unsigned(w, dst, lowering.group_size(elem));
+                    } else {
+                        w_str(w, dst, ", sizeof(");
+                        c_type(w, dst, elem);
+                        w_str(w, dst, "), 0u");
+                    }
                 } else {
                     w_str(w, dst, "NULL, 0u, (uint64_t)");
                     gpu_value(w, dst, text, toks, sir, funcs, slots, fn, k);
@@ -7747,11 +7911,43 @@ void c_gpu_items[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text
     }
     w_str(w, dst, "        cint_cuda_run kg;");
     nl(w, dst);
+    Bool ordered = false;
     if (nred > 0) {
+        w_str(w, dst, "        cint_cuda_red kgr[");
+        emit.w_i64(w, dst, nred);
+        w_str(w, dst, "] = {{0}};");
+        nl(w, dst);
+        for r in ki + 1..ke {
+            if (gpu_red(sir, ki, r)) {
+                gpu_descriptor(w, dst, text, toks, sir, funcs, slots, fn, ki, ke, r);
+                if (!gpu_fold(sir[r].f)) { ordered = true; }
+            }
+        }
+    }
+    if (ordered) {
         w_str(w, dst, "        int64_t kgi;");
         nl(w, dst);
     }
-    w_str(w, dst, "        if (!cint_cuda_dispatch(ctx, ks, cg");
+    I64 sites = back_ptx.projections(sir, funcs, slots, fn, ki, ke);
+    if (sites > 0) {
+        projection_plan(w, dst, sir, funcs, slots, fn, ki, ke, sites);
+        w_str(w, dst, "        if (!cint_cuda_dispatch_plan(ctx, ks, cg");
+        comp_path(w, dst, pbytes, o);
+        w_str(w, dst, "_ptx80, kgp, ");
+        emit.w_i64(w, dst, sites);
+        w_str(w, dst, "u, ");
+    } else {
+        w_str(w, dst, "        if (!cint_cuda_dispatch_gt(ctx, ks, ");
+    }
+    if (back_ptx.has_dots(sir, ki, ke)) {
+        w_str(w, dst, "cint_cuda_target(ctx) >= 80u ? cg");
+        comp_path(w, dst, pbytes, o);
+        w_str(w, dst, "_ptx80_scalar : ");
+        w_str(w, dst, "cint_cuda_target(ctx) >= 61u ? cg");
+        comp_path(w, dst, pbytes, o);
+        w_str(w, dst, "_ptx61 : ");
+    }
+    w_str(w, dst, "cg");
     comp_path(w, dst, pbytes, o);
     w_str(w, dst, "_ptx, \"cint_k_");
     tok_text(w, dst, text, toks, funcs[fn].name as I64);
@@ -7762,7 +7958,14 @@ void c_gpu_items[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text
     } else {
         w_str(w, dst, ", false, ");
     }
+    emit.w_i64(w, dst, back_ptx.item_cost(sir, ki, ke));
+    w_str(w, dst, ", ");
     emit.w_i64(w, dst, nred);
+    if (nred > 0) {
+        w_str(w, dst, ", kgr");
+    } else {
+        w_str(w, dst, ", NULL");
+    }
     if (nargs > 0) {
         w_str(w, dst, ", kga, ");
     } else {
@@ -7773,7 +7976,12 @@ void c_gpu_items[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text
     nl(w, dst);
     w_str(w, dst, "        kgl = kg.limit;");
     nl(w, dst);
-    if (nred > 0) {
+    for r in ki + 1..ke {
+        if (gpu_red(sir, ki, r) && gpu_fold(sir[r].f) && !nview(slots, sir[r].b as I64)) {
+            gpu_result(w, dst, sir, funcs, fn, ki, ke, r);
+        }
+    }
+    if (ordered) {
         // In ascending order; a fold_checked overflow at item kgi is k_r, before it adds.
         w_str(w, dst, "        for (kgi = 0; kgi < kgl; kgi++) {{");
         nl(w, dst);
@@ -7801,7 +8009,7 @@ void c_gpu_items[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text
             }
         }
         for r in ki + 1..ke {
-            if (gpu_red(sir, ki, r)) {
+            if (gpu_red(sir, ki, r) && !gpu_fold(sir[r].f)) {
                 gpu_mark(w, dst, sir, funcs, slots, fn, ki, ke, r);
                 c_kred(w, dst, text, toks, sir, funcs, slots, o, r, true, 3);
                 w_str(w, dst, "            }}");
@@ -7885,6 +8093,31 @@ void kernel_placed[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] te
     nl(w, dst);
 }
 
+// Byte ownership is a backend limit (F-5 check 8). Shape and alias faults come first.
+void kernel_gpu_limits[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in scan.Token[t] toks,
+        in lowering.SirFunc[_] funcs, in lowering.SirSlot[_] slots, I64 fn) {
+    I64 p0 = funcs[fn].pslot0 as I64;
+    I64 np = funcs[fn].nparam as I64;
+    w_str(w, dst, "#if defined(CINT_GPU_CUDA)");
+    nl(w, dst);
+    w_str(w, dst, "    if (!cint_cuda_check_tier(ctx, ks)) goto fault;");
+    nl(w, dst);
+    for p in p0..p0 + np {
+        if (slots[p].kind == lowering.SK_NVIEW && slots[p].live >= 3) {
+            I64 group = lowering.group_size(lowering.array_elem(slots[p].ty));
+            if (group > 1) {
+                w_str(w, dst, "    if (!cint_cuda_packed_out(ctx, ks, &");
+                c_slot(w, dst, text, toks, funcs, slots, fn, p);
+                c_unsigned(w, dst, group);
+                w_str(w, dst, ")) goto fault;");
+                nl(w, dst);
+            }
+        }
+    }
+    w_str(w, dst, "#endif");
+    nl(w, dst);
+}
+
 // The `over` variables of work-item kwi from kwi itself, row-major (the last varies fastest):
 // `kr`, declared by the caller, is divided by each extent in turn; the targets are slots bb
 // to bb + f - 1, or the counters kc0 to kc3 when `counters` is set.
@@ -7962,6 +8195,18 @@ void kitem_counters[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] t
         emit.w_byte(w, dst, ';');
         nl(w, dst);
     }
+}
+
+void packed_copy[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in scan.Token[t] toks,
+        in lowering.SirFunc[_] funcs, in lowering.SirSlot[_] slots, I64 fn, I64 a, I64 bb, I32 ty) {
+    w_str(w, dst, "    cint_pt_copy(");
+    emit.w_i64(w, dst, lowering.group_size(ty));
+    w_str(w, dst, "u, ");
+    c_desc_ref(w, dst, text, toks, funcs, slots, fn, a);
+    w_str(w, dst, ", ");
+    c_desc_ref(w, dst, text, toks, funcs, slots, fn, bb);
+    w_str(w, dst, ");");
+    nl(w, dst);
 }
 
 // The C statements of kernel node i (lowering.SO_KCALL to lowering.SO_KPUB); a node whose
@@ -8063,6 +8308,9 @@ void c_kernel_node[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] te
             w_str(w, dst, "    if (!cint_rt_dispatch_bound(ctx, ");
             c_site(w, dst, o, sir[i].site as I64);
             fault_tail(w, dst, o);
+            if (o[0].gpu == 1) {
+                kernel_gpu_limits(w, dst, text, toks, funcs, slots, fn);
+            }
             w_str(w, dst, "    ");
             c_slot(w, dst, text, toks, funcs, slots, fn, a);
             w_str(w, dst, " = INT64_C(1);");
@@ -8105,6 +8353,43 @@ void c_kernel_node[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] te
             c_slot(w, dst, text, toks, funcs, slots, fn, a);
             fault_tail(w, dst, o);
         case lowering.SO_KSTAGE:
+            if (lowering.group_size(ty) > 1) {
+                w_str(w, dst, "    ");
+                c_slot(w, dst, text, toks, funcs, slots, fn, a);
+                w_str(w, dst, " = ");
+                c_slot(w, dst, text, toks, funcs, slots, fn, bb);
+                w_str(w, dst, ";");
+                nl(w, dst);
+                w_str(w, dst, "    if (!cint_rt_pt_alloc(ctx, ");
+                c_site(w, dst, o, sir[i].site as I64);
+                w_str(w, dst, ", &");
+                c_slot(w, dst, text, toks, funcs, slots, fn, a);
+                w_str(w, dst, ", 0");
+                c_unsigned(w, dst, lowering.group_size(ty));
+                w_str(w, dst, ", false");
+                fault_tail(w, dst, o);
+                if (f == 2) { packed_copy(w, dst, text, toks, funcs, slots, fn, a, bb, ty); }
+                return;
+            }
+            if (f == 3) {
+                // Indexed sums have separate exact accumulators, released with staging.
+                w_str(w, dst, "    cint_vdesc bins");
+                emit.w_i64(w, dst, bb);
+                w_str(w, dst, ";");
+                nl(w, dst);
+                w_str(w, dst, "    if (!cint_rt_dispatch_stage(ctx, ");
+                c_site(w, dst, o, sir[i].site as I64);
+                w_str(w, dst, ", &bins");
+                emit.w_i64(w, dst, bb);
+                w_str(w, dst, ", ");
+                c_desc_ref(w, dst, text, toks, funcs, slots, fn, bb);
+                if (wide_acc(sir, funcs, slots, fn, bb)) {
+                    w_str(w, dst, ", sizeof(cint_kwbin), false");
+                } else {
+                    w_str(w, dst, ", sizeof(cint_kbin), false");
+                }
+                fault_tail(w, dst, o);
+            }
             w_str(w, dst, "    if (!cint_rt_dispatch_stage(ctx, ");
             c_site(w, dst, o, sir[i].site as I64);
             w_str(w, dst, ", &");
@@ -8167,6 +8452,29 @@ void c_kernel_node[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] te
             }
             nl(w, dst);
         case lowering.SO_KRED:
+            if (nview(slots, bb)) {
+                Bool big = lowering.is_wide(sir[i].val as I32);
+                if (big) {
+                    w_str(w, dst, "    {{ cint_kwbin *bin = (cint_kwbin *)bins");
+                } else {
+                    w_str(w, dst, "    {{ cint_kbin *bin = (cint_kbin *)bins");
+                }
+                emit.w_i64(w, dst, bb);
+                w_str(w, dst, ".base + ");
+                c_operand(w, dst, text, toks, sir, funcs, slots, fn, sir[i].c as I64);
+                w_str(w, dst, ";");
+                nl(w, dst);
+                if (big) { w_str(w, dst, "      cint_wzacc_add(&bin->z, "); }
+                else { w_str(w, dst, "      cint_zacc_add(&bin->z, "); }
+                tag_name(w, dst, sir[i].val as I32);
+                w_str(w, dst, ", ");
+                if (!big) { w_str(w, dst, "(uint64_t)"); }
+                c_operand(w, dst, text, toks, sir, funcs, slots, fn, a);
+                if (big) { w_str(w, dst, ".limb"); }
+                w_str(w, dst, "); ++bin->n; }}");
+                nl(w, dst);
+                return;
+            }
             c_kred(w, dst, text, toks, sir, funcs, slots, o, i, false, 0);
         case lowering.SO_KPHASE:
             if (o[0].gpu == 1) {
@@ -8196,6 +8504,80 @@ void c_kernel_node[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] te
             w_str(w, dst, "    kph = 2u;");
             nl(w, dst);
         case lowering.SO_KEPI:
+            if (nview(slots, a)) {
+                // The device has already written tentative narrow values.
+                // Still check every exact bin on the host in R-7 order.
+                if (o[0].gpu == 1) {
+                    w_str(w, dst, "#if defined(CINT_GPU_CUDA)");
+                    nl(w, dst);
+                    w_str(w, dst, "    const bool kgd");
+                    emit.w_i64(w, dst, a);
+                    w_str(w, dst, " = cint_cuda_placed(ctx, &");
+                    c_slot(w, dst, text, toks, funcs, slots, fn, bb);
+                    w_str(w, dst, ");");
+                    nl(w, dst);
+                    w_str(w, dst, "    ");
+                    c_type(w, dst, ty);
+                    w_str(w, dst, " kgt");
+                    emit.w_i64(w, dst, a);
+                    w_str(w, dst, ";");
+                    nl(w, dst);
+                    w_str(w, dst, "#endif");
+                    nl(w, dst);
+                }
+                w_str(w, dst, "    for (int64_t j = 0; j < bins");
+                emit.w_i64(w, dst, a);
+                w_str(w, dst, ".shape[0]; ++j) {{");
+                nl(w, dst);
+                Bool wide_bin = lowering.is_wide(sir[i].val as I32);
+                if (wide_bin) {
+                    w_str(w, dst, "        cint_kwbin *bin = (cint_kwbin *)bins");
+                } else {
+                    w_str(w, dst, "        cint_kbin *bin = (cint_kbin *)bins");
+                }
+                emit.w_i64(w, dst, a);
+                w_str(w, dst, ".base + j;");
+                nl(w, dst);
+                if (wide_bin) {
+                    w_str(w, dst, "        if (!cint_rt_wzacc_fit(ctx, ");
+                    c_site(w, dst, o, sir[i].site as I64);
+                    w_str(w, dst, ", \"sum\", ");
+                    tag_name(w, dst, sir[i].val as I32);
+                    w_str(w, dst, ", ");
+                    tag_name(w, dst, ty);
+                } else {
+                    w_str(w, dst, "        if (!cint_ksum_");
+                    ty_suffix(w, dst, ty);
+                    w_str(w, dst, "(ctx, ");
+                    c_site(w, dst, o, sir[i].site as I64);
+                    w_str(w, dst, ", ");
+                    tag_name(w, dst, sir[i].val as I32);
+                }
+                w_str(w, dst, ", bin->n, &bin->z,");
+                if (o[0].gpu == 1) {
+                    nl(w, dst);
+                    w_str(w, dst, "#if defined(CINT_GPU_CUDA)");
+                    nl(w, dst);
+                    w_str(w, dst, "                kgd");
+                    emit.w_i64(w, dst, a);
+                    w_str(w, dst, " ? &kgt");
+                    emit.w_i64(w, dst, a);
+                    w_str(w, dst, " :");
+                    nl(w, dst);
+                    w_str(w, dst, "#endif");
+                    nl(w, dst);
+                    w_str(w, dst, "               ");
+                }
+                w_str(w, dst, " (");
+                c_type(w, dst, ty);
+                w_str(w, dst, " *)");
+                c_slot(w, dst, text, toks, funcs, slots, fn, bb);
+                w_str(w, dst, ".base + j");
+                fault_tail(w, dst, o);
+                w_str(w, dst, "    }}");
+                nl(w, dst);
+                return;
+            }
             if ((f == 1 || f == 2) && wide_acc(sir, funcs, slots, fn, a)) {
                 // A wide side (kred_wide): a sum's total fits through cint_wzacc, and
                 // sum_wrap ran on ra<j> at the element's width.
@@ -8287,7 +8669,9 @@ void c_kernel_node[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] te
             w_str(w, dst, "    cint_rt_dispatch_pop(ctx);");
             nl(w, dst);
         default:
-            if (bb >= 0) {
+            if (bb >= 0 && lowering.group_size(ty) > 1) {
+                packed_copy(w, dst, text, toks, funcs, slots, fn, a, bb, ty);
+            } else if (bb >= 0) {
                 w_str(w, dst, "    if (!cint_rt_copy_view(ctx, ");
                 c_site(w, dst, o, sir[i].site as I64);
                 w_str(w, dst, ", ");
@@ -8417,6 +8801,11 @@ I64 par_item(in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs, in lowering.S
     }
     I64 it = -1;
     for i in (funcs[fn].first as I64) + 2..(funcs[fn].last as I64) {
+        // Shared bytes and per-bin accumulators require serial item writes.
+        if ((sir[i].op & lowering.OP_MASK) == lowering.SO_KSTAGE &&
+                (sir[i].f == 3 || lowering.group_size(sir[i].ty) > 1)) {
+            return -1;
+        }
         if ((sir[i].op & lowering.OP_MASK) == lowering.SO_KITEM) {
             it = i;
         }
@@ -12083,18 +12472,37 @@ void c_ptx[b](inout emit.Writer[_] w, inout U8[b] dst, in U8[_] text, in scan.To
         in Out[_] o) {
     w_str(w, dst, "#if defined(CINT_GPU_CUDA)");
     nl(w, dst);
-    w_str(w, dst, "static const char *const cg");
-    comp_path(w, dst, pbytes, o);
-    w_str(w, dst, "_ptx[] = {{");
-    nl(w, dst);
-    w_str(w, dst, "    \"");
-    emit.w_lines(w, 1);
-    back_ptx.write_ptx(w, dst, text, toks, sir, funcs, slots, ls, "cint_k_");
-    emit.w_lines(w, 0);
-    w_str(w, dst, "\",");
-    nl(w, dst);
-    w_str(w, dst, "}};");
-    nl(w, dst);
+    // Keep scalar entries separate so the stand-in executes the real
+    // lower path without having to parse cooperative instructions.
+    I64 variants = 1;
+    if (back_ptx.dot_module(sir, funcs, ls)) {
+        variants = 3;
+        if (back_ptx.mma_module(sir, funcs, slots, ls)) { variants = 4; }
+    }
+    for variant in 0..variants {
+        I64 tier = 52;
+        if (variant == 1) { tier = 61; }
+        if (variant >= 2) { tier = 80; }
+        w_str(w, dst, "static const char *const cg");
+        comp_path(w, dst, pbytes, o);
+        w_str(w, dst, "_ptx");
+        if (tier != 52) { emit.w_i64(w, dst, tier); }
+        if (variant == 2) { w_str(w, dst, "_scalar"); }
+        w_str(w, dst, "[] = {{");
+        nl(w, dst);
+        w_str(w, dst, "    \"");
+        emit.w_lines(w, 1);
+        if (variant == 3) {
+            back_ptx.write_mma(w, dst);
+        } else {
+            back_ptx.write_ptx(w, dst, text, toks, sir, funcs, slots, ls, "cint_k_", tier);
+        }
+        emit.w_lines(w, 0);
+        w_str(w, dst, "\",");
+        nl(w, dst);
+        w_str(w, dst, "}};");
+        nl(w, dst);
+    }
     w_str(w, dst, "#endif");
     nl(w, dst);
 }

@@ -1830,20 +1830,19 @@ class Interp(unittest.TestCase):
         for ci in probes:
             h = gen_expect.header(ci.read_text(encoding="utf-8"))
             rel = "probes/" + ci.name
-            r = subprocess.run([sys.executable, "-B", "-m", "cint_ref", "run", str(ci), "--case", h["case"], "--clause",
-                                h["clause"], "--entry", h["entries"][0], "--path", rel], cwd=ROOT / "ref",
-                               capture_output=True)
-            ref = r.stdout
-            self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertNotIn(b"\noutcome compile-error\n", ref, rel)
             got = cint_check.run_b1(tool, TESTS, cint_check.module_order(TESTS, rel), self.work / "probes" / ci.stem / "out")
             self.assertIsNotNone(got[2], "%s: %s" % (rel, got[1]))
-            for label, exe in INTERPS:
-                with self.subTest(build=label, program=rel):
-                    code, out, err = interp(exe, "observe", got[2][0], "--case", h["case"], "--entry",
-                                            h["entries"][0], "--clause", h["clause"])
-                    self.assertEqual((code, out.decode("ascii")), (0, ref.decode("ascii")), err)
-                    self.assertNotRegex(err, "Sanitizer|runtime error")
+            for entry in h["entries"]:
+                options = ["--case", h["case"], "--clause", h["clause"], "--entry", entry, "--format", "7"]
+                r = subprocess.run([sys.executable, "-B", "-m", "cint_ref", "run", str(ci), *options, "--path", rel],
+                                   cwd=ROOT / "ref", capture_output=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertNotIn(b"\noutcome compile-error\n", r.stdout, rel)
+                for label, exe in INTERPS:
+                    with self.subTest(build=label, program=rel, entry=entry):
+                        code, out, err = interp(exe, "observe", got[2][0], *options)
+                        self.assertEqual((code, out.decode("ascii")), (0, r.stdout.decode("ascii")), err)
+                        self.assertNotRegex(err, "Sanitizer|runtime error")
 
     def test_b1_wide_forms(self):
         """Box 15 forms no conformance case holds, emitted by B1 from compiler/tests/, on

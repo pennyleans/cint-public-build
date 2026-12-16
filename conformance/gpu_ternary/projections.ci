@@ -1,0 +1,45 @@
+// case: gpu_ternary/projections
+// clause: SPEC-02 B-23a, B-23b, SPEC-05 TR-GT-5
+// subset: cint-core-1 (GT kernels)
+// entry: run; args: none
+// Ragged output tiles. Three equivalent products use independently packed input rows.
+
+kernel project[m, n, k](in PT4[m, k] a, in PT5[m, k] b, in I8[m, k] c, in I8[n, k] x,
+                         out I32[m, n] p, out I64[m, n] q, out I32[m, n] r) over [i: m, j: n] {
+    p[i, j] = tdot(I32, a[i, ..], x[j, ..]);
+    q[i, j] = tdot(I64, b[i, ..], x[j, ..]);
+    r[i, j] = dot(I32, c[i, ..], x[j, ..]);
+}
+
+export I64 run() {
+    PT4[3, 37] a;
+    PT5[3, 37] b;
+    I8[3, 37] c;
+    I8[11, 37] x;
+    I32[3, 11] p;
+    I64[3, 11] q;
+    I32[3, 11] r;
+    for i in 0..3 {
+        for k in 0..37 {
+            I64 t = (i + k) % 3 - 1;
+            a[i, k] = t as T1;
+            b[i, k] = t as T1;
+            c[i, k] = t as I8;
+        }
+    }
+    for j in 0..11 {
+        for k in 0..37 { x[j, k] = ((j * 59 + k * 7) % 256 - 128) as I8; }
+    }
+    project(a, b, c, x, p, q, r);
+    I64 bad = 0;
+    for i in 0..3 {
+        for j in 0..11 {
+            I64 want = 0;
+            for k in 0..37 { want += (c[i, k] as I64) * (x[j, k] as I64); }
+            if ((p[i, j] as I64) != want || q[i, j] != want || (r[i, j] as I64) != want) {
+                bad += 1;
+            }
+        }
+    }
+    return bad;
+}

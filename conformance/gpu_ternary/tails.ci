@@ -1,0 +1,33 @@
+// case: gpu_ternary/tails
+// clause: SPEC-05 TR-GT-1 to TR-GT-4, SPEC-02 B-23a
+// subset: cint-core-1 (GT kernels)
+// entry: run; args: none
+// Every prefix leaves a live suffix. Include the empty product and the I8 minimum.
+
+kernel prefixes[n](in PT4[128] a, in PT5[128] b, in I8[128] x,
+                   out I32[n] p, out I64[n] q) over [i: n] {
+    p[i] = tdot(I32, a[0..i], x[0..i]);
+    q[i] = tdot(I64, b[0..i], x[0..i]);
+}
+
+export I64 run() {
+    PT4[128] a;
+    PT5[128] b;
+    I8[128] x;
+    I32[128] p;
+    I64[128] q;
+    I64 bad = 0;
+    for i in 0..128 {
+        T1 t = (i % 3 - 1) as T1;
+        a[i] = t;
+        b[i] = t;
+        x[i] = (i * 37 % 256 - 128) as I8;
+    }
+    prefixes(a, b, x, p, q);
+    I64 want = 0;
+    for i in 0..128 {
+        if ((p[i] as I64) != want || q[i] != want) { bad += 1; }
+        want += (i % 3 - 1) * (x[i] as I64);
+    }
+    return bad;
+}

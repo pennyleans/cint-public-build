@@ -1,0 +1,24 @@
+// case: gpu_ternary/gt_rs_25
+// clause: SPEC-05 TR-DIG-4, TR-DIG-6
+// subset: cint-core-1 (GT kernels)
+// entry: run; args: none
+// Port of ternary/scalar_rs_25. Build the operand on device and keep the I128 fault on host.
+// gt_faults.wide_count tests the corresponding out-of-range device count on I64.
+
+kernel top[n](in I64 x, in I64 shift, out I64[n] dst) over [i: n] {
+    dst[i] = rescale3(x, shift);
+}
+
+I128 drop(I128 x, I64 k) {
+    return rescale3(x, k);
+}
+
+export I64 run() {
+    I64[1] dst;
+    top(I64.max, 40, dst);
+    I128 one = dst[0] as I128;
+    I128 a = drop(one, 81);
+    "RS-25 {a}\n";
+    I128 b = drop(one, 82);
+    return (a + b) as I64;
+}

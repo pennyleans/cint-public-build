@@ -26,15 +26,15 @@ faults `E_BOUNDS` at the `[` (SPEC-01 IM-186); with rank 2 and above the
 record carries the dimension first (box 09 ruling R1), and a slice bound
 faults with `slice.checked.<E>` (R2). A copy checks its shape, then its
 aliasing (`copy.alias`, R8), before any element is written, and charges no
-fuel (R7). A reduction charges `ceil(n / 64)` units before it reads an
-element (SPEC-01 IM-139; R5, R6).
+fuel (R7). An array reduction charges `ceil(n / 64)` units before it reads an
+element (SPEC-01 IM-139; R5, R6), except `tdot` (SPEC-05 TR-FUEL-1).
 
 Kernels (box 09; SPEC-02): a dispatch evaluates its arguments left to right,
 runs the entry checks of F-5 in order (two-pass shape binding, K-6; the
 `where` constraints; the aliasing tests of A-5 for each written parameter;
 the dispatch charge of N fuel units, X-8), then the work-items in ascending
 linear order (K-9) over staging buffers (P-4), then the reduction epilogue
-in target declaration order (R-7), and publishes its outputs only when
+in target declaration order and then logical bin order (R-7), and publishes only when
 nothing faulted (P-1). A fault inside a dispatch carries the dispatch
 address and phase (F-8; CONF-11 format 4): at entry, the dispatch site and
 the caller's stack; in a work-item or the epilogue, the dispatch site as the
@@ -153,7 +153,14 @@ class ArrayVal:
 
     @classmethod
     def owned(cls, elem, shape, items, writable=True):
-        return cls(elem, items, 0, shape, views.row_major(shape), writable)
+        return cls(elem, items, 0, shape, views.storage_strides(elem, shape), writable)
+
+    @classmethod
+    def packed(cls, elem, shape):
+        """Allocate each row with its own zero padding (TR-VIEW-4)."""
+        strides = views.storage_strides(elem, shape)
+        buf = views.PackedTrits(elem, shape[0] * strides[0])
+        return cls(elem, buf, 0, shape, strides, True)
 
     def offsets(self):
         """The element offsets in row-major logical order (SPEC-01 IM-74)."""
@@ -179,6 +186,10 @@ class ArrayVal:
 
     def copy(self):
         """Owned storage holding a copy of the view's elements, in logical order."""
+        if self.elem in views.PACKED_GROUP:
+            dst = ArrayVal.packed(self.elem, self.shape)
+            assign_into(dst, self)
+            return dst
         return ArrayVal.owned(self.elem, self.shape, [_copy(x) for x in self.values()])
 
 
@@ -312,7 +323,7 @@ def zero_value(t, shape=None):
     if isinstance(t, ArrayType):
         shape = tuple(t.extents if shape is None else shape)
         if t.elem in views.PACKED_GROUP:
-            return ArrayVal.owned(t.elem, shape, views.PackedTrits(t.elem, shape[0]))
+            return ArrayVal.packed(t.elem, shape)
         return ArrayVal.owned(t.elem, shape, [zero_value(t.elem) for _ in range(views.count(shape))])
     return 0
 
@@ -725,14 +736,17 @@ class Machine:
                     self.fault(Fault("E_BOUNDS", "index.checked." + elem_ident(a.elem), lead + (Value("I64", v),),
                                      None, Value("I64", n)), e.pos)
                 origin += v * s
-        if e.view and a.elem in views.PACKED_GROUP and (origin % views.PACKED_GROUP[a.elem] or strides[0] != 1):
-            self.fault(Fault("E_UNSUPPORTED", "slice.checked." + elem_ident(a.elem),
-                             (Value("I64", origin), Value("I64", strides[0]))), e.pos)
+        k = len(e.items)
+        if e.view:
+            shape.extend(a.shape[k:])
+            strides.extend(a.strides[k:])
+            if a.elem in views.PACKED_GROUP and (origin % views.PACKED_GROUP[a.elem] or strides[-1] != 1):
+                self.fault(Fault("E_UNSUPPORTED", "slice.checked." + elem_ident(a.elem),
+                                 (Value("I64", origin), Value("I64", strides[-1]))), e.pos)
         self.step()
         if not e.view:
             return a.buf, origin
-        k = len(e.items)
-        return a.derive(origin, tuple(shape) + a.shape[k:], tuple(strides) + a.strides[k:])
+        return a.derive(origin, tuple(shape), tuple(strides))
 
     def _index(self, e):
         if getattr(e, "deref", None) is not None:
@@ -804,6 +818,11 @@ class Machine:
             raise AssertionError("call in constant evaluation")
         if kind == "member":
             return self.member(e)
+        if kind == "rand_u64":
+            key, c0, c1 = (self.eval(x) for x in e.values)
+            result = arith.threefry4x64_20((key, 0, 0, 0), (c0, c1, 0, 0))[0]
+            self.step()
+            return result
         if kind == "reduce":
             return self.reduction(e)
         if kind == "equal":
@@ -1160,6 +1179,7 @@ class Machine:
             if not t.contains(total):
                 self.fault(Fault("E_OVERFLOW", operation, (Value("I64", n),), total,
                                  Value(e.target, t.max if total > t.max else t.min)), e.pos)
+            self.step()
             return total
         xs = vals[-1]
         init = vals[0] if e.init is not None else None
@@ -1237,7 +1257,13 @@ class Machine:
             if k.params[i].mode == "in":
                 continue
             for x, u, w in arrays:
-                if x != i and _overlaps(v, w):
+                if x == i:
+                    continue
+                if isinstance(v.buf, views.PackedTrits):
+                    conflict = views.classify(v.key(), w.key(), v.buf.group) != "disjoint"
+                else:
+                    conflict = _overlaps(v, w)
+                if conflict:
                     self.fault(Fault("E_ALIAS", "bind.alias", (Value("I64", i), Value("I64", x))), site,
                                (v.descriptor(), w.descriptor()))
         # F-5 check 9: the dispatch charge of N units (X-8; box 09 ruling R7).
@@ -1251,14 +1277,21 @@ class Machine:
             if isinstance(t, ArrayType):
                 base[p.name] = v
                 if p.mode != "in":
-                    items = list(v.values()) if p.mode == "inout" else [0] * views.count(v.shape)
-                    staged[p.name] = base["\0w" + p.name] = ArrayVal.owned(t.elem, v.shape, items)
+                    if t.elem in views.PACKED_GROUP:
+                        stage = ArrayVal.packed(t.elem, v.shape)
+                    else:
+                        items = list(v.values()) if p.mode == "inout" else [0] * views.count(v.shape)
+                        stage = ArrayVal.owned(t.elem, v.shape, items)
+                    staged[p.name] = base["\0w" + p.name] = stage
             elif p.mode == "in":
                 base[p.name] = v
         self.frame = base
         for s in k.reductions:
-            d.acc[s.target] = _Acc(self.eval(s.init) if s.op == "fold_checked" else
-                                   None if s.op in ("min", "max") else 0)
+            if s.place is not None:
+                d.acc[s.target] = [_Acc(0) for _ in range(staged[s.target].shape[0])]
+            else:
+                d.acc[s.target] = _Acc(self.eval(s.init) if s.op == "fold_checked" else
+                                       None if s.op in ("min", "max") else 0)
         self.stack.append(site)
         d.phase = 1
         for wi in range(total):
@@ -1274,10 +1307,11 @@ class Machine:
             acc = d.acc[s.target]
             t = _range(s.rtype)
             if s.op == "sum":
-                if not t.contains(acc.value):
-                    self.fault(Fault("E_OVERFLOW", arith.op_id("sum", "checked", [_ident(s.elem), _ident(s.rtype)]),
-                                     (Value("I64", acc.n),), acc.value,
-                                     Value(s.rtype, t.max if acc.value > t.max else t.min)), s.call.pos)
+                if s.place is not None:
+                    for i, bin_acc in enumerate(acc):
+                        staged[s.target].buf[i] = self._finish_sum(s, bin_acc, t)
+                    continue
+                self._finish_sum(s, acc, t)
             elif s.op == "sum_wrap":
                 acc.value = t.wrap(acc.value)
             elif s.op in ("min", "max") and acc.n == 0:
@@ -1296,11 +1330,22 @@ class Machine:
                 cell[key] = results[p.name]
         return None
 
+    def _finish_sum(self, s, acc, t):
+        """Check only the exact final total of this scalar or logical bin (R-7)."""
+        if not t.contains(acc.value):
+            self.fault(Fault("E_OVERFLOW", arith.op_id("sum", "checked", [_ident(s.elem), _ident(s.rtype)]),
+                             (Value("I64", acc.n),), acc.value,
+                             Value(s.rtype, t.max if acc.value > t.max else t.min)), s.call.pos)
+        return acc.value
+
     def _reduce(self, s):
         """`reduce target = op(e);` (SPEC-02 R-1, R-2, R-6): one contribution, in ascending
         work-item order; `fold_checked` folds at once and faults at this statement's step."""
-        x = self.eval(s.value)
         acc = self.k.acc[s.target]
+        if s.place is not None:
+            _, index = self.subscript(s.place)
+            acc = acc[index]
+        x = self.eval(s.value)
         op = s.op
         if op == "fold_checked":
             t = _range(s.rtype)

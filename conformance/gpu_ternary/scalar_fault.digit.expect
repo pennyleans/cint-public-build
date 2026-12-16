@@ -1,0 +1,21 @@
+case gpu_ternary/scalar_fault.digit
+clause SPEC-05 TR-T27-6, TR-DIG-6, SPEC-02 F-6
+format 7
+source reference
+outcome fault
+stdout-bytes 0
+fuel-consumed 5
+fault.code E_SHIFT
+fault.operation shl3.checked.t27
+fault.operand T27 0
+fault.operand I64 -1
+fault.exact none
+fault.limit I64 27
+fault.position gpu_ternary/scalar_fault.ci:16:12
+fault.revision self
+fault.source-map self
+fault.phase work-item
+fault.kernel gpu_ternary.scalar_fault.shift
+fault.address 0 0 3
+fault.stack-depth 1
+fault.stack gpu_ternary/scalar_fault.ci:39:5

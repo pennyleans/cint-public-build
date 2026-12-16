@@ -386,16 +386,17 @@ export const I32 SO_AINIT = 73;
 //   SO_KALIAS     bind.alias: the views of written array parameter a (position c) and array
 //                 parameter b (position f); ty the element type
 //   SO_KFUEL      fuel.charge: the dispatch's N units, value a
-//   SO_KSTAGE     staging view a of written array parameter b; f 2 copies its elements in
+//   SO_KSTAGE     staging view a of written array parameter b; f 2 copies its elements in,
+//                 f 3 allocates indexed sum accumulators
 //   SO_KACC       the initial value b of the accumulator of scalar `out` a (fold_checked)
 //   SO_KPUSH      the dispatch site onto the stack; phase work-item
 //   SO_KITEM      work-item a: the step counter to 0, and the f `over` variables from slot b
 //                 at its indices over the extents from slot c (row-major, last fastest)
 //   SO_KSTEP      one counted operation of a work-item (SPEC-01 IM-113)
-//   SO_KRED       contribution a to the accumulator of scalar `out` b, reduction f
+//   SO_KRED       contribution a to `out` b (index c if an array), reduction f
 //                 (CINT_REDUCE_*), val the contribution's type, ty the target's
 //   SO_KPHASE     phase f (the epilogue)
-//   SO_KEPI       the epilogue of the accumulator of scalar `out` a, reduction f, val the
+//   SO_KEPI       epilogue of `out` a (staging view b if an array), reduction f, val the
 //                 contributions' type (sum), ty the target's
 //   SO_KPOP       the dispatch site off the stack
 //   SO_KPUB       publication: staging view b into array parameter a, or the accumulator
@@ -2744,7 +2745,7 @@ I64 arrayfn_values(in parse.Node[_] nodes, in resolve.Sem[_] sem, I64 x) {
 }
 
 // The CINT_REDUCE_* operation of reduction call x (rt/cint_rt.h section 14), 10 for
-// cint_rt_equal, 11 for cint_tdot_i32 (packed by I8), or 0.
+// cint_rt_equal, 11 for tdot (packed by I8), or 0.
 I64 reduce_op(in resolve.Sem[_] sem, I64 x) {
     switch (sem[x].lit_at) {
         case resolve.AF_SUM: return 1;
@@ -2928,6 +2929,7 @@ void arrayfn_step[n, t, m, ns, s, r](in U8[n] text, in scan.Token[t] toks, in pa
         sir[i].f += (16 * sem[x].lit_len) as I32;
     }
     site(sir, ls, i);
+    kernel_step(toks, sir, funcs, diag, ls, tk);
     give(ls, i, rty, first, i + 1);
 }
 
@@ -2970,11 +2972,6 @@ I64 kernel_stage(in SirFunc[_] funcs, in SirSlot[_] slots, in LState[_] ls, I64 
 void kernel_step[t, ns, r](in scan.Token[t] toks, inout Sir[ns] sir, in SirFunc[_] funcs,
         inout limits.CompilerDiag[r] diag, inout LState[_] ls, I64 tk) {
     if (in_kernel(funcs, ls)) {
-        if (ls[0].nsir > 0 && is_tern(sir[ls[0].nsir - 1].ty)) {
-            // A ternary value in a kernel (SPEC-05 TR-IMPL-1, OQ-474 A: C9102).
-            unsupported(toks, diag, ls, tk, U_TYPE);
-            return;
-        }
         _ = add_sir(toks, sir, diag, ls, SO_KSTEP, T_NONE, tk);
     }
 }
@@ -4181,7 +4178,9 @@ void builtin_step[n, t, ns, s, r](in U8[n] text, in scan.Token[t] toks, in parse
     if (k < nv) {
         st[f].state = (k + 1) as I32;
         I32 w = st[f].d;
-        if (rot && k == 1) {
+        if (id == fold.BI_RAND_U64) {
+            w = T_U64;
+        } else if (rot && k == 1) {
             w = T_NONE;
         } else if (w == T_NONE && same) {
             w = want;
@@ -6154,7 +6153,7 @@ I64 array_kind(in parse.Node[_] nodes, in resolve.Sem[_] sem, I64 y) {
     if (slot_elem(ty) != fold.TY_BOOL) {
         bytes = fold.ty_width(slot_elem(ty)) / 8;
     }
-    if (sat_mul(total, bytes) > 4096) {
+    if (sat_mul(total, bytes) > 4096 || (resolve.array_rank(ty) > 1 && fold.ty_packed(slot_elem(ty)))) {
         return 2;
     }
     return 1;
@@ -7036,7 +7035,8 @@ void lower_array_var[n, t, m, ns, nl, r](in U8[n] text, in scan.Token[t] toks, i
     if (ety != T_BOOL) {
         bytes = fold.ty_width(ety as I64) / 8;
     }
-    if (fixed && total * bytes > 4096) {
+    if (fixed && (total * bytes > 4096 || (rk > 1 && group_size(ety) > 1))) {
+        // Packed rows require independent tail padding, even for a small static matrix.
         // Run-time storage from the frame arena (decision 2026-10-06 on OQ-213).
         fixed = false;
     }
@@ -8490,7 +8490,7 @@ void element_read[t, ns, r](in scan.Token[t] toks, inout Sir[ns] sir, in SirFunc
         return;
     }
     kernel_step(toks, sir, funcs, diag, ls, tk);
-    I32 ety = array_elem(slots[k].ty);
+    I32 ety = indexed_type(array_elem(slots[k].ty));
     I64 i = def_sir(toks, sir, diag, ls, SO_ELOAD, ety, tk);
     if (i < 0) {
         return;
@@ -8670,10 +8670,24 @@ void lower_reduce[n, t, m, ns, r](in U8[n] text, in scan.Token[t] toks, in parse
     I64 ctk = nodes[nodes[c].a as I64].tok as I64;
     I64 q = find_slot(text, toks, funcs, slots, ls, nodes[x].c as I64);
     I64 op = kernel_reduce_op(sem, x);
-    if (q < 0 || slots[q].kind != SK_KOUT || op == 0 || (op == 4 && is_q(slots[q].ty) && is_limbs(slots[q].ty))) {
+    Bool indexed = nodes[x].b >= 0;
+    if (q < 0 || (indexed && (slots[q].kind != SK_NVIEW || op != 1)) || (!indexed && slots[q].kind != SK_KOUT) ||
+            op == 0 || (op == 4 && is_q(slots[q].ty) && is_limbs(slots[q].ty))) {
         // fold_checked into fixed point of 128 bits is not lowered yet (games wave G2b).
         unsupported(toks, diag, ls, nodes[x].tok as I64, U_STATEMENT);
         return;
+    }
+    I64 bin = -1;
+    if (indexed) {
+        // R-1b: check the place before evaluating the contribution. A bin is
+        // a logical index, independent of the destination's origin and stride.
+        I64 bracket = nodes[x].d as I64;
+        if (!lower_expr(text, toks, nodes, sem, sir, funcs, slots, st, diag, ls, nodes[x].b as I64, T_I64)) {
+            return;
+        }
+        bin = ls[0].rv;
+        if (index_check(toks, sir, diag, ls, array_elem(slots[q].ty), q, bin, bracket) < 0) { return; }
+        kernel_step(toks, sir, funcs, diag, ls, bracket);
     }
     I64 v = nodes[c].b as I64;
     if (op == 4) {
@@ -8683,12 +8697,13 @@ void lower_reduce[n, t, m, ns, r](in U8[n] text, in scan.Token[t] toks, in parse
     if (!lower_expr(text, toks, nodes, sem, sir, funcs, slots, st, diag, ls, v, ety)) {
         return;
     }
-    I64 i = add_sir(toks, sir, diag, ls, SO_KRED, slots[q].ty, ctk);
+    I64 i = add_sir(toks, sir, diag, ls, SO_KRED, sem[x].ty as I32, ctk);
     if (i < 0) {
         return;
     }
     sir[i].a = ls[0].rv as I32;
     sir[i].b = q as I32;
+    if (indexed) { sir[i].c = bin as I32; }
     sir[i].f = op as I32;
     sir[i].val = ety as I64;
     if (op == 4) {
@@ -8889,7 +8904,7 @@ void element_assign[n, t, m, ns, r](in U8[n] text, in scan.Token[t] toks, in par
         return;
     }
     kernel_step(toks, sir, funcs, diag, ls, ttk);
-    I32 ety = array_elem(slots[q].ty);
+    I32 ety = indexed_type(array_elem(slots[q].ty));
     if (!lower_expr(text, toks, nodes, sem, sir, funcs, slots, st, diag, ls, nodes[g].b as I64, ety)) {
         return;
     }
@@ -9099,6 +9114,8 @@ void lower_kernel[t, m, ns, nf, r](inout U8[_] text, in scan.Token[t] toks, in p
             I64 cin = 1;
             if (nodes[p].op == scan.KW_INOUT) {
                 cin = 2;
+            } else if ((sem[p].flags & resolve.SEM_INDEXED_SUM) != 0) {
+                cin = 3;
             }
             if (sv < 0 || kernel_node(toks, sir, diag, ls, SO_KSTAGE, array_elem(slots[q].ty), sv, q, 0, cin, tk) < 0) {
                 return;
@@ -9205,16 +9222,24 @@ void lower_kernel[t, m, ns, nf, r](inout U8[_] text, in scan.Token[t] toks, in p
     sir[en].a = lp as I32;
     sir[ph].f = 2;
     // R-7: the epilogue of each reduction, in parameter order, at its callee name.
+    p = nodes[x].b as I64;
     for i in 0..np {
         I64 q = p0 + i;
+        I64 rd = -1;
         if (slots[q].kind == SK_KOUT) {
-            I64 rd = (slots[q].live - 2) as I64;
+            rd = (slots[q].live - 2) as I64;
+        } else if ((sem[p].flags & resolve.SEM_INDEXED_SUM) != 0) {
+            rd = kernel_reduce(text, toks, nodes, x, nn, nodes[p].tok as I64);
+        }
+        p = nodes[p].next as I64;
+        if (rd >= 0) {
             I64 op = kernel_reduce_op(sem, rd);
-            I64 ep = add_sir(toks, sir, diag, ls, SO_KEPI, slots[q].ty, nodes[nodes[nodes[rd].a as I64].a as I64].tok as I64);
+            I64 ep = add_sir(toks, sir, diag, ls, SO_KEPI, sem[rd].ty as I32, nodes[nodes[nodes[rd].a as I64].a as I64].tok as I64);
             if (ep < 0) {
                 return;
             }
             sir[ep].a = q as I32;
+            if (slots[q].kind == SK_NVIEW) { sir[ep].b = slots[q].live - 3; }
             sir[ep].f = op as I32;
             sir[ep].val = sem[rd].opty;
             if (op == 1 || op == 6 || op == 7) {

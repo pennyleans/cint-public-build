@@ -373,6 +373,27 @@ def _convert(form, source, operands, target, mode):
     raise ValueError("unknown form %r" % (form,))
 
 
+def threefry4x64_20(key, counter):
+    """Random123 1.14.0 word order (SPEC-02 N-2). All operations are on U64."""
+    rotations = ((14, 16), (52, 57), (23, 40), (5, 37),
+                 (25, 33), (46, 12), (58, 22), (32, 32))
+    mask = (1 << 64) - 1
+    schedule = (*key, 0x1BD11BDAA9FC1A22 ^ key[0] ^ key[1] ^ key[2] ^ key[3])
+    words = list(counter)
+    for injection in range(6):
+        for i in range(4):
+            words[i] = (words[i] + schedule[(injection + i) % 5] + (injection if i == 3 else 0)) & mask
+        if injection == 5:
+            break
+        for r in range(4):
+            for i, shift in zip((0, 2), rotations[(4 * injection + r) % 8]):
+                b = words[i + 1]
+                words[i] = (words[i] + b) & mask
+                words[i + 1] = words[i] ^ (((b << shift) & mask) | (b >> (64 - shift)))
+            words[1], words[3] = words[3], words[1]
+    return tuple(words)
+
+
 def _arity(operands, n):
     if len(operands) != n:
         raise ValueError("expected %d operands, got %d" % (n, len(operands)))

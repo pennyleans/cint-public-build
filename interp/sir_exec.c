@@ -153,6 +153,10 @@ struct cint_sir_image {
  * sum and sum_wrap, the running value, and the contributions so far. */
 typedef struct ex_acc {
     cint_zacc z;
+    void *bins;
+    int wide_bins;
+    int64_t bins_held;
+    uint64_t *stage;
     uint64_t r;
     int64_t n;
     cint_wzacc wz;     /* with a wide side (box 15; back_c.ci, wide_acc): a sum's exact total */
@@ -222,6 +226,7 @@ static int storage(int sc)
  * bits (rt/cint_fixed.h), as compiled C passes them (back_c.ci, tag_name). */
 static uint32_t tag_of(int sc)
 {
+    if (sc_is_pt(sc)) return sc == SC_PT4 ? CINT_TAG_PT4 : CINT_TAG_PT5;
     return sc_is_q(sc) ? CINT_QT(TAGS[storage(sc)], sc_qfrac(sc)) : sc_is_t(sc) ? (sc == SC_T1 ? CINT_TAG_T1 : CINT_TAG_T27)
                                                                    : TAGS[sc];
 }
@@ -457,6 +462,8 @@ static int lane_q(cint_ctx *ctx, cint_site s, const si_node *n, const uint64_t *
 static int arith(cint_ctx *ctx, cint_site s, const si_node *n, const uint64_t *v, cint_count k, uint64_t *out)
 {
     int sc = n->op == OP_BUILTIN ? n->t2 : n->t1;
+    /* muldiv uses the result's carrier but passes the actual tag as aux. */
+    if (sc_is_t(sc)) sc = sc == SC_T1 ? SC_I8 : SC_I64;
     switch (sc) {
     case SC_I8: return arith_i8(ctx, s, n, v, k, out);
     case SC_I16: return arith_i16(ctx, s, n, v, k, out);
@@ -632,7 +639,7 @@ static int tdigit(cint_ctx *ctx, cint_site s, const si_node *n, uint64_t a, cint
  * digit operation on any operand type. Comparisons, loads and stores of a carrier are its integer's. */
 static int tern_node(const si_node *n)
 {
-    if (n->op == OP_BUILTIN) return n->sub >= BI_SIGN;
+    if (n->op == OP_BUILTIN) return n->sub >= BI_SIGN && n->sub <= BI_RESCALE3_REM;
     if (n->op == OP_AS) return sc_is_t(n->t1) || sc_is_t(n->t2);
     return (n->op == OP_BIN || n->op == OP_UN) && sc_is_t(n->t1);
 }
@@ -1475,7 +1482,11 @@ static int view_op(cint_sir_image *x, cint_ctx *ctx, ex_frame *fr, const si_node
         yv = vdesc(&b, packed ? sizeof(uint64_t) : q);
         if (!inside(a) || !inside(&b))
             return cint_index_check(ctx, s, ICHECK[0], a->origin, a->span);
-        if (packed) {   /* tdot: packed trit offsets in xv, the low I8 byte of each cell in yv */
+        if (packed && n->t2 == SC_I64) {
+            int64_t total = 0;
+            st = cint_tdot_i64(ctx, s, sc_group(n->t1), &xv, &yv, &total);
+            r = EX_OUT_S(total);
+        } else if (packed) {   /* tdot: packed trit offsets in xv, the low I8 byte of each cell in yv */
             int32_t total = 0;
             st = cint_tdot_i32(ctx, s, sc_group(n->t1), &xv, &yv, &total);
             r = EX_OUT_S(total);
@@ -1532,8 +1543,16 @@ static int view_op(cint_sir_image *x, cint_ctx *ctx, ex_frame *fr, const si_node
             a->stride[g] = e;
             e = cint_rt_mul_ovf_i64_p(e, a->shape[g], &e) ? INT64_MAX : e;
         }
-        st = sc_is_pt(n->t1) ? cint_rt_scratch_pt(ctx, s, e, sc_group(n->t1), &p)
-                              : cint_rt_scratch(ctx, s, e, (size_t)n->value * sizeof(uint64_t), &p);
+        if (sc_is_pt(n->t1)) {
+            cint_vdesc row = vdesc(a, 1u);
+            if (!cint_rt_pt_alloc(ctx, s, &row, e, sc_group(n->t1), true)) return 0;
+            a->stride[0] = row.stride[0];
+            a->origin = 0;
+            if (row.rank == 2) e = row.shape[0] * row.stride[0];
+            p = row.base;
+        } else {
+            st = cint_rt_scratch(ctx, s, e, (size_t)n->value * sizeof(uint64_t), &p);
+        }
         a->base = st ? p : a->base;
         a->span = st ? e : 0;
         a->held = st ? at + 1 : a->held;
@@ -1565,6 +1584,9 @@ static int view_op(cint_sir_image *x, cint_ctx *ctx, ex_frame *fr, const si_node
             } else {   /* at the frame's own mark at least: a mark the text never took reads as 0 */
                 int64_t at = mk[1] > fr->mark[1] ? mk[1] : fr->mark[1];
                 cint_rt_scratch_release(ctx, at);
+                if (fr->f->kind == FN_KERNEL)
+                    for (uint32_t p = 0; p < fr->f->nparam; ++p)
+                        if (fr->acc[p].bins_held > at) fr->acc[p].bins = NULL;
                 for (uint32_t k = 0; k < fr->f->nslot + fr->f->nparam; k++) {
                     if (fr->slot[k].held > at) {   /* its storage given back: it reads as nothing, as unbound */
                         fr->slot[k] = ref1(fr->cell, 0);
@@ -1779,8 +1801,28 @@ static int kernel_op(cint_sir_image *x, cint_ctx *ctx, ex_frame *fr, const si_no
         cint_vdesc g, a = vdesc(&fr->par[o[1].index], 1u);
         ex_ref *d = &fr->slot[o->index];
         int64_t at = cint_rt_scratch_mark(ctx);
-        if (!cint_rt_dispatch_stage(ctx, s, &g, &a, limbs(ps[o[1].index].ty.scalar) * sizeof(uint64_t), o[2].value == 2))
-            return 0;
+        int elem = ps[o[1].index].ty.scalar;
+        if (sc_is_pt(elem)) {
+            if (!inside(&fr->par[o[1].index])) return cint_index_check(ctx, s, ICHECK[0], -1, 0);
+            if (!cint_pt_view(ctx, s, sc_group(elem), &a)) return 0;
+            g = a;
+            if (!cint_rt_pt_alloc(ctx, s, &g, 0, sc_group(elem), false)) return 0;
+            if (o[2].value == 2) cint_pt_copy(sc_group(elem), &g, &a);
+        } else {
+            if (o[2].value >= 3) {
+                cint_vdesc bins;
+                ex_acc *sum = &fr->acc[o[1].index];
+                sum->wide_bins = o[2].value == 4;
+                size_t size = sum->wide_bins ? sizeof(cint_kwbin) : sizeof(cint_kbin);
+                if (!cint_rt_dispatch_stage(ctx, s, &bins, &a, size, false)) return 0;
+                sum->bins = bins.base;
+                sum->bins_held = at + 1;
+                at = cint_rt_scratch_mark(ctx);
+            }
+            if (!cint_rt_dispatch_stage(ctx, s, &g, &a, limbs(elem) * sizeof(uint64_t), o[2].value == 2))
+                return 0;
+            if (o[2].value >= 3) fr->acc[o[1].index].stage = g.base;
+        }
         memset(d, 0, sizeof *d);
         d->base = g.base;
         d->origin = g.origin;
@@ -1792,6 +1834,7 @@ static int kernel_op(cint_sir_image *x, cint_ctx *ctx, ex_frame *fr, const si_no
             d->stride[k] = g.stride[k];
             d->span *= k < g.rank ? g.shape[k] : 1;   /* the elements cint_rt_scratch counted */
         }
+        if (sc_is_pt(elem) && g.rank == 2) d->span = g.shape[0] * g.stride[0];
         break;
     }
     case OP_KACC:
@@ -1833,7 +1876,22 @@ static int kernel_op(cint_sir_image *x, cint_ctx *ctx, ex_frame *fr, const si_no
         break;
     case OP_KRED:   /* contribution v (back_c.ci, c_kred) */
         v = is_wide(n->t1) ? 0u : vget(fr, o + 1);
-        if (is_wide(sc) || is_wide(n->t1)) {
+        if (n->nopd == 3u) {
+            int64_t idx = cint_rt_sext(vget(fr, o + 2), 64u);
+            int64_t len = fr->par[o->index].shape[0];
+            if (ac->bins == NULL || ac->wide_bins != is_wide(n->t1))
+                return cint_index_check(ctx, s, ICHECK[sc], idx, 0);
+            if (idx < 0 || idx >= len) return cint_index_check(ctx, s, ICHECK[sc], idx, len);
+            if (ac->wide_bins) {
+                cint_kwbin *bin = (cint_kwbin *)ac->bins + idx;
+                cint_wzacc_add(&bin->z, tag_of(n->t1), wget(fr, o + 1));
+                bin->n++;
+            } else {
+                cint_kbin *bin = (cint_kbin *)ac->bins + idx;
+                cint_zacc_add(&bin->z, tag_of(n->t1), v);
+                bin->n++;
+            }
+        } else if (is_wide(sc) || is_wide(n->t1)) {
             st = kred_wide(ctx, s, fr, n, sc, ac, o + 1);
         } else if (n->sub == CINT_REDUCE_SUM || n->sub == CINT_REDUCE_SUM_WRAP) {
             cint_zacc_add(&ac->z, tag_of(n->t1), v);
@@ -1855,6 +1913,26 @@ static int kernel_op(cint_sir_image *x, cint_ctx *ctx, ex_frame *fr, const si_no
         fr->kph = CINT_PHASE_EPILOGUE;
         break;
     case OP_KEPI:   /* sum's fit and sum_wrap's total; min and max of no contribution fault */
+        if (n->nopd == 2u) {
+            int64_t len = fr->par[o->index].shape[0];
+            ex_ref *stage = &fr->slot[o[1].index];
+            if (ac->bins == NULL || ac->wide_bins != is_wide(n->t1) || stage->base != ac->stage || stage->span != len)
+                return cint_index_check(ctx, s, ICHECK[sc], -1, len);
+            for (int64_t i = 0; i < len; ++i) {
+                if (ac->wide_bins) {
+                    cint_kwbin *wide = (cint_kwbin *)ac->bins + i;
+                    ex_obj value = {0};
+                    if (!cint_rt_wzacc_fit(ctx, s, "sum", tag_of(n->t1), tag_of(sc), wide->n, &wide->z, &value))
+                        return 0;
+                    stage->base[i] = narrow_obj(sc, &value);
+                    continue;
+                }
+                cint_kbin *bin = (cint_kbin *)ac->bins + i;
+                if (!cint_rt_zacc_fit(ctx, s, "sum", tag_of(n->t1), tag_of(sc), bin->n, &bin->z, &stage->base[i]))
+                    return 0;
+            }
+            break;
+        }
         if ((n->sub == CINT_REDUCE_SUM || n->sub == CINT_REDUCE_SUM_WRAP) && (is_wide(sc) || is_wide(n->t1))) {
             /* a wide side: the exact total fits through cint_rt_wzacc_fit, a narrow target into its C
              * object; sum_wrap ran on the running value */
@@ -1883,7 +1961,17 @@ static int kernel_op(cint_sir_image *x, cint_ctx *ctx, ex_frame *fr, const si_no
             *fr->par[o->index].base = canon(sc, ac->r);
         } else {
             cint_vdesc dv = vdesc(&fr->par[o->index], 1u), sv = vdesc(&fr->slot[o[1].index], 1u);
-            st = cint_rt_copy_view(ctx, s, &dv, &sv, limbs(ps[o->index].ty.scalar) * sizeof(uint64_t));
+            int elem = ps[o->index].ty.scalar;
+            if (sc_is_pt(elem)) {
+                if (dv.rank != sv.rank || dv.shape[0] != sv.shape[0] || dv.shape[1] != sv.shape[1] ||
+                    !inside(&fr->par[o->index]) || !inside(&fr->slot[o[1].index]))
+                    return cint_index_check(ctx, s, ICHECK[0], -1, 0);
+                if (!cint_pt_view(ctx, s, sc_group(elem), &dv) || !cint_pt_view(ctx, s, sc_group(elem), &sv))
+                    return 0;
+                cint_pt_copy(sc_group(elem), &dv, &sv);
+            } else {
+                st = cint_rt_copy_view(ctx, s, &dv, &sv, limbs(elem) * sizeof(uint64_t));
+            }
         }
         break;
     default:
@@ -2294,7 +2382,9 @@ static int run_body(cint_sir_image *x, cint_ctx *ctx, ex_frame *fr, uint64_t *re
                 r = n->t1 == SC_BOOL ? !v[0] : canon(n->t1, ~v[0]);
             } else {
                 uint64_t step = x->step++;
-                if (n->op == OP_BUILTIN && n->sub >= BI_HADD) {   /* lane Q (S-1 U-1) */
+                if (n->op == OP_BUILTIN && n->sub == BI_RAND_U64) {
+                    r = cint_rand_u64(v[0], v[1], v[2]);
+                } else if (n->op == OP_BUILTIN && n->sub >= BI_HADD) {   /* lane Q (S-1 U-1) */
                     st = lane_q(ctx, s, n, v, &r);
                 } else if (sc_is_q(n->t1) || (n->op == OP_AS && sc_is_q(n->t2))) {   /* fixed point (box 15) */
                     st = qnode(ctx, s, n, v, &r, &fr->etag);

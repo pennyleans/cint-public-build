@@ -1,0 +1,16 @@
+// case: gpu_ternary/gt_lit_03
+// clause: SPEC-05 TR-LIT-1, SPEC-01 IM-23
+// subset: cint-core-1 (GT kernels)
+// entry: run; args: none
+// Port of ternary/scalar_lit_03.
+
+kernel check[n](in I8[n] a, out I8[n] b) over [i: n] {
+    b[i] = 0tPPPPPP;
+}
+
+export I64 run() {
+    I8[1] a = [1];
+    I8[1] b;
+    check(a, b);
+    return b[0] as I64;
+}

@@ -1,0 +1,9 @@
+case gpu_ternary/gt_t27_values
+clause SPEC-05 TR-T27-2, TR-PRIN-4
+format 7
+source reference
+outcome value
+stdout-bytes 1247
+stdout-sha256 6795f25f713a5c55631b9c19d4116db220d35c191091612b036b276b6916ec1c
+return I64 12344
+fuel-consumed 273

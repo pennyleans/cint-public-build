@@ -1,0 +1,11 @@
+case gpu_ternary/gt_storage
+clause SPEC-05 TR-T1-2, TR-T27-2, SPEC-02 B-23
+format 7
+source reference
+outcome value
+stdout-bytes 100
+stdout-sha256 887379ffadfa70426ce5f514d6a3ccdfba08eb73fc3d8a4b9ab45be50a32c6bd
+return I64 0
+fuel-consumed 77
+state.global gpu_ternary.gt_storage total T27 -8
+state.global gpu_ternary.gt_storage last T1 -1

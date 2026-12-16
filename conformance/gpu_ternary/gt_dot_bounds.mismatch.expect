@@ -1,0 +1,22 @@
+case gpu_ternary/gt_dot_bounds.mismatch
+clause SPEC-05 TR-VIEW-1, TR-GT-3, SPEC-02 F-6
+format 7
+source reference
+outcome fault
+stdout-bytes 0
+fuel-consumed 19
+fault.code E_SHAPE
+fault.operation tdot.checked.pt5.i8
+fault.operand I64 0
+fault.operand I64 7
+fault.exact none
+fault.limit I64 6
+fault.position gpu_ternary/gt_dot_bounds.ci:7:14
+fault.revision self
+fault.source-map self
+fault.phase work-item
+fault.kernel gpu_ternary.gt_dot_bounds.read_row
+fault.address 0 0 4
+fault.stack-depth 2
+fault.stack gpu_ternary/gt_dot_bounds.ci:26:12
+fault.stack gpu_ternary/gt_dot_bounds.ci:17:5

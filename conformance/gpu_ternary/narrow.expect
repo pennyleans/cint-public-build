@@ -1,0 +1,8 @@
+case gpu_ternary/narrow
+clause SPEC-02 K-10, B-23
+format 4
+source reference
+outcome value
+stdout-bytes 0
+return I64 0
+fuel-consumed 513

@@ -16,7 +16,7 @@ PACKED_GROUP = {"PT4": 4, "PT5": 5}
 
 
 class PackedTrits:
-    """A private row with a trit-slot interface and zero padding (SPEC-05 5.1 to 5.3)."""
+    """Private rows with a trit-slot interface and zero padding (SPEC-05 5.1 to 5.3)."""
 
     def __init__(self, elem, length):
         self.group = PACKED_GROUP[elem]
@@ -39,6 +39,14 @@ class PackedTrits:
         else:
             # TR-WR-1: replace just this coefficient of the balanced expansion.
             self.data[byte] = (self.data[byte] + (trit - self[slot]) * 3 ** i) % 256
+
+
+def storage_strides(elem, shape):
+    """Packed rows start on byte boundaries even when the final group is partial."""
+    if elem in PACKED_GROUP:
+        group = PACKED_GROUP[elem]
+        shape = (*shape[:-1], -(-shape[-1] // group) * group)
+    return row_major(shape)
 
 
 def row_major(shape) -> tuple:
@@ -108,7 +116,7 @@ def bounds(origin, shape, strides):
     return lo, hi
 
 
-def classify(p, q) -> str:
+def classify(p, q, group=1) -> str:
     """The pairwise decision of SPEC-02 A-5 for two views (buffer, origin, shape, strides):
     `disjoint`, `identical` (T3), `overlap` (T4), or `uncertain`. Buffers are compared by
     key: the executor passes `id()` of the buffer list, the checker a static key."""
@@ -120,14 +128,14 @@ def classify(p, q) -> str:
         return "disjoint"                                            # T1: different buffers
     plo, phi = bounds(po, ps, pt)
     qlo, qhi = bounds(qo, qs, qt)
-    if phi < qlo or qhi < plo:
-        return "disjoint"                                            # T1
+    if phi // group < qlo // group or qhi // group < plo // group:
+        return "disjoint"                                            # T1 (V-3a: compare bytes)
     g = 0
     for shape, strides in ((ps, pt), (qs, qt)):
         for n, s in zip(shape, strides):
             if n > 1:
                 g = math.gcd(g, abs(s))
-    if g >= 2 and po % g != qo % g:
+    if group == 1 and g >= 2 and po % g != qo % g:
         return "disjoint"                                            # T2
     if po == qo and tuple(ps) == tuple(qs) and tuple(pt) == tuple(qt):
         return "identical"                                           # T3

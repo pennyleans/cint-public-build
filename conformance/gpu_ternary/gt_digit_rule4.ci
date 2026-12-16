@@ -1,0 +1,16 @@
+// case: gpu_ternary/gt_digit_rule4
+// clause: SPEC-05 TR-DIG-0, SPEC-01 IM-21
+// subset: cint-core-1 (GT kernels)
+// entry: run; args: none
+// Port of ternary/scalar_digit_rule4.
+
+kernel check[n](in T27[n] a, out T27[n] b) over [i: n] {
+    b[i] = a[i] + shl3(1, 2);
+}
+
+export I64 run() {
+    T27[1] a = [1];
+    T27[1] b;
+    check(a, b);
+    return b[0] as I64;
+}

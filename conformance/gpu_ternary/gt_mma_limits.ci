@@ -1,0 +1,51 @@
+// case: gpu_ternary/gt_mma_limits
+// clause: SPEC-02 B-22a, B-23b, SPEC-05 TR-GT-5
+// subset: cint-core-1 (GT kernels)
+// entry: run, overflow; args: none
+
+kernel dense[m, k, n](in I8[m, k] a, in I8[n, k] x, out I32[m, n] y) over [i: m, j: n] {
+    y[i, j] = dot(I32, a[i, ..], x[j, ..]);
+}
+
+kernel wide[m, k, n](in I8[m, k] a, in I8[n, k] x, out I64[m, n] y) over [i: m, j: n] {
+    y[i, j] = dot(I64, a[i, ..], x[j, ..]);
+}
+
+// The first 131072 terms total 2^31. Only the final sum must fit.
+I64 cancel[k](in I8[k] extent_source) {
+    I8[1, k] a;
+    I8[1, k] x;
+    I32[1, 1] y;
+    I64[1, 1] z;
+    fill(a, -128);
+    fill(x, -128);
+    x[0, k - 1] = 0;
+    wide(a, x, z);
+    x[0, k - 1] = 1;
+    dense(a, x, y);
+    "{z[0, 0]} {y[0, 0]}\n";
+    return z[0, 0] - (y[0, 0] as I64);
+}
+
+// Columns 1 and 8 overflow in different tiles. Item 0 pays its full charge.
+I32 compete[k](in I8[k] extent_source) {
+    I8[1, k] a;
+    I8[9, k] x;
+    I32[1, 9] y;
+    fill(a, -128);
+    fill(x[1, ..], -128);
+    fill(x[8, ..], -128);
+    dense(a, x, y);
+    return y[0, 0];
+}
+
+// Bind k at run time because static rank-two extents are limited to 3070.
+export I64 run() {
+    I8[131073] shape;
+    return cancel(shape);
+}
+
+export I32 overflow() {
+    I8[131072] shape;
+    return compete(shape);
+}

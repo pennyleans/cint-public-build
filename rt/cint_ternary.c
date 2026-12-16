@@ -288,20 +288,34 @@ bool cint_rt_as_wide_ternary(cint_ctx *ctx, cint_site site, uint32_t form, uint3
 bool cint_pt_view(cint_ctx *ctx, cint_site site, unsigned group, const cint_vdesc *view)
 {
     if (cint_rt_faulted(ctx)) return false;
-    if ((group != 4u && group != 5u) || view == NULL || view->rank != 1) return fault_refused(ctx, site);
-    if (view->stride[0] != 1 || view->origin % group != 0) {
-        int64_t ops[2] = {view->origin, view->stride[0]};
+    if ((group != 4u && group != 5u) || view == NULL || view->rank < 1 || view->rank > 2)
+        return fault_refused(ctx, site);
+    int64_t step = view->stride[view->rank - 1];
+    if (step != 1 || view->origin % group != 0 || (view->rank == 2 && view->stride[0] % group != 0)) {
+        int64_t ops[2] = {view->origin, step};
         return fault_i64s(ctx, site, CINT_E_UNSUPPORTED, group == 4u ? "slice.checked.pt4" : "slice.checked.pt5",
                           ops, 2u, false, 0);
     }
     return true;
 }
 
+/* Publish selected trits only, including a ragged final byte shared with the parent. */
+void cint_pt_copy(unsigned group, const cint_vdesc *dst, const cint_vdesc *src)
+{
+    int64_t rows = dst->rank == 2 ? dst->shape[0] : 1, cols = dst->shape[dst->rank - 1];
+    if (cols == 0) return;
+    for (int64_t i = 0; i < rows; ++i) {
+        int64_t d = dst->origin + i * dst->stride[0], s = src->origin + i * src->stride[0];
+        for (int64_t j = 0; j < cols; ++j)
+            cint_pt_set(dst->base, group, d + j, cint_pt_get(src->base, group, s + j));
+    }
+}
+
 /* TR-DOT-5. A chunk contributes at most 65520 * 128 in magnitude and
  * all n <= INT64_MAX products together less than 2^70. Narrow once.
  * No reduction fuel is charged (TR-FUEL-1). */
-bool cint_tdot_i32(cint_ctx *ctx, cint_site site, unsigned group, const cint_vdesc *w,
-                   const cint_vdesc *x, int32_t *out)
+static bool tdot(cint_ctx *ctx, cint_site site, unsigned group, const cint_vdesc *w,
+                 const cint_vdesc *x, uint32_t result, void *out)
 {
     const char *op = group == 4u ? "tdot.checked.pt4.i8" : "tdot.checked.pt5.i8";
     cint_rt_z128 sum = z_make(false, 0u, 0u);
@@ -337,16 +351,30 @@ bool cint_tdot_i32(cint_ctx *ctx, cint_site site, unsigned group, const cint_vde
         sum = cint_rt_z_add(sum, cint_rt_z_from_bits(CINT_TAG_I64, (uint64_t)part));
         i += count;
     }
-    if (cint_rt_z_cmp(sum, cint_rt_z_min(CINT_TAG_I32)) < 0 || cint_rt_z_cmp(sum, cint_rt_z_max(CINT_TAG_I32)) > 0) {
+    if (cint_rt_z_cmp(sum, cint_rt_z_min(result)) < 0 || cint_rt_z_cmp(sum, cint_rt_z_max(result)) > 0) {
         cint_fault_record *rec = cint_rt_record_begin(ctx, site, CINT_E_OVERFLOW);
         if (rec != NULL) {
             cint_rt_record_op(rec, op);
             /* IM-81 defers view identities until arrays have canonical identifiers. */
             cint_rt_record_operand(rec, CINT_TAG_I64, (uint64_t)n);
-            cint_rt_record_range(rec, sum, CINT_TAG_I32);
+            cint_rt_record_range(rec, sum, result);
         }
         return false;
     }
-    *out = (int32_t)cint_rt_sext(z_bits(sum), 64u);
+    int64_t value = cint_rt_sext(z_bits(sum), 64u);
+    if (result == CINT_TAG_I32) *(int32_t *)out = (int32_t)value;
+    else *(int64_t *)out = value;
     return true;
+}
+
+bool cint_tdot_i32(cint_ctx *ctx, cint_site site, unsigned group, const cint_vdesc *w,
+                   const cint_vdesc *x, int32_t *out)
+{
+    return tdot(ctx, site, group, w, x, CINT_TAG_I32, out);
+}
+
+bool cint_tdot_i64(cint_ctx *ctx, cint_site site, unsigned group, const cint_vdesc *w,
+                   const cint_vdesc *x, int64_t *out)
+{
+    return tdot(ctx, site, group, w, x, CINT_TAG_I64, out);
 }

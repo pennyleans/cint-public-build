@@ -1,0 +1,79 @@
+// case: gpu_ternary/gt_t27_values
+// clause: SPEC-05 TR-T27-2, TR-PRIN-4
+// subset: cint-core-1 (GT kernels)
+// entry: run; args: none
+// Port of ternary/scalar_t27_values.
+
+kernel pairs[n, m](in T27[n] left, in T27[n] right, out T27[n, m] r,
+                   out I8[n] lt, out I8[n] eq) over [i: n] {
+    T27 a = left[i];
+    T27 b = right[i];
+    I8 less = 0;
+    I8 same = 0;
+    if (a < b) { less = 1; }
+    if (a == b) { same = 1; }
+    lt[i] = less;
+    eq[i] = same;
+    for j in 0..m {
+        T27 v = 0;
+        switch (j) {
+            case 0: v = a +% b;
+            case 1: v = a +| b;
+            case 2: v = a -% b;
+            case 3: v = a -| b;
+            case 4: v = a *% b;
+            case 5: v = a *| b;
+            case 6: if (b != 0) { v = a / b; }
+            case 7: if (b != 0) { v = a % b; }
+            case 8: v = -a;
+            default: if (b == 0) { v = a + b; }
+        }
+        r[i, j] = v;
+    }
+}
+
+kernel convert[n](in I64[n] x, in U64[n] y, in T27[n] a,
+                  out T27[n] w, out T27[n] s, out T27[n] uw, out T27[n] us,
+                  out I32[n] lo, out I32[n] bound, out I32[n] exact) over [i: n] {
+    w[i] = x[i] as% T27;
+    s[i] = x[i] as| T27;
+    uw[i] = y[i] as% T27;
+    us[i] = y[i] as| T27;
+    lo[i] = a[i] as% I32;
+    bound[i] = a[i] as| I32;
+    I32 small = 0;
+    if (i >= 2) { small = a[i] as I32; }
+    exact[i] = small;
+}
+
+export I64 run() {
+    T27 m = 0tPPPPPPPPPPPPPPPPPPPPPPPPPPP;
+    T27[12] a = [m, m, -m, 2000000000000, m, -m, -m, 7, -7, 8, -8, -m];
+    T27[12] b = [0, 1, 1, 3, m, m, -m, 2, 2, -3, -3, -1];
+    T27[12, 10] r;
+    I8[12] lt;
+    I8[12] eq;
+    pairs(a, b, r, lt, eq);
+    for i in 0..12 {
+        for j in 0..10 { "{r[i, j]} "; }
+        "{lt[i]} {eq[i]}\n";
+    }
+    I64[4] x = [3812798742494, I64.max, I64.min, 12345];
+    U64[4] y = [U64.max, 9223372036854775808, 0, 3812798742494];
+    T27[4] z = [m, -m, -2147483648, 2147483647];
+    T27[4] w;
+    T27[4] s;
+    T27[4] uw;
+    T27[4] us;
+    I32[4] lo;
+    I32[4] bound;
+    I32[4] exact;
+    convert(x, y, z, w, s, uw, us, lo, bound, exact);
+    for i in 0..4 {
+        "{w[i]} {s[i]} {uw[i]} {us[i]} {lo[i]} {bound[i]} {exact[i]}\n";
+    }
+    I64 past = (s[0] as I64) + 1;
+    T27 f = (w[3] as I64) as? T27 catch 0;
+    T27 g = past as? T27 catch -1;
+    return (f as I64) + (g as I64);
+}

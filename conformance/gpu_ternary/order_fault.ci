@@ -1,0 +1,20 @@
+// case: gpu_ternary/order_fault
+// clause: SPEC-02 K-9, X-8, F-3, F-11, B-22
+// subset: cint-core-1 (GT kernels)
+// entry: run; args: none
+// Item 2 must win even when item 256 runs first. The later dispatch must not run.
+
+kernel divide[n](in I64[n] a, out I64[n] b) over [i: n] {
+    I64 d = 1 - a[i];
+    b[i] = (i + 7) / d;
+}
+
+export I64 run() {
+    I64[257] x;
+    I64[257] y;
+    x[2] = 1;
+    x[256] = 1;
+    divide(x, y);
+    divide(y, x);
+    return y[2];
+}

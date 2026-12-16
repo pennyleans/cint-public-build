@@ -1206,6 +1206,40 @@ PRELUDE_NAMES = [
 ]
 
 
+def gt_kernels() -> list:
+    """R-1a target restrictions, counter typing and the GT row surface."""
+    cases = {
+        "indexed": "reduce dst[i % m] = sum(x[i]);",
+        "duplicate": "reduce dst[0] = sum(1); reduce dst[i] = sum(2);",
+        "assign_before": "dst[i] = 0; reduce dst[0] = sum(x[i]);",
+        "assign_after": "reduce dst[i] = sum(1); dst[i] = 0;",
+        "read": "reduce dst[i] = sum(dst[i]);",
+        "wrong_op": "reduce dst[0] = max(1);",
+        "wrong_index": "reduce dst[true] = sum(x[i]);",
+        "wrong_target": "reduce x[i] = sum(1); reduce dst[0] = sum(2);",
+        "wrong_value": "reduce dst[i] = sum(true);",
+    }
+    header = "kernel bins[n, m](in I64[n] x, out I8[m] dst) over [i: n] { "
+    out = [("gt/" + name, (header + body + " }\n").encode("ascii")) for name, body in cases.items()]
+    others = {
+        "draw": "U64 draw() { return rand_u64(0, 1, 2); }",
+        "arity": "U64 draw() { return rand_u64(0, 1); }",
+        "type": "U64 draw(I64 i) { return rand_u64(0, i, 2); }",
+        "named": "U64 draw() { return rand_u64(key = 0, 1, 2); }",
+        "literal": "kernel k[n](out I64[n] dst) over [i: n] { reduce dst[i] = sum(1); }",
+        "rank": "kernel k[n](out I8[n,2] dst) over [i: n] { reduce dst[0] = sum(1); }",
+        "dot": "kernel k[n](in I16[n] x, out I64[n] y) over [i: n] { y[i] = dot(I64, x, x); }",
+        "slice": "kernel k[n](inout I8[n] x) over [i: n] { x[i] = x[..][i]; }",
+        "column": "void main() { PT4[2,5] p; I64 n = len(p[..,0]); }",
+        "bool_out": "kernel k[n](out Bool[n] dst) over [i: n] { dst[i] = i == 0; }",
+        "bool_in": "kernel k[n](in Bool[n] x, out I64[n] dst) over [i: n] { dst[i] = x[i] as I64; }",
+        "bool_inout": "kernel k[n](inout Bool[n] x) over [i: n] { x[i] = false; }",
+        "bool_scalar": "kernel k[n](in Bool x, out I64[n] dst) over [i: n] { dst[i] = x as I64; }",
+        "packed_mode": "kernel k[n](inout PT4[n] p) over [i: n] { p[i] = 0; }",
+    }
+    return out + [("gt/" + name, (text + "\n").encode("ascii")) for name, text in others.items()]
+
+
 def prelude_names() -> list:
     return [("prelude/" + name, text.encode("ascii")) for name, text in PRELUDE_NAMES]
 

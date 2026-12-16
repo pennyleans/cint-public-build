@@ -6,9 +6,9 @@ kernel k[n](in I64[n] a, in U16[n] b, in I8[n] c, out I64[n] r) over [i: n] {
     I64 x = (a[i] & 255) | (a[i] ^ 3);
     U16 y = ~b[i];
     I8 z = ~c[i] ^ c[i];
-    Bool t = (a[i] > 0) & (b[i] > 2);
+    Bool t = (a[i] > 0) && (b[i] > 2);
     I64 bump = 0;
-    if (t | false) {
+    if (t || false) {
         bump = 1;
     }
     r[i] = x + (y as I64) + (z as I64) + bump;

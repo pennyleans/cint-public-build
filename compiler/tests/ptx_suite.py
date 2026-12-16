@@ -20,13 +20,22 @@ forms and refusals those cases miss), in one process per configuration. A case p
     (compiler/tests/ptx_jit.c): the JIT step, which needs an NVIDIA GPU.
 
 A fault inside the compiler (CINTC-10) or a sanitizer report fails the configuration.
+
+Run `python compiler/tests/ptx_suite.py --torture --leg gcc --cint PATH --out DIR`
+to compare the kernel and GT fixtures with sequential outcomes on both CPU paths
+and all six CUDA schedules, with a device-buffer copy report for each schedule.
+Use --stand-in for a driver simulation of the launches and data movement.
 """
+import argparse
 import hashlib
+import json
 import os
 import pathlib
 import re
 import shutil
 import subprocess
+import sys
+import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 TESTS = ROOT / "compiler" / "tests"
@@ -55,7 +64,8 @@ def cases() -> list:
 
 def prepare(_):
     listed = {rel for rel, _, _ in cases()}
-    sources = list((ROOT / "conformance" / "kernel").glob("*.ci")) + list((TESTS / "ptx").glob("*.ci"))
+    sources = [p for d in ("kernel", "gpu_ternary") for p in (ROOT / "conformance" / d).glob("*.ci")]
+    sources.extend((TESTS / "ptx").glob("*.ci"))
     missing = sorted({p.relative_to(ROOT).as_posix() for p in sources} - listed)
     if missing:
         raise ValueError("ptx_cases.txt does not list: %s" % ", ".join(missing))
@@ -212,3 +222,217 @@ def run(tc, tools, work: pathlib.Path, emitted: dict, prepared, cc) -> tuple:
     if device is not None:
         print("ptx: %s; %d modules loaded" % (device, sum(1 for v in loaded.values() if v.isdigit())))
     return passed, total, failures
+
+
+GT = ROOT / "conformance" / "gpu_ternary"
+ORDERS = ("ascending", "descending", "permuted")
+
+
+def frozen(gt):
+    """Pin every entry, including multiple exports of a single source."""
+    entries = sorted(gt.glob("*.expect"))
+    digest = "".join("%s  %s\n" % (hashlib.sha256(f.read_bytes()).hexdigest(), f.name) for f in entries)
+    if not entries or digest.encode("ascii") != (gt / "oracle.sha256").read_bytes():
+        raise ValueError("GT expectation digest or inventory differs from oracle.sha256")
+    programs = {"gpu_ternary/" + p.stem for p in gt.glob("*.ci")}
+    names = ["gpu_ternary/" + p.stem.split(".")[0] for p in entries]
+    if set(names) != programs:
+        raise ValueError("GT program and expectation inventories differ")
+    return names
+
+
+def raw_bytes(cc, leg, work):
+    """Typed kernels cannot construct noncanonical PT4 or invalid PT5 bytes."""
+    subprocess.run([sys.executable, str(ROOT / "ref/tests/test_packed_trits.py"), "Storage"], check=True)
+    tc = cc.Toolchain(leg, "2", "builtin", False)
+    objs = tc.compile([ROOT / "rt/cint_rt.c", ROOT / "conformance/ternary/packed/bytes.c"],
+                      work, "packed bytes")
+    exe = tc.link_exe(objs, work / "bytes", "packed bytes")
+    subprocess.run([str(exe)], cwd=work, env=tc.env, check=True)
+
+
+def inventory():
+    """Include compile errors in comparisons, counting device programs separately."""
+    kernel = ROOT / "conformance" / "kernel"
+    sources = {p.stem for p in kernel.glob("*.ci")}
+    cases = sorted(kernel.glob("*.expect"))
+    if not sources or sources != {p.stem for p in cases}:
+        raise ValueError("kernel program and expectation inventories differ")
+    stopped = {"kernel/" + p.stem for p in cases if "source compile-error" in p.read_text().splitlines()}
+    stopped.update("gpu_ternary/" + p.stem.split(".")[0] for p in GT.glob("*.expect")
+                   if "source compile-error" in p.read_text().splitlines())
+    return frozen(GT) + ["kernel/" + p.stem for p in cases], stopped
+
+
+def check_leg(report, entries, block, order, stand_in, stopped=frozenset()):
+    outcome = report["outcome"]
+    skipped = {item["case"] for item in outcome["not_compared"]["unsupported"]}
+    expected = [case for case in entries if case not in skipped]
+    if (not outcome["pass"] or outcome["conformance"]["cases"] != len(entries)
+            or not skipped <= set(entries) - stopped
+            or outcome["agreement"].get("compile_errors", 0) != len(stopped)
+            or not expected or outcome["agreement"]["agree"] != len(expected)):
+        raise ValueError("incomplete GT comparisons")
+    if block is None:
+        if skipped:
+            raise ValueError("CPU executor refused a GT program")
+    else:
+        gpu = report["observations"]["gpu"]
+        if (gpu["block"], gpu["order"]) != (block, order) or (
+                report["identity"].get("cuda_driver") == "stand-in") != stand_in:
+            raise ValueError("unexpected GPU schedule or driver")
+        if not stand_in and not (isinstance(gpu["device"], dict) and gpu["device"].get("name")):
+            raise ValueError("physical CUDA device was not identified")
+        if outcome["device_programs"] != len(set(expected) - stopped):
+            raise ValueError("missing GPU programs")
+    return outcome["conformance"]["suite_sha256"]
+
+
+def check_launches(gpu, tier, stand_in):
+    """B-19a. The GT matrix must launch at the requested tier. A PTX array,
+    an empty dispatch or the stand-in cannot establish physical MMA execution."""
+    programs = gpu["programs"]
+    if (gpu["requested_tier"] != (tier or "auto") or
+            gpu["executed_programs"] != sum(bool(p["launches"]) for p in programs.values())):
+        raise ValueError("inconsistent CUDA launch observations")
+    for name, program in programs.items():
+        if not re.fullmatch("[0-9a-f]{64}", program["build_sha256"]):
+            raise ValueError("missing CUDA build digest for " + name)
+        for row in program["launches"]:
+            selected = row["selected_tier"]
+            if (row["ptx_version"] != {52: "6.0", 61: "6.0", 80: "7.0"}.get(selected) or
+                    row["block"] != gpu["block"] or not row["reason"] or
+                    row["launches"] < 1 or not re.fullmatch("[0-9a-f]{64}", row["ptx_sha256"])):
+                raise ValueError("invalid CUDA launch for " + name)
+            for site in row["dot_sites"]:
+                lowering = site["lowering"]
+                if ((tier and selected != tier) or
+                        (lowering == "mma" and (stand_in or selected != 80)) or
+                        (lowering == "scalar") != (selected == 52)):
+                    raise ValueError("unexpected CUDA dot lowering for " + name)
+    check_projections(gpu, tier, stand_in)
+
+
+def check_projections(gpu, tier, stand_in):
+    """Require the positive-K paths as well as the zero and replay cases."""
+    programs = gpu["programs"]
+    block, order = gpu["block"], gpu["order"]
+    for program in programs.values():
+        for row in program["launches"]:
+            axes = [row["items"]]
+            if row["entry"].startswith("cint_mma_"):
+                axes = [row["rows"], row["cols"]]
+                if min(axes) <= 0 or axes[0] * axes[1] != row["items"]:
+                    raise ValueError("invalid cooperative dimensions")
+            schedule = {"extents": axes, "order": order}
+            if order == "permuted":
+                schedule["rotate"] = [extent // 2 for extent in axes]
+            if schedule != row["schedule"]:
+                raise ValueError("incorrect CUDA work assignment")
+
+    def rows(case):
+        return programs["gpu_ternary/" + case]["launches"]
+
+    active = tier or max(row["selected_tier"] for row in rows("gt_mma"))
+    tiled = active == 80 and not stand_in
+    fast = tiled and block == 256 and order == "ascending"
+    expected = "mma" if tiled else "dp4a" if active >= 61 else "scalar"
+
+    def sites(case, items, inner, path):
+        result = []
+        for row in rows(case):
+            if row["items"] != items or (inner is not None and row["inner"] != inner):
+                continue
+            for site in row["dot_sites"]:
+                group = site["group"]
+                if site["lowering"] != path:
+                    raise ValueError("wrong projection path in " + case)
+                if path == "mma":
+                    aligned = fast and inner == 64
+                    name = {1: "cint_mma_fast_i8", 4: "cint_mma_fast_pt4"}.get(group) if aligned else "cint_mma_tile"
+                    if row["entry"] != name:
+                        raise ValueError("wrong projection entry in " + case)
+                result.append((group, site["result_bits"]))
+        return sorted(result)
+
+    required = [(g, bits) for g in (1, 4, 5) for bits in (32, 64)]
+    if sites("gt_mma", 187, 37, expected) != required:
+        raise ValueError("incomplete positive-K projection evidence")
+    if sites("gt_mma", 16384, 64, expected) != [(1, 32), (4, 32)]:
+        raise ValueError("missing aligned projection launches")
+    if (sites("gt_mma_limits", 9, 131072, expected) != [(1, 32)] or
+            sites("gt_mma_limits", 1, 131073, expected) != [(1, 32), (1, 64)]):
+        raise ValueError("missing overflow or cancellation launches")
+    if sites("projections", 33, None, expected) != [(1, 32), (4, 32), (5, 64)]:
+        raise ValueError("missing multi-store projection")
+    fallback = "dp4a" if active >= 61 else "scalar"
+    if (sites("gt_mma_fuel", 187, 65, fallback) != [(1, 32)] or
+            (tiled and rows("gt_mma_fuel")[0]["reason"] != "fuel")):
+        raise ValueError("missing fuel-limited scalar replay")
+
+
+def torture(args, work):
+    sys.path.insert(0, str(ROOT / "tools"))
+    import cint_check as cc
+
+    entries, stopped = inventory()
+    raw_bytes(cc, args.leg, work)
+    runs = [("cpu-c17", "T2", [], None, None), ("cpu-sir-interp", "T4", ["--interp"], None, None)]
+    for block in ([args.block] if args.block else (32, 256)):
+        for order in ([args.order] if args.order else ORDERS):
+            tag = "%s-b%d-%s" % ("stand-in" if args.stand_in else "cuda", block, order)
+            flags = ["--backend", "gpu-cuda", "--block", str(block), "--order", order]
+            if args.tier:
+                flags.extend(["--tier", str(args.tier)])
+            if args.stand_in:
+                flags.append("--stand-in")
+            runs.append((tag, "T3", flags, block, order))
+
+    suites = set()
+    for tag, stage, flags, block, order in runs:
+        receipt = args.out / (tag + ".json")
+        cmd = [sys.executable, "tools/cint_check.py", "--leg", args.leg, "--opt", "0",
+               "--helpers", "builtin", "--compiler", "b1", "--cint", str(args.cint),
+               "--quick", "--only", "kernel/", "--only", "gpu_ternary/",
+               "--required", "conformance/required/%s.txt" % stage,
+               "--out", str(work / tag), "--emit-cache", str(work / "cache"),
+               "--receipt", str(receipt), *flags]
+        subprocess.run(cmd, cwd=ROOT, check=True, env=dict(os.environ, CINT_FAKE_ORDER="asc"))
+        report = json.loads(receipt.read_bytes())
+        suites.add(check_leg(report, entries, block, order, args.stand_in, stopped))
+        if block is not None:
+            if args.tier and (report["identity"].get("cuda_dot_tier") != args.tier or
+                              report["observations"]["gpu"]["dot_tier"] != args.tier):
+                raise ValueError("CUDA dot profile differs")
+            check_launches(report["observations"]["gpu"], args.tier, args.stand_in)
+            storage = [sys.executable, str(ROOT / "rt/tests/test_cuda_storage.py"),
+                       "--leg", args.leg, "--cint", str(args.cint), "--block", str(block), "--order", order]
+            result = subprocess.check_output(storage + (["--stand-in"] if args.stand_in else []), cwd=ROOT)
+            copies = json.loads(result)
+            if copies["dispatches"] != 40 or copies["swaps"] != 40 or any(
+                    copies[key] for key in ("program_h2d", "program_d2h", "program_d2d", "fault_readback")):
+                raise ValueError("device publication or transfer counts differ")
+            (args.out / (tag + "-copies.json")).write_bytes(result)
+    if len(suites) != 1 or (entries, stopped) != inventory():
+        raise ValueError("GT suite changed during torture run")
+    print("PASS GT: %d records, %d schedules (%s), suite %s" % (
+        len(entries), len(runs) - 2, "stand-in" if args.stand_in else "CUDA device", suites.pop()))
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description="GT CPU and GPU order invariance")
+    ap.add_argument("--torture", action="store_true", required=True)
+    ap.add_argument("--leg", choices=("gcc", "clang", "msvc"), required=True)
+    ap.add_argument("--cint", type=pathlib.Path, required=True, help="B1 compiler built from this tree")
+    ap.add_argument("--out", type=pathlib.Path, required=True, help="receipt directory outside the repository")
+    ap.add_argument("--block", type=int, choices=(32, 256))
+    ap.add_argument("--order", choices=ORDERS)
+    ap.add_argument("--tier", type=int, choices=(52, 61, 80), help="pin the CUDA dot profile")
+    ap.add_argument("--stand-in", action="store_true", help="use cuda_fake instead of the physical device")
+    ns = ap.parse_args()
+    ns.out, ns.cint = ns.out.resolve(), ns.cint.resolve()
+    if ns.out == ROOT or ROOT in ns.out.parents:
+        ap.error("--out must be outside the repository")
+    ns.out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=ns.out, prefix="build-") as tmp:
+        torture(ns, pathlib.Path(tmp))

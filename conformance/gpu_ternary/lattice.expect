@@ -1,0 +1,8 @@
+case gpu_ternary/lattice
+clause SPEC-02 K-9, P-1, B-20, B-22
+format 4
+source reference
+outcome value
+stdout-bytes 0
+return I64 64392
+fuel-consumed 1461

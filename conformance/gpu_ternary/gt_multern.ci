@@ -1,0 +1,42 @@
+// case: gpu_ternary/gt_multern
+// clause: SPEC-01 IM-53, SPEC-05 TR-T1-2, TR-T27-2
+// subset: cint-core-1 (GT kernels)
+// entry: run, t1_low, t1_high, t27_low, t27_high; args: none
+// Check the balanced limits after rounding, including exact wide products.
+
+kernel rounded[n](in I64[n] a, in I64[n] b, out T1[n] x, out T27[n] y) over [i: n] {
+    x[i] = muldiv(T1, a[i], 1, 2, half_even);
+    y[i] = muldiv(T27, b[i], I64.max, I64.max, floor);
+}
+
+I64 probe(I64 p, I64 q) {
+    I64[3] a = [-2, 2, p];
+    I64[3] b = [-3812798742493, 3812798742493, q];
+    T1[3] x;
+    T27[3] y;
+    rounded(a, b, x, y);
+    for i in 0..3 {
+        "{x[i]} {y[i]}\n";
+    }
+    return 0;
+}
+
+export I64 run() {
+    return probe(-1, 0);
+}
+
+export I64 t1_low() {
+    return probe(-3, 0);
+}
+
+export I64 t1_high() {
+    return probe(3, 0);
+}
+
+export I64 t27_low() {
+    return probe(0, -3812798742494);
+}
+
+export I64 t27_high() {
+    return probe(0, 3812798742494);
+}

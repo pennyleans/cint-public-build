@@ -1,0 +1,17 @@
+// case: gpu_ternary/dot_fuel
+// clause: SPEC-02 B-23a, F-6, F-11
+// subset: cint-core-1 (GT kernels)
+// entry: run; args: none; fuel 3
+// One remaining unit cannot pay for a 65-element dot. No partial charge.
+
+kernel rows[m, k](in I8[m, k] a, in I8[m, k] x, out I64[m] y) over [i: m] {
+    y[i] = dot(I64, a[i, ..], x[i, ..]);
+}
+
+export I64 run() {
+    I8[1, 65] a;
+    I8[1, 65] x;
+    I64[1] y;
+    rows(a, x, y);
+    return y[0];
+}

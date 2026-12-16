@@ -1,0 +1,29 @@
+// case: gpu_ternary/dot
+// clause: SPEC-02 B-23a, F-6
+// subset: cint-core-1 (GT kernels)
+// entry: run, mismatch; args: none
+// Equal 65-element rows require two charges. A length mismatch precedes the charge.
+
+kernel rows[m, k, n](in I8[m, k] a, in I8[m, n] x, out I64[m] y) over [i: m] {
+    y[i] = dot(I64, a[i, ..], x[i, ..]);
+}
+
+export I64 run() {
+    I8[2, 65] a;
+    I8[2, 65] x;
+    I64[2] y;
+    a[0, 64] = -128;
+    x[0, 64] = -128;
+    a[1, 0] = -128;
+    x[1, 0] = 127;
+    rows(a, x, y);
+    return y[0] + y[1];
+}
+
+export I64 mismatch() {
+    I8[1, 65] a;
+    I8[1, 64] x;
+    I64[1] y;
+    rows(a, x, y);
+    return 0;
+}

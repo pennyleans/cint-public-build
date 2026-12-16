@@ -200,7 +200,7 @@ export const I32 N_RETURN = 38;
 export const I32 N_FALLTHROUGH = 39;
 // N_DEFER: a block or simple statement, op 1 for `errdefer`. N_ASSERT: a condition,
 // b N_MESSAGE (a parts).
-// N_REDUCE: c target name token, a expression (the call of its operation, SPEC-02 8.2).
+// N_REDUCE: c target name token, b optional index at bracket d, a operation call.
 // N_IN_PLACE: a expression. N_PRINT: tok first string token, a parts.
 export const I32 N_DEFER = 40;
 export const I32 N_ASSERT = 41;
@@ -442,12 +442,13 @@ I64 advance[t](in scan.Token[t] toks, inout PState[_] ps) {
     return j;
 }
 
-// An identifier class that names a scalar type (I8 to I1024, U8 to U512, Bool).
+// An identifier class that names a scalar type (I8 to I1024, U8 to U512, Bool, T1 and T27).
 Bool scalar_class(I32 cls) {
-    return (cls >= scan.IDC_I8 && cls <= scan.IDC_BOOL) || (cls >= scan.IDC_U128 && cls <= scan.IDC_U512);
+    return (cls >= scan.IDC_I8 && cls <= scan.IDC_BOOL) || (cls >= scan.IDC_U128 && cls <= scan.IDC_U512) ||
+        cls == scan.IDC_T1 || cls == scan.IDC_T27;
 }
 
-// The type names of SPEC-04 18.4 that are not scalar: Str, T1, T27, PT5, PT4, Arena, Pool, Handle.
+// The additional built-in type names of SPEC-04 18.4, including the ternary types.
 Bool builtin_type_class(I32 cls) {
     return cls >= scan.IDC_STR && cls <= scan.IDC_HANDLE;
 }
@@ -2773,15 +2774,24 @@ void h_defer[t, r](inout scan.Token[t] toks, inout Node[_] nodes, inout Frame[_]
     }
 }
 
-// S_REDUCE: `reduce IDENT = expr ;` after the expression. SPEC-04 18.5 writes the operation
+// S_REDUCE: after an optional index or the operation call. SPEC-04 18.5 writes the operation
 // as IDENT "(" args ")", the forms of SPEC-02 8.2 (OQ-196); `cint_ref` parses any expression
 // there and its checker refuses one that is not such a call (ref/cint_ref/parser.py
 // parse_reduce, check.py _stmt_Reduce), and so does this parser, so that both give one
 // outcome for every text.
-void h_reduce[t, r](inout scan.Token[t] toks, inout Node[_] nodes, inout Frame[_] st,
+void h_reduce[t, s, r](inout scan.Token[t] toks, inout Node[_] nodes, inout Frame[s] st,
         inout limits.CompilerDiag[r] diag, inout PState[_] ps) {
     I64 f = ps[0].sp - 1;
-    nodes[st[f].node as I64].a = ps[0].res as I32;
+    I64 x = st[f].node as I64;
+    if (nodes[x].d >= 0 && nodes[x].b < 0) {
+        nodes[x].b = ps[0].res as I32;
+        if (expect_op(toks, diag, ps, scan.OP_RBRACKET, scan.C_SYNTAX) &&
+                expect_op(toks, diag, ps, scan.OP_ASSIGN, scan.C_SYNTAX)) {
+            _ = expr(toks, st, diag, ps, L_EXPR);
+        }
+        return;
+    }
+    nodes[x].a = ps[0].res as I32;
     if (expect_op(toks, diag, ps, scan.OP_SEMI, scan.C_SYNTAX)) {
         ps[0].sp -= 1;
     }
@@ -2972,7 +2982,10 @@ Bool keyword_statement[t, s, r](inout scan.Token[t] toks, inout Node[_] nodes, i
         }
     } else if (kind == N_REDUCE) {
         nodes[x].c = expect_ident(toks, diag, ps) as I32;
-        if (ps[0].err == 0 && expect_op(toks, diag, ps, scan.OP_ASSIGN, scan.C_SYNTAX) &&
+        if (ps[0].err == 0 && is_op(toks, ps, 0, scan.OP_LBRACKET)) {
+            nodes[x].d = advance(toks, ps) as I32;
+        }
+        if (ps[0].err == 0 && (nodes[x].d >= 0 || expect_op(toks, diag, ps, scan.OP_ASSIGN, scan.C_SYNTAX)) &&
                 push(toks, st, diag, ps, S_REDUCE, x, 0)) {
             _ = expr(toks, st, diag, ps, L_EXPR);
         }

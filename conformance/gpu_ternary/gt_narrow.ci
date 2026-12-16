@@ -1,0 +1,52 @@
+// case: gpu_ternary/gt_narrow
+// clause: SPEC-02 B-23, N-3a
+// subset: cint-core-1 (GT kernels)
+// entry: run; args: none
+// Check neighboring byte and halfword stores across both block sizes plus a single-item tail.
+// Each output slice has one sentinel at each end.
+
+kernel write[n](in U64 key, out Bool[n] flags, out T1[n] trits, out I8[n] a, out U8[n] b,
+                out I16[n] c, out U16[n] d, out U64[n] draws) over [i: n] {
+    U64 x = rand_u64(key, i as U64, (n - i) as U64);
+    draws[i] = x;
+    flags[i] = i % 2 != 0;
+    trits[i] = (i % 3 - 1) as T1;
+    a[i] = x as% I8;
+    b[i] = x as% U8;
+    c[i] = x as% I16;
+    d[i] = x as% U16;
+}
+
+export I64 run() {
+    Bool[259] f;
+    T1[259] t;
+    I8[259] a;
+    U8[259] b;
+    I16[259] c;
+    U16[259] d;
+    U64[257] r;
+    U64 key = 0xFEDCBA9876543210;
+    for i in 0..259 {
+        f[i] = true;
+        t[i] = 1;
+        a[i] = -1;
+        b[i] = 2;
+        c[i] = -3;
+        d[i] = 4;
+    }
+    write(key, f[1..258], t[1..258], a[1..258], b[1..258], c[1..258], d[1..258], r);
+    I64 bad = 0;
+    for i in 0..257 {
+        I64 j = i + 1;
+        U64 x = rand_u64(key, i as U64, (257 - i) as U64);
+        if (r[i] != x || f[j] != (i % 2 != 0) || t[j] != ((i % 3 - 1) as T1)
+            || a[j] != (x as% I8) || b[j] != (x as% U8) || c[j] != (x as% I16) || d[j] != (x as% U16)) {
+            bad += 1;
+        }
+    }
+    for j in 0..2 {
+        I64 i = j * 258;
+        if (!f[i] || t[i] != 1 || a[i] != -1 || b[i] != 2 || c[i] != -3 || d[i] != 4) { bad += 1; }
+    }
+    return bad;
+}

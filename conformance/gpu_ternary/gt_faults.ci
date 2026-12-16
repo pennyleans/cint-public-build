@@ -1,0 +1,200 @@
+// case: gpu_ternary/gt_faults
+// clause: SPEC-05 TR-T1-2, TR-T27-2, TR-DIG-6, SPEC-01 4.3 to 4.10, SPEC-02 F-6
+// subset: cint-core-1 (GT kernels)
+// entry: rs_07, rs_11, rs_17, rs_19, t1_01, t1_04, t1_div_zero, t1_narrow_u8, tr27_02, tr27_03, tr27_07, tr27_08, tr27_narrow_i32, tr27_div_zero, tr27_rem_zero, rem_count, wide_count, wide_product, abs_min, rotate_left, rotate_right, mul_zero, mul_over, mul_round, mul_unsigned, mul_negative; args: none
+// Entries rs_07 through tr27_narrow_i32 port the matching ternary/scalar_* faults.
+// Item 0 succeeds, item 1 fails at the named operation, and item 2 divides by zero.
+
+kernel fail[n](in I64 op, in I64 x, in I64 k, out I64[n] y) over [i: n] {
+    I64 v = 0;
+    if (i == 1) {
+        switch (op) {
+            case 0: v = (rescale3(x as T27, k)) as I64;
+            case 1: v = (rescale3(x, k)) as I64;
+            case 2: v = (shl3(x as T27, k)) as I64;
+            case 3: v = (trit(x as T27, k)) as I64;
+            case 4: v = ((x as T1) + (k as T1)) as I64;
+            case 5: v = ((x as I8) as T1) as I64;
+            case 6: v = ((x as T1) / (k as T1)) as I64;
+            case 7: v = ((x as T1) as U8) as I64;
+            case 8: v = ((x as T27) + (k as T27)) as I64;
+            case 9: v = ((x as T27) - (k as T27)) as I64;
+            case 10: v = ((x as T27) * (k as T27)) as I64;
+            case 11: v = (x as T27) as I64;
+            case 12: v = ((x as T27) as I32) as I64;
+            case 13: v = ((x as T27) / (k as T27)) as I64;
+            case 14: v = ((x as T27) % (k as T27)) as I64;
+            case 15: v = (rescale3_rem(x as T27, k)) as I64;
+            case 16: v = (rescale3(x, k)) as I64;
+            case 17: v = (shl3(x, k)) as I64;
+            case 18: v = (abs(x)) as I64;
+            case 20: v = (rotl(x as U16, k as I32)) as I64;
+            case 21: v = (rotr(x as U64, k)) as I64;
+            case 22: v = (muldiv(I64, x, x, k, floor)) as I64;
+            case 23: v = (muldiv(I64, x, x, k, half_even)) as I64;
+            case 24: v = (muldiv(I8, x, x, k, half_even)) as I64;
+            case 25: v = (muldiv(U64, x as% U64, x as% U64, k as U64, trunc)) as I64;
+            case 26: v = (muldiv(U8, x, x, k, floor)) as I64;
+            default: v = -1;
+        }
+    } else if (i > 1) {
+        v = 1 / (i - 2);
+    }
+    y[i] = v;
+}
+
+export I64 rs_07() {
+    I64[3] y;
+    fail(0, 3812798742493, 28, y);
+    return 0;
+}
+
+export I64 rs_11() {
+    I64[3] y;
+    fail(1, 7, -1, y);
+    return 0;
+}
+
+export I64 rs_17() {
+    I64[3] y;
+    fail(2, 2541865828329, 1, y);
+    return 0;
+}
+
+export I64 rs_19() {
+    I64[3] y;
+    fail(3, 3812798742493, 27, y);
+    return 0;
+}
+
+export I64 t1_01() {
+    I64[3] y;
+    fail(4, 1, 1, y);
+    return 0;
+}
+
+export I64 t1_04() {
+    I64[3] y;
+    fail(5, 2, 0, y);
+    return 0;
+}
+
+export I64 t1_div_zero() {
+    I64[3] y;
+    fail(6, 1, 0, y);
+    return 0;
+}
+
+export I64 t1_narrow_u8() {
+    I64[3] y;
+    fail(7, -1, 0, y);
+    return 0;
+}
+
+export I64 tr27_02() {
+    I64[3] y;
+    fail(8, 3812798742493, 1, y);
+    return 0;
+}
+
+export I64 tr27_03() {
+    I64[3] y;
+    fail(9, -3812798742493, 1, y);
+    return 0;
+}
+
+export I64 tr27_07() {
+    I64[3] y;
+    fail(10, 1270932914165, 3, y);
+    return 0;
+}
+
+export I64 tr27_08() {
+    I64[3] y;
+    fail(11, 3812798742494, 0, y);
+    return 0;
+}
+
+export I64 tr27_narrow_i32() {
+    I64[3] y;
+    fail(12, 3812798742493, 0, y);
+    return 0;
+}
+
+export I64 tr27_div_zero() {
+    I64[3] y;
+    fail(13, -1, 0, y);
+    return 0;
+}
+
+export I64 tr27_rem_zero() {
+    I64[3] y;
+    fail(14, -1, 0, y);
+    return 0;
+}
+
+export I64 rem_count() {
+    I64[3] y;
+    fail(15, 0, 28, y);
+    return 0;
+}
+
+export I64 wide_count() {
+    I64[3] y;
+    fail(16, 1, 42, y);
+    return 0;
+}
+
+export I64 wide_product() {
+    I64[3] y;
+    fail(17, I64.min, 41, y);
+    return 0;
+}
+
+export I64 abs_min() {
+    I64[3] y;
+    fail(18, I64.min, 0, y);
+    return 0;
+}
+
+export I64 rotate_left() {
+    I64[3] y;
+    fail(20, 4660, 16, y);
+    return 0;
+}
+
+export I64 rotate_right() {
+    I64[3] y;
+    fail(21, 1, -1, y);
+    return 0;
+}
+
+export I64 mul_zero() {
+    I64[3] y;
+    fail(22, I64.max, 0, y);
+    return 0;
+}
+
+export I64 mul_over() {
+    I64[3] y;
+    fail(23, I64.min, 1, y);
+    return 0;
+}
+
+export I64 mul_round() {
+    I64[3] y;
+    fail(24, 255, 510, y);
+    return 0;
+}
+
+export I64 mul_unsigned() {
+    I64[3] y;
+    fail(25, -1, 1, y);
+    return 0;
+}
+
+export I64 mul_negative() {
+    I64[3] y;
+    fail(26, 1, -2, y);
+    return 0;
+}

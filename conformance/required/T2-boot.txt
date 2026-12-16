@@ -5,12 +5,12 @@
 # One case ID per program or table, including multi-entry programs; one per anchor.
 # Columns: <case> <compiler> <category> [<limit-or-open-item>].
 # The reference comment preceding each row gives its clause/limit derivation.
-# All 1124 available IDs are accounted for. Imported library files are not case IDs.
+# All 1275 available IDs are accounted for. Imported library files are not case IDs.
 # B1 boot-scope requirements include held and the boot applicability of each listed anchor.
 # Unsupported seed limits become B1 comparison obligations under CINTC-02/LS-311.
 # Approval covers these rows and exclusions; a later change to either needs a new
 # approval. Stage acceptance still needs the fresh receipts of STAGE-01.
-# The following 743 core-only IDs (649 programs and tables, 18 saturating anchors,
+# The following 784 core-only IDs (690 programs and tables, 18 saturating anchors,
 # 76 built-in anchors) are explicitly outside this boot scope. We assign no
 # outside_subset category to B1. This is not full T2 coverage. B1 compares the 18
 # saturating anchors since task 2.14b and the 76 built-in anchors since box 07.
@@ -427,6 +427,47 @@
 # Boot scope exclusion: fixed/type_name_c2005_q128_128 SPEC-09 BOOT-01 FIXED_TYPE and DEC_FRAC exclude fixed point; frozen, games wave G2a (OQ-292)
 # Boot scope exclusion: fixed/type_properties SPEC-09 BOOT-01 FIXED_TYPE and DEC_FRAC exclude fixed point; frozen, box 15 unit 1
 # Boot scope exclusion: fixed/type_properties_q128 SPEC-09 BOOT-01 FIXED_TYPE and DEC_FRAC exclude fixed point; frozen, games wave G2a (OQ-292)
+# Boot scope exclusion: gpu_ternary/block_filter SPEC-09 BOOT-01 excludes kernels (GT-1, #1114)
+# Boot scope exclusion: gpu_ternary/counter SPEC-09 BOOT-01 excludes kernels (GT-1, #1114)
+# Boot scope exclusion: gpu_ternary/dot SPEC-09 BOOT-01 excludes kernels (GT-1, #1114)
+# Boot scope exclusion: gpu_ternary/dot_fuel SPEC-09 BOOT-01 excludes kernels (GT-1, #1114)
+# Boot scope exclusion: gpu_ternary/gt_digit_rule4 SPEC-09 BOOT-01 excludes kernels (GT-3, #1116)
+# Boot scope exclusion: gpu_ternary/gt_digits SPEC-09 BOOT-01 excludes kernels (GT-3, #1116)
+# Boot scope exclusion: gpu_ternary/gt_dot_bounds SPEC-09 BOOT-01 excludes kernels (GT-4, #1117)
+# Boot scope exclusion: gpu_ternary/gt_faults SPEC-09 BOOT-01 excludes kernels (GT-3, #1116)
+# Boot scope exclusion: gpu_ternary/gt_fmt_01_alt SPEC-09 BOOT-01 excludes kernels (GT-3, #1116)
+# Boot scope exclusion: gpu_ternary/gt_fuel SPEC-09 BOOT-01 excludes kernels (GT-3, #1116)
+# Boot scope exclusion: gpu_ternary/gt_integer SPEC-09 BOOT-01 excludes kernels (GT-3, #1116)
+# Boot scope exclusion: gpu_ternary/gt_lit_03 SPEC-09 BOOT-01 excludes kernels (GT-3, #1116)
+# Boot scope exclusion: gpu_ternary/gt_interleaved SPEC-09 BOOT-01 excludes kernels (GT-4, #1117)
+# Boot scope exclusion: gpu_ternary/gt_literals SPEC-09 BOOT-01 excludes kernels (GT-3, #1116)
+# Boot scope exclusion: gpu_ternary/gt_mixed SPEC-09 BOOT-01 excludes kernels (GT-3, #1116)
+# Boot scope exclusion: gpu_ternary/gt_mma SPEC-09 BOOT-01 excludes kernels (GT-5, #1118)
+# Boot scope exclusion: gpu_ternary/gt_mma_fuel SPEC-09 BOOT-01 excludes kernels (GT-5, #1118)
+# Boot scope exclusion: gpu_ternary/gt_mma_limits SPEC-09 BOOT-01 excludes kernels (GT-5, #1118)
+# Boot scope exclusion: gpu_ternary/gt_muldiv SPEC-09 BOOT-01 excludes kernels (GT-3, #1116)
+# Boot scope exclusion: gpu_ternary/gt_multern SPEC-09 BOOT-01 excludes kernels (GT-3, #1116)
+# Boot scope exclusion: gpu_ternary/gt_narrow SPEC-09 BOOT-01 excludes kernels (GT-3, #1116)
+# Boot scope exclusion: gpu_ternary/gt_rem_unsigned SPEC-09 BOOT-01 excludes kernels (GT-3, #1116)
+# Boot scope exclusion: gpu_ternary/gt_rows SPEC-09 BOOT-01 excludes kernels (GT-4, #1117)
+# Boot scope exclusion: gpu_ternary/gt_rs_25 SPEC-09 BOOT-01 excludes kernels (GT-3, #1116)
+# Boot scope exclusion: gpu_ternary/gt_storage SPEC-09 BOOT-01 excludes kernels (GT-3, #1116)
+# Boot scope exclusion: gpu_ternary/gt_switch SPEC-09 BOOT-01 excludes kernels (GT-3, #1116)
+# Boot scope exclusion: gpu_ternary/gt_t1_bitwise SPEC-09 BOOT-01 excludes kernels (GT-3, #1116)
+# Boot scope exclusion: gpu_ternary/gt_t1_values SPEC-09 BOOT-01 excludes kernels (GT-3, #1116)
+# Boot scope exclusion: gpu_ternary/gt_t27_values SPEC-09 BOOT-01 excludes kernels (GT-3, #1116)
+# Boot scope exclusion: gpu_ternary/gt_tr27_11 SPEC-09 BOOT-01 excludes kernels (GT-3, #1116)
+# Boot scope exclusion: gpu_ternary/gt_windows SPEC-09 BOOT-01 excludes kernels (GT-3, #1116)
+# Boot scope exclusion: gpu_ternary/index_fault SPEC-09 BOOT-01 excludes kernels (GT-1, #1114)
+# Boot scope exclusion: gpu_ternary/indexed SPEC-09 BOOT-01 excludes kernels (GT-1, #1114)
+# Boot scope exclusion: gpu_ternary/lattice SPEC-09 BOOT-01 excludes kernels (GT-1, #1114)
+# Boot scope exclusion: gpu_ternary/narrow SPEC-09 BOOT-01 excludes kernels (GT-1, #1114)
+# Boot scope exclusion: gpu_ternary/order_fault SPEC-09 BOOT-01 excludes kernels (GT-1, #1114)
+# Boot scope exclusion: gpu_ternary/projections SPEC-09 BOOT-01 excludes kernels (GT-1, #1114)
+# Boot scope exclusion: gpu_ternary/pt5_codes SPEC-09 BOOT-01 excludes kernels (GT-1, #1114)
+# Boot scope exclusion: gpu_ternary/scalar SPEC-09 BOOT-01 excludes kernels (GT-1, #1114)
+# Boot scope exclusion: gpu_ternary/scalar_fault SPEC-09 BOOT-01 excludes kernels (GT-1, #1114)
+# Boot scope exclusion: gpu_ternary/tails SPEC-09 BOOT-01 excludes kernels (GT-1, #1114)
 # Boot scope exclusion: kernel/advance_element_form SPEC-09 BOOT-01 excludes kernels; held I-2 (box 09, R0)
 # Boot scope exclusion: kernel/alias_gcd_accepted SPEC-09 BOOT-01 excludes kernels and array slices; held I-2 (box 09, R0)
 # Boot scope exclusion: kernel/alias_same_view_c5010 SPEC-09 BOOT-01 excludes kernels; held I-2 (box 09, R0)
@@ -864,6 +905,8 @@
 # BOOT-01 excludes kernels).
 # 2026-12-15 (cint issue 1101): 1 program excluded, fixed/dot_module_state (SPEC-09 BOOT-01
 # FIXED_TYPE excludes fixed point).
+# 2026-12-16 (GT-1, #1114): 14 gpu_ternary programs excluded from boot under BOOT-01.
+# The full T2 and T4 lists require all 14 programs.
 anchors/add.checked.i128.001 cintc not_applicable
 # Reference: anchors/add.checked.i16.001 cintc SPEC-09 5.5, CONF-14.1; D-15 rows 1/2/3; anchor operation add.checked.i16
 anchors/add.checked.i16.001 cintc compared

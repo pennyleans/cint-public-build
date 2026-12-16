@@ -1,0 +1,20 @@
+case gpu_ternary/gt_faults.t1_narrow_u8
+clause SPEC-05 TR-T1-2, TR-T27-2, TR-DIG-6, SPEC-01 4.3 to 4.10, SPEC-02 F-6
+format 7
+source reference
+outcome fault
+stdout-bytes 0
+fuel-consumed 4
+fault.code E_NARROW
+fault.operation as.checked.t1.u8
+fault.operand T1 -1
+fault.exact -1
+fault.limit U8 0
+fault.position gpu_ternary/gt_faults.ci:19:36
+fault.revision self
+fault.source-map self
+fault.phase work-item
+fault.kernel gpu_ternary.gt_faults.fail
+fault.address 0 1 1
+fault.stack-depth 1
+fault.stack gpu_ternary/gt_faults.ci:90:5

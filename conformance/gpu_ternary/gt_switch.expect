@@ -1,0 +1,9 @@
+case gpu_ternary/gt_switch
+clause SPEC-04 LS-178, LS-182, LS-183, SPEC-02 B-21a
+format 7
+source reference
+outcome value
+stdout-bytes 17
+stdout-sha256 86c1d526fa0005013697795e8cf54b532875556574860818abb0bcbce0ba5d37
+return I64 0
+fuel-consumed 17

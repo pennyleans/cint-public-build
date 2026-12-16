@@ -80,7 +80,7 @@ def stmt_cases() -> list:
         "_ = 1;", "{ x = 1; }", "{ }", "{ { } }", "{", "}", "I64 x;", "I64 x = 1;", "I64[4] a;", "U8[_] s;",
         "vec.V3 v;", "vec.V3[2] vs;", "Tok t = Tok(1, 2);", "const I64 K = 5;", "const I64 K;",
         "const K = 5;", "I64 x = 1 I64 y = 2;", "I64 do = 1;", "I64 if = 1;", "I64 I8 = 1;", "I64 Q1 = 1;",
-        "I64 T27x = 1;", "if (x) { }", "if (x) { } else { }", "if (x) { } else if (y) { } else { }",
+        "T1 = 1;", "T27 = 1;", "I64 T27x = 1;", "if (x) { }", "if (x) { } else { }", "if (x) { } else if (y) { } else { }",
         "if x { }", "if (x) y = 1;", "if (x) ;", "if (x = 1) { }", "if (x) { } else ;", "if (x) { } else y;",
         "if (x) { } else if y { }", "if (x { }", "if (x) { } elif (y) { }", "while (x) { }", "while x { }",
         "while (x) ;", "while (x = 1) { }", "while (x) y = 1;", "for (I64 i = 0; i < n; i++) { }",
@@ -132,6 +132,8 @@ def stmt_cases() -> list:
         "reduce s = fold_checked(add, 0, x[i]);", "reduce s = x;", "reduce s = max(x[i]);",
         "reduce s = sum(x) + 1;", "reduce s;", "reduce = sum(x);", "reduce s = ;", "reduce s = sum(x)",
         "reduce s == sum(x);", "reduce I8 = sum(x);", "reduce s.t = sum(x);", "reduce s[0] = sum(x);",
+        "reduce s[i + key[j]] = sum(x);", "reduce s[] = sum(x);", "reduce s[i,j] = sum(x);",
+        "reduce s[i = sum(x);", "reduce s[i] == sum(x);", "reduce s[..] = sum(x);",
     ]
 
 

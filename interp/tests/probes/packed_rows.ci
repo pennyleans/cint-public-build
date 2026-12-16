@@ -1,0 +1,30 @@
+// case: probes/packed_rows
+// clause: SPEC-05 TR-GT-2, TR-GT-3
+// entry: run; args: none
+
+kernel write[n,k](out PT4[n,k] a, out PT5[n,k] b) over [i: n, j: k] {
+    a[i,j] = ((i + j) % 3 - 1) as T1;
+    b[i,j] = ((i + j) % 3 - 1) as T1;
+}
+
+kernel compare[n,k](in PT4[n,k] a, in PT5[n,k] b, in I8[k] x, out I64[n] r) over [i: n] {
+    r[i] = tdot(I64, a[i,..], x) - tdot(I64, b[i,..], x);
+}
+
+export I64 run() {
+    PT4[5, 11] a;
+    PT5[5, 11] b;
+    I8[7] x = [1, 2, 3, 4, 5, 6, 7];
+    I64[5] r;
+    for i in 0..5 {
+        a[i, 7] = 1;
+        b[i, 7] = -1;
+    }
+    write(a[.. by -1, 0..7], b[.., 0..7]);
+    compare(a[.. by -1, 0..7], b[.., 0..7], x[.. by -1], r);
+    I64 bad = 0;
+    for i in 0..5 {
+        if ((a[i, 7] as I64) != 1 || (b[i, 7] as I64) != -1 || r[i] != 0) { bad += 1; }
+    }
+    return bad;
+}

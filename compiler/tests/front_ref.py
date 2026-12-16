@@ -311,7 +311,8 @@ class Writer:
         if isinstance(s, T.StaticAssert):
             return self.static_assert(s)
         if isinstance(s, T.Reduce):
-            return "(reduce %s %s%s %s)" % (at(s.pos), s.target, at(s.target_pos), self.expr(s.call))
+            index = "" if s.place is None else at(s.place.pos) + " " + self.expr(s.place.index)
+            return "(reduce %s %s%s%s %s)" % (at(s.pos), s.target, at(s.target_pos), index, self.expr(s.call))
         if isinstance(s, T.Defer):
             return "(%s %s %s)" % (s.kind, at(s.pos), self.stmt(s.body))
         raise ValueError("statement %r" % type(s).__name__)

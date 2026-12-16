@@ -637,6 +637,11 @@ static int put_fault(const cint_fault_record *r, const cint_program *program)
     for (i = 0u; g_format >= 4 && i < g_desc_count; i++) {  /* rule 13: element type to permission */
         const cint_fault_descriptor *d = &g_desc[i];
         const type_row *t = type_of(d->elem, NULL);
+        if (g_format >= 7) {
+            static const type_row pt4 = {CINT_TAG_PT4, "PT4"}, pt5 = {CINT_TAG_PT5, "PT5"};
+            if (d->elem == CINT_TAG_PT4) t = &pt4;
+            if (d->elem == CINT_TAG_PT5) t = &pt5;
+        }
         for (size_t k = 0u; t == NULL && k < sizeof k_wide / sizeof k_wide[0]; k++) {
             if (k_wide[k].tag == d->elem) t = &k_wide[k];
         }

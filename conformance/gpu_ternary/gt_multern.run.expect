@@ -1,0 +1,9 @@
+case gpu_ternary/gt_multern.run
+clause SPEC-01 IM-53, SPEC-05 TR-T1-2, TR-T27-2
+format 7
+source reference
+outcome value
+stdout-bytes 38
+stdout-sha256 266924e633ddf9beec8f46a292dcbffc74a72b0124ce7c918ae918330d0422c5
+return I64 0
+fuel-consumed 8

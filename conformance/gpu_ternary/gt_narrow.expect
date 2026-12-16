@@ -1,0 +1,8 @@
+case gpu_ternary/gt_narrow
+clause SPEC-02 B-23, N-3a
+format 7
+source reference
+outcome value
+stdout-bytes 0
+return I64 0
+fuel-consumed 776

@@ -133,6 +133,8 @@ export const I64 SEM_ARRAYFN = 2048;
 export const I64 SEM_SHAPE_OK = 4096;
 export const I64 SEM_LITERAL_OK = 2097152;
 export const I64 SEM_ELEMENT = 4194304;
+// An out array named by an indexed reduction. Its epilogue covers the array.
+export const I64 SEM_INDEXED_SUM = 536870912;
 // Box 12. SEM_ERRVAL: an error value the checker resolved, its tag in bits and the set its
 // context gives in ty. SEM_WIDEN: a value of a set that converts to the set type in bits
 // (BX12-28; ty stays the value's own set). SEM_UNION_OK: an expression whose error union
@@ -367,7 +369,8 @@ Bool prelude_name[n](in U8[n] src, I64 s, I64 blen) {
         spells(src, s, blen, "fold_checked") || spells(src, s, blen, "sum_wrap") || spells(src, s, blen, "sum_sat") ||
         spells(src, s, blen, "count") || spells(src, s, blen, "wrap_bits") || spells(src, s, blen, "rescale3") ||
         spells(src, s, blen, "rescale3_rem") || spells(src, s, blen, "shl3") || spells(src, s, blen, "sign") ||
-        spells(src, s, blen, "trit") || spells(src, s, blen, "tdot") || spells(src, s, blen, "random") || spells(src, s, blen, "format") ||
+        spells(src, s, blen, "trit") || spells(src, s, blen, "tdot") || spells(src, s, blen, "random") ||
+        spells(src, s, blen, "rand_u64") || spells(src, s, blen, "format") ||
         spells(src, s, blen, "utf8") || spells(src, s, blen, "embed") || spells(src, s, blen, "to_device") ||
         spells(src, s, blen, "to_host") || spells(src, s, blen, "dot") || spells(src, s, blen, "transpose") ||
         spells(src, s, blen, "reverse") || spells(src, s, blen, "reshape");
@@ -461,6 +464,7 @@ export I64 builtin_id[n](in U8[n] src, I64 s, I64 blen) {
     if (spells(src, s, blen, "rhadd")) { return fold.BI_RHADD; }
     if (spells(src, s, blen, "rmulh")) { return fold.BI_RMULH; }
     if (spells(src, s, blen, "rshr")) { return fold.BI_RSHR; }
+    if (spells(src, s, blen, "rand_u64")) { return fold.BI_RAND_U64; }
     if (spells(src, s, blen, "sign")) { return fold.BI_SIGN; }
     if (spells(src, s, blen, "trit")) { return fold.BI_TRIT; }
     if (spells(src, s, blen, "shl3")) { return fold.BI_SHL3; }

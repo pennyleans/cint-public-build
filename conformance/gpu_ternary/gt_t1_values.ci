@@ -1,0 +1,68 @@
+// case: gpu_ternary/gt_t1_values
+// clause: SPEC-05 TR-T1-2, TR-PRIN-4
+// subset: cint-core-1 (GT kernels)
+// entry: run; args: none
+// Port of ternary/scalar_t1_values.
+
+kernel table[n, m](in I64[n] source, in T27[n] t, in U8[n] u,
+                   out T1[n, m] v, out I8[n] lt, out I8[n] eq) over [i: n] {
+    T1 a = (i / 3 - 1) as T1;
+    T1 b = (i % 3 - 1) as T1;
+    I8 less = 0;
+    I8 same = 0;
+    if (a < b) { less = 1; }
+    if (a == b) { same = 1; }
+    lt[i] = less;
+    eq[i] = same;
+    for j in 0..m {
+        T1 r = 0;
+        switch (j) {
+            case 0: r = a +% b;
+            case 1: r = a +| b;
+            case 2: r = a -% b;
+            case 3: r = a -| b;
+            case 4: r = a * b;
+            case 5: r = a *% b;
+            case 6: r = a *| b;
+            case 7: if (b != 0) { r = a / b; }
+            case 8: if (b != 0) { r = a % b; }
+            case 9: r = -a;
+            case 10: r = sign(source[i]);
+            case 11: r = sign(t[i]);
+            case 12: r = sign(u[i]);
+            case 13: r = source[i] as% T1;
+            case 14: r = source[i] as| T1;
+            default: r = (a as I8) as T1;
+        }
+        v[i, j] = r;
+    }
+}
+
+kernel narrow[n](in T1[n] a, out U8[n] wrap, out U8[n] sat, out U8[n] pos) over [i: n] {
+    wrap[i] = a[i] as% U8;
+    sat[i] = a[i] as| U8;
+    U8 x = 0;
+    if (a[i] >= 0) { x = a[i] as U8; }
+    pos[i] = x;
+}
+
+export I64 run() {
+    I64[9] a = [-5, 0, 7, 2, -2, 3, 4, -9223372036854775807, 5];
+    T27[9] t = [-8, 0, 8, 1, -1, 2, -2, 3, -3];
+    U8[9] u = [0, 200, 1, 2, 3, 4, 5, 6, 7];
+    T1[9, 16] v;
+    I8[9] lt;
+    I8[9] eq;
+    U8[9] wrap;
+    U8[9] sat;
+    U8[9] pos;
+    table(a, t, u, v, lt, eq);
+    narrow(v[.., 10], wrap, sat, pos);
+    for i in 0..9 {
+        for j in 0..16 { "{v[i, j]} "; }
+        "{lt[i]} {eq[i]} {wrap[i]} {sat[i]} {pos[i]}\n";
+    }
+    T1 one = pos[2] as? T1 catch 0;
+    T1 two = wrap[0] as? T1 catch -1;
+    return (one as I64) + (two as I64);
+}

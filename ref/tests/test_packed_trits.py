@@ -123,10 +123,10 @@ class PackedExpressions(unittest.TestCase):
             self.assertEqual((r.record.code, r.record.operation), ("E_BOUNDS", f"index.checked.pt{g}"))
 
     def test_unsupported_forms_are_refused(self):
-        for body in ("PT4[2, 2] w; return 0;", "PT4[4] w; return len(w[1..]) as I32;",
+        for body in ("PT4[2, 2, 2] w; return 0;", "PT4[4] w; return len(w[1..]) as I32;",
                      "PT5[5] w; return len(w[.. by 2]) as I32;", "PT4[4] w; fill(w, 1); return 0;",
                      "PT4[4] w; I16[4] x; return tdot(I32, w, x);",
-                     "PT4[4] w; I8[4] x; return tdot(I64, w, x) as I32;"):
+                     "PT4[4] w; I8[4] x; return tdot(I16, w, x) as I32;"):
             with self.subTest(body=body):
                 self.assertEqual(evaluate(body).kind, "refused")
 

@@ -99,6 +99,14 @@ def setUpModule():
         build(test_cmd, outdir, env, name)
         BUILDS.append((name, exe, fake))
         print(f"[{leg}] built {name}", flush=True)
+    for mode in (1, 2):
+        name = "order-%d" % mode
+        outdir = out / name
+        outdir.mkdir(parents=True, exist_ok=True)
+        _, _, cmd, exe = commands(leg, "0", False, outdir)
+        cmd.insert(1, ("/D" if leg == "msvc" else "-D") + "CINT_CUDA_DIAGNOSTIC_ORDER=%d" % mode)
+        build(cmd, outdir, env, name)
+        BUILDS.append((name, exe, BUILDS[0][2]))
     if ARGS.device:
         STATE["device"] = next(exe for name, exe, _ in BUILDS if name == "O2")
 

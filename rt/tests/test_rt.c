@@ -2389,7 +2389,7 @@ static void test_bind(void)
     /* Refusals come first, whatever later checks would find (H-12). */
     {
         static const struct { const char *what; int field; int64_t value; uint32_t reason; } cases[] = {
-            {"a type this runtime does not know", 0, 0x41, CINT_REFUSAL_TYPE},
+            {"a type this runtime does not know", 0, 0xffff, CINT_REFUSAL_TYPE},
             {"nonzero reserved bytes", 1, 1, CINT_REFUSAL_TYPE},
             {"rank 0", 2, 0, CINT_REFUSAL_RANK},
             {"rank 5", 2, 5, CINT_REFUSAL_RANK},

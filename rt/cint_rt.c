@@ -172,12 +172,16 @@ int cint_rt_z_cmp(cint_rt_z128 x, cint_rt_z128 y)
 cint_rt_z128 cint_rt_z_min(uint32_t tag)
 {
     unsigned w = cint_rt_tag_width(tag);
+    if (tag == CINT_TAG_T1 || tag == CINT_TAG_T27)
+        return z_make(true, 0u, tag == CINT_TAG_T1 ? 1u : (uint64_t)CINT_T27_MAX);
     return cint_rt_tag_signed(tag) ? z_make(true, 0u, (uint64_t)1 << (w - 1u)) : z_make(false, 0u, 0u);
 }
 
 cint_rt_z128 cint_rt_z_max(uint32_t tag)
 {
     unsigned w = cint_rt_tag_width(tag);
+    if (tag == CINT_TAG_T1 || tag == CINT_TAG_T27)
+        return z_make(false, 0u, tag == CINT_TAG_T1 ? 1u : (uint64_t)CINT_T27_MAX);
     return z_make(false, 0u, cint_rt_tag_signed(tag) ? ((uint64_t)1 << (w - 1u)) - 1u : cint_rt_mask(w));
 }
 
@@ -630,7 +634,8 @@ bool cint_rt_builtin(cint_ctx *ctx, cint_site site, uint32_t op, uint32_t tag, u
         }
     }
     if (op < BI_ABS || op > BI_ROTR || op == BI_UABS || op == BI_MIN || op == BI_MAX || op == BI_MUL_FULL ||
-        !is_scalar_tag(tag) || !is_scalar_tag(rtag) || !is_scalar_tag(btag) || (rounds ? mode < 1u || mode > 9u : mode != 0u) ||
+        !is_scalar_tag(tag) || (!is_scalar_tag(rtag) && rtag != CINT_TAG_T1 && rtag != CINT_TAG_T27) ||
+        !is_scalar_tag(btag) || (rounds ? mode < 1u || mode > 9u : mode != 0u) ||
         (rotates && cint_rt_tag_signed(tag))) {
         return fault_refused(ctx, site);
     }
@@ -1213,6 +1218,8 @@ cint_status cint_rt_entry_end(cint_ctx *ctx)
     }
     ctx->print_open = 0u;
     ctx->print_len = 0u;
+    ctx->entry_binds = NULL;
+    ctx->entry_count = 0u;
     ctx->head.in_entry = 0u;
     cint_rt_busy_give(ctx);
     return st;
@@ -1400,6 +1407,9 @@ cint_status cint_buffer_release(cint_ctx *ctx, cint_buffer_id id)
         cint_rt_busy_give(ctx);
         return CINT_BUSY;  /* a leased address stays valid until cint_lease_end (A-9) */
     }
+#if defined(CINT_GPU_CUDA)
+    if (s->storage == CINT_CUDA_STORAGE) cint_cuda_storage_release(ctx, s->base);
+#endif
     if (s->storage == STORAGE_CREATED && s->base != NULL) {
         ctx->allocator.release(ctx->allocator.user, s->base, (size_t)s->bytes, 8u);
         s->base = NULL;
@@ -1765,6 +1775,10 @@ bool cint_rt_bind_views(cint_ctx *ctx, cint_site site, cint_bind *b, uint32_t co
             return false;
         }
     }
+    if (ctx->device_record != NULL) {
+        ctx->entry_binds = b;
+        ctx->entry_count = count;
+    }
     return true;
 }
 
@@ -1992,7 +2006,12 @@ cint_status cint_buffer_create(cint_ctx *ctx, cint_type type, int64_t extent, ui
     void *base = NULL;
     cint_status st = cint_rt_host_take(ctx, out_id == NULL || out_generation == NULL);
     if (st != CINT_OK) return st;
-    if (device != 0u) return registry_refused(ctx, CINT_REFUSAL_UNSUPPORTED);
+#if defined(CINT_GPU_CUDA)
+    if (device != 0u && (device != 1u || ctx->device_record == NULL || !is_scalar_tag(type.code)))
+#else
+    if (device != 0u)
+#endif
+        return registry_refused(ctx, CINT_REFUSAL_UNSUPPORTED);
     es = cint_rt_type_elem_bytes(ctx, &type);
     if (es < 0 || extent < 0) return registry_refused(ctx, es < 0 ? CINT_REFUSAL_TYPE : CINT_REFUSAL_EXTENT);
     if (es != 0 && extent > INT64_MAX / es) return registry_refused(ctx, CINT_REFUSAL_SIZE);
@@ -2000,6 +2019,14 @@ cint_status cint_buffer_create(cint_ctx *ctx, cint_type type, int64_t extent, ui
         cint_rt_busy_give(ctx);
         return CINT_RESOURCE;
     }
+#if defined(CINT_GPU_CUDA)
+    if (device == 1u) {
+        if (!cint_cuda_storage_create(ctx, (size_t)(es * extent), &base)) {
+            cint_rt_busy_give(ctx);
+            return CINT_RESOURCE;
+        }
+    } else
+#endif
     if (es * extent > 0) {
         base = ctx->allocator.alloc(ctx->allocator.user, (size_t)(es * extent), 8u);
         if (base == NULL) {
@@ -2011,6 +2038,12 @@ cint_status cint_buffer_create(cint_ctx *ctx, cint_type type, int64_t extent, ui
     s = slot_take(ctx);
     slot_fill(ctx, s, base, es * extent, CINT_VIEW_WRITE, &type, es, extent);
     s->storage = STORAGE_CREATED;
+#if defined(CINT_GPU_CUDA)
+    if (device == 1u) {
+        s->device = 1u;
+        s->storage = CINT_CUDA_STORAGE;
+    }
+#endif
     *out_id = s->id;
     *out_generation = s->generation;
     cint_rt_busy_give(ctx);
@@ -2869,20 +2902,19 @@ static uint64_t residue(int64_t x, uint64_t g)
     return x >= 0 || r == 0u ? r : g - r;
 }
 
-int cint_rt_view_relation(const cint_vdesc *p, const cint_vdesc *q)
+static int view_relation(const cint_vdesc *p, const cint_vdesc *q, unsigned group)
 {
     const cint_vdesc *both[2];
     int64_t plo, phi, qlo, qhi;
     uint64_t g = 0u;
     unsigned i, k;
     if (p == NULL || q == NULL) return 2;
-    if (view_count(p) == 0u || view_count(q) == 0u || p->base != q->base) {
-        return 0;  /* T0, and different buffers */
-    }
+    if (view_count(p) == 0u || view_count(q) == 0u || p->base != q->base) return 0;  /* T0 */
     if (!view_bounds(p, &plo, &phi) || !view_bounds(q, &qlo, &qhi)) return 2;
-    if (phi < qlo || qhi < plo) {
-        return 0;  /* T1 */
-    }
+    /* V-3a: for packed views T1 compares bytes, and T2 cannot prove
+     * disjointness. Both overlap and uncertainty fail the alias check. */
+    if (group > 1u) return phi / group < qlo / group || qhi / group < plo / group ? 0 : 2;
+    if (phi < qlo || qhi < plo) return 0;  /* T1 */
     both[0] = p;
     both[1] = q;
     for (i = 0; i < 2u; i++) {
@@ -2896,9 +2928,7 @@ int cint_rt_view_relation(const cint_vdesc *p, const cint_vdesc *q)
             }
         }
     }
-    if (g >= 2u && residue(p->origin, g) != residue(q->origin, g)) {
-        return 0;  /* T2 */
-    }
+    if (g >= 2u && residue(p->origin, g) != residue(q->origin, g)) return 0;  /* T2 */
     if (p->origin != q->origin || p->rank != q->rank) return 2;
     for (k = 0; k < view_rank(p); k++) {
         if (p->shape[k] != q->shape[k] || p->stride[k] != q->stride[k]) {
@@ -2906,6 +2936,11 @@ int cint_rt_view_relation(const cint_vdesc *p, const cint_vdesc *q)
         }
     }
     return 1;  /* T3 */
+}
+
+int cint_rt_view_relation(const cint_vdesc *p, const cint_vdesc *q)
+{
+    return view_relation(p, q, 1u);
 }
 
 bool cint_rt_copy_view(cint_ctx *ctx, cint_site site, const cint_vdesc *dst, const cint_vdesc *src, size_t size)
@@ -2927,7 +2962,7 @@ bool cint_rt_copy_view(cint_ctx *ctx, cint_site site, const cint_vdesc *dst, con
     if (relation == 1 || size == 0u || view_count(src) == 0u) return true;
 #if defined(CINT_GPU_CUDA)
     if (cint_cuda_placed(ctx, dst) || cint_cuda_placed(ctx, src)) {
-        return cint_cuda_copy_view(ctx, site, dst, src, size);  /* through host copies (M-28) */
+        return cint_cuda_copy_view(ctx, site, dst, src, size);
     }
 #endif
     /* The innermost dimensions in which both views are dense hold blocks of `run`
@@ -2952,7 +2987,7 @@ bool cint_rt_copy_view(cint_ctx *ctx, cint_site site, const cint_vdesc *dst, con
  * when it wrote the bind.alias record, 2 when the context was faulted or the
  * arguments are refused. */
 static int alias_check(cint_ctx *ctx, cint_site site, uint32_t a, uint32_t b, const cint_vdesc *p,
-                       const cint_vdesc *q)
+                       const cint_vdesc *q, unsigned group)
 {
     int64_t ops[2] = {(int64_t)a, (int64_t)b};
     if (cint_rt_faulted(ctx)) return 2;
@@ -2960,7 +2995,7 @@ static int alias_check(cint_ctx *ctx, cint_site site, uint32_t a, uint32_t b, co
         (void)fault_refused(ctx, site);
         return 2;
     }
-    if (cint_rt_view_relation(p, q) == 0) return 0;
+    if (view_relation(p, q, group) == 0) return 0;
     (void)fault_i64s(ctx, site, CINT_E_ALIAS, "bind.alias", ops, 2u, false, 0);
     return 1;
 }
@@ -2968,7 +3003,7 @@ static int alias_check(cint_ctx *ctx, cint_site site, uint32_t a, uint32_t b, co
 bool cint_rt_call_alias(cint_ctx *ctx, cint_site site, uint32_t param, uint32_t other, const cint_vdesc *p,
                         const cint_vdesc *q)
 {
-    return alias_check(ctx, site, param, other, p, q) == 0;
+    return alias_check(ctx, site, param, other, p, q, 1u) == 0;
 }
 
 bool cint_rt_dispatch_alias(cint_ctx *ctx, cint_site site, uint32_t i, uint32_t x, const cint_vdesc *p,
@@ -2977,7 +3012,8 @@ bool cint_rt_dispatch_alias(cint_ctx *ctx, cint_site site, uint32_t i, uint32_t 
     if (ctx->host_binds != NULL) {  /* host-issued: A-5 over registrations, as the binder (H-13) */
         return cint_rt_dispatch_bound(ctx, site);
     }
-    int r = alias_check(ctx, site, i, x, p, q);
+    unsigned group = elem == CINT_TAG_PT4 ? 4u : elem == CINT_TAG_PT5 ? 5u : 1u;
+    int r = alias_check(ctx, site, i, x, p, q, group);
     unsigned k;
     for (k = 0; r == 1 && k < 2u; k++) {
         const cint_vdesc *v = k == 0u ? p : q;
@@ -2992,7 +3028,7 @@ bool cint_rt_fault_where(cint_ctx *ctx, cint_site site, int64_t index, int64_t l
     return fault_i64s(ctx, site, CINT_E_SHAPE, "bind.where", ops, 3u, false, 0);
 }
 
-static bool scratch_take(cint_ctx *ctx, cint_site site, int64_t count, size_t size, void **out, bool charged, unsigned group);
+static bool scratch_take(cint_ctx *ctx, cint_site site, int64_t count, size_t size, void **out, bool charged, int64_t units);
 
 bool cint_rt_dispatch_stage(cint_ctx *ctx, cint_site site, cint_vdesc *stage, const cint_vdesc *arg, size_t size,
                             bool copy_in)
@@ -3009,10 +3045,12 @@ bool cint_rt_dispatch_stage(cint_ctx *ctx, cint_site site, cint_vdesc *stage, co
         count *= arg->shape[k];
     }
 #if defined(CINT_GPU_CUDA)
-    if (cint_cuda_placed(ctx, arg) ? !cint_cuda_stage(ctx, site, count, size, &p)  /* in device memory (B-16d) */
-                                   : !scratch_take(ctx, site, count, size, &p, false, 1u)) {
+    /* The wider indexed reduction accumulators are host scratch. */
+    bool placed = size <= sizeof(uint64_t) && cint_cuda_placed(ctx, arg);
+    if (placed ? !cint_cuda_stage(ctx, site, arg, copy_in, count, size, &p)
+               : !scratch_take(ctx, site, count, size, &p, false, count)) {
 #else
-    if (!scratch_take(ctx, site, count, size, &p, false, 1u)) {
+    if (!scratch_take(ctx, site, count, size, &p, false, count)) {
 #endif
         return false;
     }
@@ -3574,7 +3612,7 @@ void cint_rt_dispatch_fault(cint_ctx *ctx, const char *kernel, int64_t number, u
 
 /* cint_rt_scratch, or with charged false a dispatch's staging, which the arena does not count
  * (decision 2026-10-08 on OQ-237; rt/OPEN.md RT-OQ-34). */
-static bool scratch_take(cint_ctx *ctx, cint_site site, int64_t count, size_t size, void **out, bool charged, unsigned group)
+static bool scratch_take(cint_ctx *ctx, cint_site site, int64_t count, size_t size, void **out, bool charged, int64_t units)
 {
     static uint64_t none;  /* the storage of every request for 0 elements: never read */
     int64_t ops[3];
@@ -3592,7 +3630,6 @@ static bool scratch_take(cint_ctx *ctx, cint_site site, int64_t count, size_t si
         return true;
     }
     /* Keep the logical charge on the block until release. Only the payload is packed. */
-    int64_t units = group == 1u ? count : cint_pt_bytes(count, group);
     if (size != 0u && (uint64_t)units > (SIZE_MAX - sizeof *b) / size)
         return fault_i64s(ctx, site, CINT_E_UNSUPPORTED, "arena.alloc", ops, 3u, false, 0);
     bytes = sizeof *b + (size_t)units * size;
@@ -3611,13 +3648,65 @@ static bool scratch_take(cint_ctx *ctx, cint_site site, int64_t count, size_t si
 
 bool cint_rt_scratch(cint_ctx *ctx, cint_site site, int64_t count, size_t size, void **out)
 {
-    return scratch_take(ctx, site, count, size, out, true, 1u);
+    return scratch_take(ctx, site, count, size, out, true, count);
 }
 
 bool cint_rt_scratch_pt(cint_ctx *ctx, cint_site site, int64_t count, unsigned group, void **out)
 {
     if (group != 4u && group != 5u) return fault_refused(ctx, site);
-    return scratch_take(ctx, site, count, 1u, out, true, group);
+    return scratch_take(ctx, site, count, 1u, out, true, cint_pt_bytes(count, group));
+}
+
+/* Packed rows are byte-aligned. Charge the logical trits, store whole rows.
+ * Local callers supply their saturated logical count. For a stage, derive
+ * the count from the argument and leave the arena charge unchanged. */
+bool cint_rt_pt_alloc(cint_ctx *ctx, cint_site site, cint_vdesc *v, int64_t count, unsigned group, bool charged)
+{
+    if ((group != 4u && group != 5u) || v == NULL || v->rank < 1 || v->rank > 2)
+        return fault_refused(ctx, site);
+    int64_t rows = v->rank == 2 ? v->shape[0] : 1;
+    int64_t cols = v->shape[v->rank - 1];
+    if (rows < 0 || cols < 0) return fault_refused(ctx, site);
+    int64_t logical;
+    if (cint_rt_mul_ovf_i64_p(rows, cols, &logical)) logical = INT64_MAX;
+    if (charged && count != logical) return fault_refused(ctx, site);
+    if (charged && logical > ctx->frame_arena_bytes / 8)
+        return scratch_take(ctx, site, logical, 1u, &v->base, true, 0);
+    int64_t bytes = cint_pt_bytes(cols, group);
+    if (logical > 0 && (bytes > INT64_MAX / group || rows > INT64_MAX / (bytes * group)))
+        return fault_refused(ctx, site);
+    v->origin = 0;
+    v->stride[v->rank - 1] = 1;
+    if (v->rank == 2) v->stride[0] = rows == 0 ? 0 : bytes * group;
+    if (!scratch_take(ctx, site, logical, 1u, &v->base, charged, rows * bytes)) return false;
+    if (logical > 0) ctx->scratch->packed_cols = cols;
+    return true;
+}
+
+/* SPEC-02 N-3a. Threefry4x64-20, key (key,0,0,0), counter (c0,c1,0,0). */
+uint64_t cint_rand_u64(uint64_t key, uint64_t c0, uint64_t c1)
+{
+    static const unsigned rot[8][2] = {
+        {14, 16}, {52, 57}, {23, 40}, {5, 37}, {25, 33}, {46, 12}, {58, 22}, {32, 32}
+    };
+    uint64_t k[5] = {key, 0, 0, 0, key ^ UINT64_C(0x1bd11bdaa9fc1a22)};
+    uint64_t a = c0 + key, b = c1, c = 0, d = 0;
+    for (unsigned r = 0; r < 20u; ++r) {
+        unsigned x = rot[r % 8u][0], y = rot[r % 8u][1];
+        a += b;
+        c += d;
+        uint64_t t = ((b << x) | (b >> (64u - x))) ^ a;
+        b = ((d << y) | (d >> (64u - y))) ^ c;
+        d = t;
+        if (r % 4u == 3u) {
+            unsigned i = r / 4u + 1u;
+            a += k[i % 5u];
+            b += k[(i + 1u) % 5u];
+            c += k[(i + 2u) % 5u];
+            d += k[(i + 3u) % 5u] + i;
+        }
+    }
+    return a;
 }
 
 int64_t cint_rt_scratch_mark(const cint_ctx *ctx)

@@ -32,7 +32,7 @@
 # (tools/cint_check.py --compiler b1 --interp, gcc -O0, portable helpers, a fresh B1 of
 # compiler source identity 98c60e79) measured them: 1,842,927 records compared, none
 # disagreeing, no case left not executed, and the list its --write-required wrote equal to
-# T2.txt's cintc rows, case by case. Sorted by case bytes, then compiler. All 1124 available
+# T2.txt's cintc rows, case by case. Sorted by case bytes, then compiler. All 1275 available
 # IDs have both rows; each executor has 812 compared, 11 held, 67 not_applicable, and 223
 # unsupported.
 # 2026-10-09, box 15 unit 1 (OQ-252): the 23 conformance/wide/ cases are unsupported for
@@ -1439,6 +1439,88 @@ fixed/type_properties cintc compared
 fixed/type_properties cintc/cpu-sir-interp compared
 fixed/type_properties_q128 cintc compared
 fixed/type_properties_q128 cintc/cpu-sir-interp compared
+gpu_ternary/block_filter cintc compared
+gpu_ternary/block_filter cintc/cpu-sir-interp compared
+gpu_ternary/counter cintc compared
+gpu_ternary/counter cintc/cpu-sir-interp compared
+gpu_ternary/dot cintc compared
+gpu_ternary/dot cintc/cpu-sir-interp compared
+gpu_ternary/dot_fuel cintc compared
+gpu_ternary/dot_fuel cintc/cpu-sir-interp compared
+gpu_ternary/gt_digit_rule4 cintc compared
+gpu_ternary/gt_digit_rule4 cintc/cpu-sir-interp compared
+gpu_ternary/gt_digits cintc compared
+gpu_ternary/gt_digits cintc/cpu-sir-interp compared
+gpu_ternary/gt_dot_bounds cintc compared
+gpu_ternary/gt_dot_bounds cintc/cpu-sir-interp compared
+gpu_ternary/gt_faults cintc compared
+gpu_ternary/gt_faults cintc/cpu-sir-interp compared
+gpu_ternary/gt_fmt_01_alt cintc compared
+gpu_ternary/gt_fmt_01_alt cintc/cpu-sir-interp compared
+gpu_ternary/gt_fuel cintc compared
+gpu_ternary/gt_fuel cintc/cpu-sir-interp compared
+gpu_ternary/gt_integer cintc compared
+gpu_ternary/gt_integer cintc/cpu-sir-interp compared
+gpu_ternary/gt_lit_03 cintc compared
+gpu_ternary/gt_lit_03 cintc/cpu-sir-interp compared
+gpu_ternary/gt_interleaved cintc compared
+gpu_ternary/gt_interleaved cintc/cpu-sir-interp compared
+gpu_ternary/gt_literals cintc compared
+gpu_ternary/gt_literals cintc/cpu-sir-interp compared
+gpu_ternary/gt_mixed cintc compared
+gpu_ternary/gt_mixed cintc/cpu-sir-interp compared
+gpu_ternary/gt_mma cintc compared
+gpu_ternary/gt_mma cintc/cpu-sir-interp compared
+gpu_ternary/gt_mma_fuel cintc compared
+gpu_ternary/gt_mma_fuel cintc/cpu-sir-interp compared
+gpu_ternary/gt_mma_limits cintc compared
+gpu_ternary/gt_mma_limits cintc/cpu-sir-interp compared
+gpu_ternary/gt_muldiv cintc compared
+gpu_ternary/gt_muldiv cintc/cpu-sir-interp compared
+gpu_ternary/gt_multern cintc compared
+gpu_ternary/gt_multern cintc/cpu-sir-interp compared
+gpu_ternary/gt_narrow cintc compared
+gpu_ternary/gt_narrow cintc/cpu-sir-interp compared
+gpu_ternary/gt_rem_unsigned cintc compared
+gpu_ternary/gt_rem_unsigned cintc/cpu-sir-interp compared
+gpu_ternary/gt_rows cintc compared
+gpu_ternary/gt_rows cintc/cpu-sir-interp compared
+gpu_ternary/gt_rs_25 cintc compared
+gpu_ternary/gt_rs_25 cintc/cpu-sir-interp compared
+gpu_ternary/gt_storage cintc compared
+gpu_ternary/gt_storage cintc/cpu-sir-interp compared
+gpu_ternary/gt_switch cintc compared
+gpu_ternary/gt_switch cintc/cpu-sir-interp compared
+gpu_ternary/gt_t1_bitwise cintc compared
+gpu_ternary/gt_t1_bitwise cintc/cpu-sir-interp compared
+gpu_ternary/gt_t1_values cintc compared
+gpu_ternary/gt_t1_values cintc/cpu-sir-interp compared
+gpu_ternary/gt_t27_values cintc compared
+gpu_ternary/gt_t27_values cintc/cpu-sir-interp compared
+gpu_ternary/gt_tr27_11 cintc compared
+gpu_ternary/gt_tr27_11 cintc/cpu-sir-interp compared
+gpu_ternary/gt_windows cintc compared
+gpu_ternary/gt_windows cintc/cpu-sir-interp compared
+gpu_ternary/index_fault cintc compared
+gpu_ternary/index_fault cintc/cpu-sir-interp compared
+gpu_ternary/indexed cintc compared
+gpu_ternary/indexed cintc/cpu-sir-interp compared
+gpu_ternary/lattice cintc compared
+gpu_ternary/lattice cintc/cpu-sir-interp compared
+gpu_ternary/narrow cintc compared
+gpu_ternary/narrow cintc/cpu-sir-interp compared
+gpu_ternary/order_fault cintc compared
+gpu_ternary/order_fault cintc/cpu-sir-interp compared
+gpu_ternary/projections cintc compared
+gpu_ternary/projections cintc/cpu-sir-interp compared
+gpu_ternary/pt5_codes cintc compared
+gpu_ternary/pt5_codes cintc/cpu-sir-interp compared
+gpu_ternary/scalar cintc compared
+gpu_ternary/scalar cintc/cpu-sir-interp compared
+gpu_ternary/scalar_fault cintc compared
+gpu_ternary/scalar_fault cintc/cpu-sir-interp compared
+gpu_ternary/tails cintc compared
+gpu_ternary/tails cintc/cpu-sir-interp compared
 kernel/advance_element_form cintc compared
 kernel/advance_element_form cintc/cpu-sir-interp compared
 kernel/alias_gcd_accepted cintc compared

@@ -1,0 +1,22 @@
+case gpu_ternary/gt_faults.mul_round
+clause SPEC-05 TR-T1-2, TR-T27-2, TR-DIG-6, SPEC-01 4.3 to 4.10, SPEC-02 F-6
+format 7
+source reference
+outcome fault
+stdout-bytes 0
+fuel-consumed 4
+fault.code E_OVERFLOW
+fault.operation muldiv.checked.i64.i8.half_even
+fault.operand I64 255
+fault.operand I64 255
+fault.operand I64 510
+fault.exact 128
+fault.limit I8 127
+fault.position gpu_ternary/gt_faults.ci:35:27
+fault.revision self
+fault.source-map self
+fault.phase work-item
+fault.kernel gpu_ternary.gt_faults.fail
+fault.address 0 1 0
+fault.stack-depth 1
+fault.stack gpu_ternary/gt_faults.ci:186:5

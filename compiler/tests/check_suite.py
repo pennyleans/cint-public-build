@@ -63,11 +63,11 @@ PRELUDE = ref_check.PRELUDE   # cintc's prelude: boxes 09 and 12
 BUILTIN_SIGS = dict(ref_check.BUILTIN_SIGS)
 BUILTIN_SIGS.update({name: ("E", 2, False, name in ref_check.RESULT_MODES) for name in ref_check.RESULT_BUILTINS})
 BUILTIN_SIGS.update({"qmul": ("R", 3, True, "optional"), "mul_int": ("T", 2, False, False),
-                     "rmulh": ("T", 2, False, False)})
+                     "rmulh": ("T", 2, False, False), "rand_u64": ("U64", 3, False, False)})
 # The array built-ins of box 09 that check.ci's gate admits (check.ci mark_arrayfn); `min`
 # and `max` are BUILTIN_SIGS'. check.ci h_reshape refuses the `reshape`s of reshape_out.
 ARRAY_FNS = frozenset({"len", "extent", "size", "copy", "fill", "transpose", "reverse", "reshape", "sum",
-                       "fold_checked", "sum_wrap", "sum_sat", "count", "dot", "equal"})
+                       "fold_checked", "sum_wrap", "sum_sat", "count", "dot", "tdot", "equal"})
 BUILTIN_TYPES = ref_check.BUILTIN_TYPES | ref_check.BOX12_TYPES
 # The built-in type names that check.ci's gate refuses, each a scanner class of its own.
 # compiler/scan.ci classes only the contextual `round`, so B1 takes `Round` for an ordinary
@@ -76,7 +76,7 @@ BUILTIN_TYPES = ref_check.BUILTIN_TYPES | ref_check.BOX12_TYPES
 # its spelling, so the gate admits it.
 GATED_TYPES = BUILTIN_TYPES - {"Round", "ArithError"}
 BOOT_INTS = ("I8", "I16", "I32", "I64", "U8", "U16", "U32", "U64")
-CHECKED_TYPES = BOOT_INTS + ("Bool",)
+CHECKED_TYPES = BOOT_INTS + ("Bool", "T1", "T27", "PT4", "PT5")
 # Box 15 (unit 4): the wide integer types. A module that names one is judged against
 # `cint_ref` with them admitted wherever an integer type is; B1 may instead refuse it with
 # C9102, as it does the forms of later units (compiler/OPEN.md CINTC-OQ-15), which
@@ -465,7 +465,7 @@ class Subset:
             elif isinstance(s, (T.Break, T.Continue, T.Fallthrough)):
                 pass
             elif isinstance(s, T.Reduce):
-                if not self.expr(s.call):
+                if not self.expr(s.place) or not self.expr(s.call):
                     return False
             elif isinstance(s, T.StaticAssert):
                 if not self.expr(s.cond):
@@ -893,7 +893,7 @@ def prepare(gen: pathlib.Path) -> list:
     for name, data in front_cases.frozen():
         add(name, data)
     written = check_cases.written() + check_cases.grid() + check_cases.consts() + check_cases.widths()
-    written += check_cases.wide_consts() + check_cases.fixed()
+    written += check_cases.wide_consts() + check_cases.fixed() + check_cases.gt_kernels()
     written += check_cases.nesting() + check_cases.prelude_names() + check_cases.big_extents()
     for name, data in written:
         add(name, data)

@@ -51,7 +51,7 @@ export I64 run[o](in U8[_] src, in U8[_] path, inout back_c.PMod[_] pm, inout U8
         return -2;
     }
     emit.w_measure(w);
-    back_ptx.write_ptx(w, dest, text, toks, sir, funcs, slots, ls, "cint_k_");
+    back_ptx.write_ptx(w, dest, text, toks, sir, funcs, slots, ls, "cint_k_", 52);
     if (emit.w_finish(w) != emit.W_OK) {
         return -3;
     }
@@ -60,7 +60,7 @@ export I64 run[o](in U8[_] src, in U8[_] path, inout back_c.PMod[_] pm, inout U8
         return -3;
     }
     emit.w_emit(w, n);
-    back_ptx.write_ptx(w, dest, text, toks, sir, funcs, slots, ls, "cint_k_");
+    back_ptx.write_ptx(w, dest, text, toks, sir, funcs, slots, ls, "cint_k_", 52);
     if (emit.w_finish(w) != emit.W_OK) {
         return -3;
     }

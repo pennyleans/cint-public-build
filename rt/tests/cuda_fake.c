@@ -71,15 +71,16 @@ static char mul_function, a_module;
 #define REGISTERED_OFFSET ((uint64_t)1 << 56)
 #define FAKE_PAGE ((uintptr_t)4096)
 /* Device storage and mappings: host [host, host + bytes) at device address dev. */
+enum range_kind { DEVICE_RANGE, PINNED_RANGE, REGISTERED_RANGE };
 static struct {
     uintptr_t host;
     size_t bytes;
     uint64_t dev;
-    int registered;
+    enum range_kind kind;
 } ranges[MAX_RANGES];
 static int nranges;
 
-static int range_add(void *host, size_t bytes, uint64_t dev, int registered)
+static int range_add(void *host, size_t bytes, uint64_t dev, enum range_kind kind)
 {
     if (nranges == MAX_RANGES) {
         return 2;
@@ -87,16 +88,16 @@ static int range_add(void *host, size_t bytes, uint64_t dev, int registered)
     ranges[nranges].host = (uintptr_t)host;
     ranges[nranges].bytes = bytes;
     ranges[nranges].dev = dev;
-    ranges[nranges].registered = registered;
+    ranges[nranges].kind = kind;
     nranges++;
     return 0;
 }
 
-static int range_drop(void *host, int registered)
+static int range_drop(void *host, enum range_kind kind)
 {
     int i;
     for (i = 0; i < nranges; i++) {
-        if (ranges[i].host == (uintptr_t)host && ranges[i].registered == registered) {
+        if (ranges[i].host == (uintptr_t)host && ranges[i].kind == kind) {
             ranges[i] = ranges[--nranges];
             return 0;
         }
@@ -411,12 +412,72 @@ FAKE_API cuEventDestroy_v2(void *event)
 }
 
 #if defined(CINT_FAKE_PTX)
+/* The stand-in has no warp collectives. Model only the internal B-21
+ * entry at the driver boundary, retaining both launches and all transfers.
+ * PTX execution of the tree itself requires a physical device. */
+static char fold_module;
+
+static int fake_fold(void **params, unsigned groups, unsigned threads)
+{
+    uint64_t p[6];
+    uint32_t op, flags, width;
+    for (unsigned i = 0u; i < 6u; ++i) memcpy(p + i, params[i], sizeof *p);
+    memcpy(&op, params[6], sizeof op);
+    memcpy(&flags, params[7], sizeof flags);
+    memcpy(&width, params[8], sizeof width);
+    const uint64_t sign = flags & 1u ? (uint64_t)1 << 63 : 0u;
+    const size_t mark_size = flags & 2u ? 8u : 4u;
+    const size_t unit = p[1] == 0u ? 24u : 8u;
+    if (p[2] > SIZE_MAX / unit || (p[1] == 0u && groups != 1u)) return 700;
+    unsigned char *src = (unsigned char *)translate(p[0], unit * (size_t)p[2]);
+    unsigned char *marks = (unsigned char *)translate(p[1], mark_size * (size_t)p[2]);
+    unsigned char *dst = (unsigned char *)translate(p[3], 24u * (size_t)groups);
+    if (!src || (!marks && p[1] != 0u) || !dst) return 700;
+    for (unsigned b = 0u; b < groups; ++b) {
+        uint64_t rec[3] = {0u, 0u, 0u};
+        for (uint64_t base = (uint64_t)b * threads; base < p[2]; base += (uint64_t)groups * threads) {
+            for (uint64_t i = base; i < base + threads && i < p[2]; ++i) {
+                uint64_t a[3] = {0u, 0u, 1u};
+                if (p[1] != 0u) {
+                    uint64_t mark = 0u;
+                    memcpy(&mark, marks + mark_size * i, mark_size);
+                    if (mark != p[4]) continue;
+                }
+                memcpy(a, src + unit * i, unit);
+                if (p[1] != 0u && (a[0] & sign)) a[1] = UINT64_MAX;
+                if (!a[2]) continue;
+                if (op == 1u) {
+                    rec[0] += a[0];
+                    rec[1] += a[1] + (rec[0] < a[0] ? 1u : 0u);
+                } else if (!rec[2] || (op == 6u ? (a[0] ^ sign) < (rec[0] ^ sign)
+                                                : (a[0] ^ sign) > (rec[0] ^ sign))) {
+                    rec[0] = a[0];
+                    rec[1] = a[1];
+                }
+                rec[2] += a[2];
+            }
+        }
+        memcpy(dst + 24u * b, rec, sizeof rec);
+        if (p[5] != 0u) {
+            void *stage = translate(p[5], width);
+            if (!stage || width > 8u || groups != 1u) return 700;
+            memcpy(stage, rec, width);
+        }
+    }
+    return 0;
+}
+
 FAKE_API cuModuleLoadDataEx(void **module, const void *image, unsigned n, int *options, void **values)
 {
     char log[512] = "";
     ptx_module *m;
     unsigned i;
     CHECK("cuModuleLoadDataEx", 1);
+    if (strstr((const char *)image, ".visible .entry cint_gpu_fold(") != NULL) {
+        *module = &fold_module;
+        live++;
+        return 0;
+    }
     if ((m = ptx_load((const char *)image, log, sizeof log)) == NULL) {
         for (i = 0; i + 1u < n; i++) {
             if (options[i] == 5 && options[i + 1u] == 6 && (uintptr_t)values[i + 1u] > strlen(log)) {
@@ -437,6 +498,11 @@ FAKE_API cuModuleGetFunction(void **function, void *module, const char *name)
     if (module == NULL) {
         return 400;
     }
+    if (module == &fold_module) {
+        if (strcmp(name, "cint_gpu_fold") != 0) return 500;
+        *function = module;
+        return 0;
+    }
     if ((e = ptx_find((ptx_module *)module, name)) == NULL) {
         return 500;
     }
@@ -450,7 +516,7 @@ FAKE_API cuModuleUnload(void *module)
     if (module == NULL) {
         return 400;
     }
-    ptx_free((ptx_module *)module);
+    if (module != &fold_module) ptx_free((ptx_module *)module);
     live--;
     return 0;
 }
@@ -483,6 +549,7 @@ FAKE_API cuLaunchKernel(void *function, unsigned gx, unsigned gy, unsigned gz, u
         launch_block[launches] = (long long)bx;
     }
     launches++;
+    if (function == &fold_module) return fake_fold(params, gx, bx);
     int rc = ptx_launch((const ptx_entry *)function, gx, bx, params, translate,
                         order != NULL && strcmp(order, "asc") == 0);
     /* CINT_FAKE_FAULT=k: a device that reports item k faulted although it did not, for the
@@ -614,7 +681,7 @@ FAKE_API cuMemAlloc_v2(cu_ptr *device, size_t bytes)
         return 2;
     }
 #if defined(CINT_FAKE_PTX)
-    if (range_add(p, bytes, (uint64_t)(uintptr_t)p, 0) != 0) {
+    if (range_add(p, bytes, (uint64_t)(uintptr_t)p, DEVICE_RANGE) != 0) {
         free(p);
         return 2;
     }
@@ -628,7 +695,7 @@ FAKE_API cuMemFree_v2(cu_ptr device)
 {
     CHECK("cuMemFree_v2", 1);
 #if defined(CINT_FAKE_PTX)
-    (void)range_drop((void *)(uintptr_t)device, 0);
+    (void)range_drop((void *)(uintptr_t)device, DEVICE_RANGE);
 #endif
     return release((void *)(uintptr_t)device);
 }
@@ -684,7 +751,7 @@ FAKE_API cuMemHostAlloc(void **host, size_t bytes, unsigned flags)
         return flags != 2u ? 1 : 2;
     }
 #if defined(CINT_FAKE_PTX)
-    if (range_add(*host, bytes, (uint64_t)(uintptr_t)*host, 0) != 0) {
+    if (range_add(*host, bytes, (uint64_t)(uintptr_t)*host, PINNED_RANGE) != 0) {
         free(*host);
         return 2;
     }
@@ -697,7 +764,7 @@ FAKE_API cuMemFreeHost(void *host)
 {
     CHECK("cuMemFreeHost", 1);
 #if defined(CINT_FAKE_PTX)
-    (void)range_drop(host, 0);
+    (void)range_drop(host, PINNED_RANGE);
 #endif
     return release(host);
 }
@@ -710,14 +777,21 @@ FAKE_API cuMemHostGetDevicePointer_v2(cu_ptr *device, void *host, unsigned flags
     }
 #if defined(CINT_FAKE_PTX)
     {
-        int i;
-        for (i = 0; i < nranges; i++) {
-            if (ranges[i].host == (uintptr_t)host) {
+        /* A page registration can share its base with a simulated
+         * allocation. Prefer the explicit mapping in either table order.
+         * Device-only allocations are never host mappings. */
+        int pinned = -1;
+        for (int i = 0; i < nranges; i++) {
+            if (ranges[i].host != (uintptr_t)host) continue;
+            if (ranges[i].kind == REGISTERED_RANGE) {
                 *device = (cu_ptr)ranges[i].dev;
                 return 0;
             }
+            if (ranges[i].kind == PINNED_RANGE) pinned = i;
         }
-        return 1;
+        if (pinned < 0) return 1;
+        *device = (cu_ptr)ranges[pinned].dev;
+        return 0;
     }
 #else
     *device = (cu_ptr)(uintptr_t)host;
@@ -736,12 +810,12 @@ FAKE_API cuMemHostRegister_v2(void *host, size_t bytes, unsigned flags)
         const uintptr_t lo = (uintptr_t)host / FAKE_PAGE, hi = ((uintptr_t)host + bytes - 1u) / FAKE_PAGE;
         int i;
         for (i = 0; i < nranges; i++) {
-            if (ranges[i].registered && ranges[i].host / FAKE_PAGE <= hi &&
+            if (ranges[i].kind == REGISTERED_RANGE && ranges[i].host / FAKE_PAGE <= hi &&
                 lo <= (ranges[i].host + ranges[i].bytes - 1u) / FAKE_PAGE) {
                 return 712;
             }
         }
-        if (range_add(host, bytes, (uint64_t)(uintptr_t)host + REGISTERED_OFFSET, 1) != 0) {
+        if (range_add(host, bytes, (uint64_t)(uintptr_t)host + REGISTERED_OFFSET, REGISTERED_RANGE) != 0) {
             return 2;
         }
     }
@@ -757,7 +831,7 @@ FAKE_API cuMemHostUnregister(void *host)
         return 1;
     }
 #if defined(CINT_FAKE_PTX)
-    if (range_drop(host, 1) != 0) {
+    if (range_drop(host, REGISTERED_RANGE) != 0) {
         return 713; /* CUDA_ERROR_HOST_MEMORY_NOT_REGISTERED */
     }
 #endif

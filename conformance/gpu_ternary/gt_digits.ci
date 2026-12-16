@@ -1,0 +1,78 @@
+// case: gpu_ternary/gt_digits
+// clause: SPEC-05 TR-DIG-0 to TR-DIG-6
+// subset: cint-core-1 (GT kernels)
+// entry: run; args: none
+// Port of ternary/scalar_digits. Keep the I128, I1024 and U512 checks on the host.
+
+kernel binary[n](in I64[n] x, in I64[n] k, out I64[n] q, out I64[n] r, out T1[n] t) over [i: n] {
+    q[i] = rescale3(x[i], k[i]);
+    r[i] = rescale3_rem(x[i], k[i]);
+    t[i] = trit(x[i], min(k[i], 40));
+}
+
+kernel unsigned_values[n](in U64[n] x, in I64[n] k, out U64[n] q, out T1[n] t) over [i: n] {
+    q[i] = rescale3(x[i], k[i]);
+    t[i] = trit(x[i], k[i]);
+}
+
+kernel ternary_values[n](in T27[n] x, in I64[n] k, out T27[n] q, out T27[n] r,
+                          out T27[n] back, out T1[n] t) over [i: n] {
+    T27 v = x[i];
+    I64 j = k[i];
+    T27 hi = rescale3(v, j);
+    T27 lo = rescale3_rem(v, j);
+    q[i] = hi;
+    r[i] = lo;
+    back[i] = shl3(hi, j) + lo;
+    t[i] = trit(v, min(j, 26));
+}
+
+kernel typed[n](in I8 x, in T27 one, out I64[n] outv) over [i: n] {
+    T27 a = shl3(one, 26);
+    T27 b = shl3(1, 26);
+    T1 lit = trit(8, 2);
+    I64 dflt = rescale3(100, 2) + 1;
+    outv[i] = (a as I64) + (b as I64) + (lit as I64) + dflt + (rescale3(x, 5) as I64);
+}
+
+export I64 run() {
+    I64[7] x = [5, -5, 14, -14, I64.max, I64.min, I64.min];
+    I64[7] k = [1, 1, 2, 2, 40, 40, 41];
+    I64[7] q;
+    I64[7] r;
+    T1[7] t;
+    binary(x, k, q, r, t);
+    for i in 0..7 { "{q[i]} {r[i]} {t[i]}\n"; }
+    U64[5] u = [U64.max, 9223372036854775808, U64.max, 6078832729528464400, 6078832729528464401];
+    I64[5] j = [41, 40, 40, 40, 40];
+    U64[5] uq;
+    T1[5] ut;
+    unsigned_values(u, j, uq, ut);
+    for i in 0..5 { "{uq[i]} {ut[i]}\n"; }
+    T27 m = 0tPPPPPPPPPPPPPPPPPPPPPPPPPPP;
+    T27[8] a = [m, m, 8, 8, 8, 0, m, -m];
+    I64[8] positions = [26, 27, 0, 1, 2, 27, 13, 27];
+    T27[8] tq;
+    T27[8] tr;
+    T27[8] back;
+    T1[8] tt;
+    ternary_values(a, positions, tq, tr, back, tt);
+    for i in 0..8 { "{tq[i]} {tr[i]} {back[i]} {tt[i]}\n"; }
+    I64[1] mix;
+    typed(122, 1, mix);
+    "{mix[0]}\n";
+    I128 w1 = q[4] as I128;
+    "RS-25 {rescale3(w1, 81)}\n";
+    I1024 wide = I1024.min;
+    I1024 hi = rescale3(wide, 646);
+    I1024 top = rescale3(wide, 647);
+    T1 tx = trit(wide, 646);
+    I1024 h = wide / 2;
+    I1024 s = shl3(rescale3(h, 600), 600) + rescale3_rem(h, 600);
+    "I1024 {hi} {top} {tx} {s == h}\n";
+    U512 y = U512.max;
+    U512 yh = rescale3(y, 323);
+    T1 ty = trit(y, 323);
+    "U512 {yh} {ty}\n";
+    return 0;
+}

@@ -114,12 +114,18 @@ static inline void cint_pt_set(void *base, unsigned group, int64_t slot, int8_t 
 /* A packed local consumes count trits of quota and ceil(count/group) bytes of storage. */
 bool cint_rt_scratch_pt(cint_ctx *ctx, cint_site site, int64_t count, unsigned group, void **out);
 
+bool cint_rt_pt_alloc(cint_ctx *ctx, cint_site site, cint_vdesc *v, int64_t count, unsigned group, bool charged);
+void cint_pt_copy(unsigned group, const cint_vdesc *dst, const cint_vdesc *src);
+bool cint_tdot_i64(cint_ctx *ctx, cint_site site, unsigned group, const cint_vdesc *w,
+                   const cint_vdesc *x, int64_t *out);
 bool cint_pt_view(cint_ctx *ctx, cint_site site, unsigned group, const cint_vdesc *view);
 bool cint_tdot_i32(cint_ctx *ctx, cint_site site, unsigned group, const cint_vdesc *w,
                    const cint_vdesc *x, int32_t *out);
 
 #define CINT_TAG_T1 0x41
 #define CINT_TAG_T27 0x42
+#define CINT_TAG_PT5 0x43
+#define CINT_TAG_PT4 0x44
 #define CINT_T27_MAX INT64_C(3812798742493) /* M = R(27) */
 #define CINT_T27_MOD INT64_C(7625597484987) /* 3^27 */
 

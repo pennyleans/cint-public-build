@@ -434,6 +434,7 @@ void header[n, t, o](inout emit.Writer[_] w, inout U8[o] dst, in U8[n] src, in s
             emit.w_byte(w, dst, ' ');
             tok_text(w, dst, src, toks, nodes[x].c as I64);
             pos(w, dst, toks, nodes[x].c as I64);
+            if (nodes[x].b >= 0) { pos(w, dst, toks, nodes[x].d as I64); }
         case parse.N_IN_PLACE:
             emit.w_text(w, dst, "in_place ");
             pos(w, dst, toks, tk);
@@ -651,6 +652,10 @@ I64 child(in parse.Node[_] nodes, I64 x, I64 i) {
                 parse.N_REDUCE, parse.N_BIND:
             slots = 1;
             v = nodes[x].a as I64;
+            if (kind == parse.N_REDUCE && nodes[x].b >= 0) {
+                slots = 2;
+                if (i == 0) { v = nodes[x].b as I64; }
+            }
         case parse.N_DIRECTIVE, parse.N_ATTR:
             slots = 1;
             how = list;

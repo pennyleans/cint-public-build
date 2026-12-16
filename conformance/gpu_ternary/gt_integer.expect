@@ -1,0 +1,9 @@
+case gpu_ternary/gt_integer
+clause SPEC-01 4.3 to 4.10, SPEC-05 TR-PRIN-4
+format 7
+source reference
+outcome value
+stdout-bytes 2438
+stdout-sha256 3ccea9569d006455188f168fe0b8a9e12f6c4363f22575c4910a1e3550e88e6c
+return I64 0
+fuel-consumed 433

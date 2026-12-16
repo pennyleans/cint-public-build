@@ -193,13 +193,12 @@ void cint_sha256(const uint8_t *p, size_t n, uint8_t digest[32]);
 /* a base repeats. Aliases reuse that id and generation. Byte overlap is kept */
 /* across all registrations of positive-size elements.                        */
 /*                                                                            */
-/* cint_buffer_create allocates a zero-filled runtime-owned buffer of         */
-/* `extent` elements of `type` through the context's allocator, writable,     */
-/* with no device (A-9: storage of the `bridge` kind, the C form of           */
-/* cint.empty), and writes its id and generation. cint_buffer_release ends a  */
-/* registration and advances its generation, so a view that names it is       */
-/* refused from then on, and frees the storage of a created buffer;           */
-/* CINT_REFUSED for an id that is not live, CINT_BUSY while the buffer has a  */
+/* cint_buffer_create returns the id and generation of a writable, zeroed    */
+/* buffer of `extent` elements of `type`. Use the context allocator on       */
+/* host and support I8 to U64 on CUDA device 1 without host leases           */
+/* (cint_cuda_storage.h). cint_buffer_release ends a registration, advances */
+/* its generation to invalidate views and frees created storage. It returns */
+/* CINT_REFUSED for a stale id and CINT_BUSY while the buffer has a           */
 /* live lease. cint_ctx_clear_fault releases nothing (A-7a), and              */
 /* cint_ctx_destroy frees every created buffer.                               */
 /*                                                                            */

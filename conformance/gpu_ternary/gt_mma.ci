@@ -1,0 +1,147 @@
+// case: gpu_ternary/gt_mma
+// clause: SPEC-02 B-22, B-23b, SPEC-05 TR-GT-5
+// subset: cint-core-1 (GT kernels)
+// entry: run, empty, aligned; args: none
+
+kernel dense[m, k, n](in I8[m, k] a, in I8[n, k] x, out I32[m, n] y) over [i: m, j: n] {
+    y[i, j] = dot(I32, a[i, ..], x[j, ..]);
+}
+
+kernel dense64[m, k, n](in I8[m, k] a, in I8[n, k] x, out I64[m, n] y) over [i: m, j: n] {
+    y[i, j] = dot(I64, a[i, ..], x[j, ..]);
+}
+
+kernel packed4[m, k, n](in PT4[m, k] a, in I8[n, k] x, out I32[m, n] y) over [i: m, j: n] {
+    y[i, j] = tdot(I32, a[i, ..], x[j, ..]);
+}
+
+kernel packed4_64[m, k, n](in PT4[m, k] a, in I8[n, k] x, out I64[m, n] y) over [i: m, j: n] {
+    y[i, j] = tdot(I64, a[i, ..], x[j, ..]);
+}
+
+kernel packed5[m, k, n](in PT5[m, k] a, in I8[n, k] x, out I32[m, n] y) over [i: m, j: n] {
+    y[i, j] = tdot(I32, a[i, ..], x[j, ..]);
+}
+
+kernel packed5_64[m, k, n](in PT5[m, k] a, in I8[n, k] x, out I64[m, n] y) over [i: m, j: n] {
+    y[i, j] = tdot(I64, a[i, ..], x[j, ..]);
+}
+
+// Four tiles, with a partial final row, column and inner step.
+export I64 run() {
+    I8[17, 37] a;
+    PT4[17, 37] b;
+    PT5[17, 37] c;
+    I8[11, 37] x;
+    I32[17, 11] p;
+    I32[17, 11] q;
+    I32[17, 11] r;
+    I64[17, 11] u;
+    I64[17, 11] v;
+    I64[17, 11] w;
+    for i in 0..17 {
+        for k in 0..37 {
+            a[i, k] = ((i * 43 + k * 17) % 256 - 128) as I8;
+            T1 t = (((i * 11 + k * 7) % 29) % 3 - 1) as T1;
+            b[i, k] = t;
+            c[i, k] = t;
+        }
+    }
+    for j in 0..11 {
+        for k in 0..37 { x[j, k] = ((j * 59 + k * 31) % 256 - 128) as I8; }
+    }
+    dense(a, x, p);
+    dense64(a, x, u);
+    packed4(b, x, q);
+    packed4_64(b, x, v);
+    packed5(c, x, r);
+    packed5_64(c, x, w);
+    I64 bad = 0;
+    for i in 0..17 {
+        for j in 0..11 {
+            I64 signed_sum = 0;
+            I64 trit_sum = 0;
+            for k in 0..37 {
+                I64 value = x[j, k] as I64;
+                signed_sum += (a[i, k] as I64) * value;
+                trit_sum += (b[i, k] as I64) * value;
+            }
+            if ((p[i, j] as I64) != signed_sum || u[i, j] != signed_sum ||
+                (q[i, j] as I64) != trit_sum || v[i, j] != trit_sum ||
+                (r[i, j] as I64) != trit_sum || w[i, j] != trit_sum) {
+                bad += 1;
+            }
+        }
+    }
+    return bad;
+}
+
+// M or N zero gives no items. K zero still stores every result.
+export I64 empty() {
+    I8[0, 37] none;
+    I8[11, 37] x;
+    I32[0, 11] no_rows;
+    I32[11, 0] no_cols;
+    dense(none, x, no_rows);
+    dense(x, none, no_cols);
+
+    I8[17, 0] a;
+    PT4[17, 0] b;
+    PT5[17, 0] c;
+    I8[11, 0] z;
+    I32[17, 11] p;
+    I32[17, 11] q;
+    I64[17, 11] r;
+    fill(p, 1);
+    fill(q, 1);
+    fill(r, 1);
+    dense(a, z, p);
+    packed4(b, z, q);
+    packed5_64(c, z, r);
+    I64 bad = 0;
+    for i in 0..17 {
+        for j in 0..11 {
+            if (p[i, j] != 0 || q[i, j] != 0 || r[i, j] != 0) { bad += 1; }
+        }
+    }
+    return bad;
+}
+
+// One full 128 by 128 tile with both 32-term halves active. Every row of
+// x is a shift of the same permutation, so two sums predict all 128 dots.
+export I64 aligned() {
+    I8[128, 64] a;
+    PT4[128, 64] b;
+    I8[128, 64] x;
+    I32[128, 128] p;
+    I32[128, 128] q;
+    for i in 0..128 {
+        for k in 0..64 {
+            I64 v = (i * (k + 17) + 7 * k * k + 23) % 257;
+            a[i, k] = (v % 256 - 128) as I8;
+            b[i, k] = (v % 3 - 1) as T1;
+            x[i, k] = (i - 128 + 2 * ((37 * k) % 64)) as I8;
+        }
+    }
+    dense(a, x, p);
+    packed4(b, x, q);
+    I64 bad = 0;
+    for i in 0..128 {
+        I64 a_sum = 0;
+        I64 b_sum = 0;
+        I64 a_base = 0;
+        I64 b_base = 0;
+        for k in 0..64 {
+            I64 base = 2 * ((37 * k) % 64) - 128;
+            a_sum += a[i, k] as I64;
+            b_sum += b[i, k] as I64;
+            a_base += base * (a[i, k] as I64);
+            b_base += base * (b[i, k] as I64);
+        }
+        for j in 0..128 {
+            if ((p[i, j] as I64) != a_base + j * a_sum) { bad += 1; }
+            if ((q[i, j] as I64) != b_base + j * b_sum) { bad += 1; }
+        }
+    }
+    return bad;
+}

@@ -1,0 +1,17 @@
+// case: gpu_ternary/gt_fmt_01_alt
+// clause: SPEC-05 TR-FMT-2, SPEC-04 LS-205
+// subset: cint-core-1 (GT kernels)
+// entry: run; args: none
+// Port of ternary/scalar_fmt_01_alt.
+
+kernel check[n](in T27[n] a, out T27[n] b) over [i: n] {
+    b[i] = a[i];
+}
+
+export I64 run() {
+    T27[1] a = [8];
+    T27[1] b;
+    check(a, b);
+    "{b[0]:#t}\n";
+    return b[0] as I64;
+}

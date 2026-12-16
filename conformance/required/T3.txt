@@ -30,7 +30,7 @@
 # Written by tools/cint_check.py --write-required from two full-scope runs of B1 at ae62993
 # on Linux (gcc -O0, portable helpers): `--stage T3` on cpu-c17, and `--backend gpu-cuda
 # --stand-in` (block 256) on the stand-in driver of rt/tests; then reviewed. Sorted by
-# case bytes, then compiler. All 1124 available IDs have both rows.
+# case bytes, then compiler. All 1275 available IDs have both rows.
 # cintc: 812 compared, 11 held, 67 not_applicable, 223 unsupported. cintc/gpu-cuda: 804
 # compared, 11 held, 67 not_applicable, 231 unsupported.
 # 2026-10-08 (OQ-232): memory/arena_struct_element_store, the case of a B1 defect fix
@@ -1488,6 +1488,88 @@ fixed/type_properties cintc compared
 fixed/type_properties cintc/gpu-cuda compared
 fixed/type_properties_q128 cintc compared
 fixed/type_properties_q128 cintc/gpu-cuda compared
+gpu_ternary/block_filter cintc compared
+gpu_ternary/block_filter cintc/gpu-cuda compared
+gpu_ternary/counter cintc compared
+gpu_ternary/counter cintc/gpu-cuda compared
+gpu_ternary/dot cintc compared
+gpu_ternary/dot cintc/gpu-cuda compared
+gpu_ternary/dot_fuel cintc compared
+gpu_ternary/dot_fuel cintc/gpu-cuda compared
+gpu_ternary/gt_digit_rule4 cintc compared
+gpu_ternary/gt_digit_rule4 cintc/gpu-cuda compared
+gpu_ternary/gt_digits cintc compared
+gpu_ternary/gt_digits cintc/gpu-cuda compared
+gpu_ternary/gt_dot_bounds cintc compared
+gpu_ternary/gt_dot_bounds cintc/gpu-cuda compared
+gpu_ternary/gt_faults cintc compared
+gpu_ternary/gt_faults cintc/gpu-cuda compared
+gpu_ternary/gt_fmt_01_alt cintc compared
+gpu_ternary/gt_fmt_01_alt cintc/gpu-cuda compared
+gpu_ternary/gt_fuel cintc compared
+gpu_ternary/gt_fuel cintc/gpu-cuda compared
+gpu_ternary/gt_integer cintc compared
+gpu_ternary/gt_integer cintc/gpu-cuda compared
+gpu_ternary/gt_lit_03 cintc compared
+gpu_ternary/gt_lit_03 cintc/gpu-cuda compared
+gpu_ternary/gt_interleaved cintc compared
+gpu_ternary/gt_interleaved cintc/gpu-cuda compared
+gpu_ternary/gt_literals cintc compared
+gpu_ternary/gt_literals cintc/gpu-cuda compared
+gpu_ternary/gt_mixed cintc compared
+gpu_ternary/gt_mixed cintc/gpu-cuda compared
+gpu_ternary/gt_mma cintc compared
+gpu_ternary/gt_mma cintc/gpu-cuda compared
+gpu_ternary/gt_mma_fuel cintc compared
+gpu_ternary/gt_mma_fuel cintc/gpu-cuda compared
+gpu_ternary/gt_mma_limits cintc compared
+gpu_ternary/gt_mma_limits cintc/gpu-cuda compared
+gpu_ternary/gt_muldiv cintc compared
+gpu_ternary/gt_muldiv cintc/gpu-cuda compared
+gpu_ternary/gt_multern cintc compared
+gpu_ternary/gt_multern cintc/gpu-cuda compared
+gpu_ternary/gt_narrow cintc compared
+gpu_ternary/gt_narrow cintc/gpu-cuda compared
+gpu_ternary/gt_rem_unsigned cintc compared
+gpu_ternary/gt_rem_unsigned cintc/gpu-cuda compared
+gpu_ternary/gt_rows cintc compared
+gpu_ternary/gt_rows cintc/gpu-cuda compared
+gpu_ternary/gt_rs_25 cintc compared
+gpu_ternary/gt_rs_25 cintc/gpu-cuda compared
+gpu_ternary/gt_storage cintc compared
+gpu_ternary/gt_storage cintc/gpu-cuda compared
+gpu_ternary/gt_switch cintc compared
+gpu_ternary/gt_switch cintc/gpu-cuda compared
+gpu_ternary/gt_t1_bitwise cintc compared
+gpu_ternary/gt_t1_bitwise cintc/gpu-cuda compared
+gpu_ternary/gt_t1_values cintc compared
+gpu_ternary/gt_t1_values cintc/gpu-cuda compared
+gpu_ternary/gt_t27_values cintc compared
+gpu_ternary/gt_t27_values cintc/gpu-cuda compared
+gpu_ternary/gt_tr27_11 cintc compared
+gpu_ternary/gt_tr27_11 cintc/gpu-cuda compared
+gpu_ternary/gt_windows cintc compared
+gpu_ternary/gt_windows cintc/gpu-cuda compared
+gpu_ternary/index_fault cintc compared
+gpu_ternary/index_fault cintc/gpu-cuda compared
+gpu_ternary/indexed cintc compared
+gpu_ternary/indexed cintc/gpu-cuda compared
+gpu_ternary/lattice cintc compared
+gpu_ternary/lattice cintc/gpu-cuda compared
+gpu_ternary/narrow cintc compared
+gpu_ternary/narrow cintc/gpu-cuda compared
+gpu_ternary/order_fault cintc compared
+gpu_ternary/order_fault cintc/gpu-cuda compared
+gpu_ternary/projections cintc compared
+gpu_ternary/projections cintc/gpu-cuda compared
+gpu_ternary/pt5_codes cintc compared
+gpu_ternary/pt5_codes cintc/gpu-cuda compared
+gpu_ternary/scalar cintc compared
+gpu_ternary/scalar cintc/gpu-cuda compared
+gpu_ternary/scalar_fault cintc compared
+gpu_ternary/scalar_fault cintc/gpu-cuda compared
+gpu_ternary/tails cintc compared
+gpu_ternary/tails cintc/gpu-cuda compared
 kernel/advance_element_form cintc compared
 kernel/advance_element_form cintc/gpu-cuda compared
 kernel/alias_gcd_accepted cintc compared

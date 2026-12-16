@@ -1,0 +1,32 @@
+// case: gpu_ternary/scalar
+// clause: SPEC-05 TR-GT-1, TR-T1-2, TR-T27-2, TR-DIG-0a
+// subset: cint-core-1 (GT kernels)
+// entry: run; args: none
+// Combine balanced wrap, saturation, digit extraction and an eight-byte T27 output.
+
+kernel digits[n](in T1[n] a, in T27[n] b, out T1[n] s, out T27[n] w, out I64[n] r) over [i: n] {
+    s[i] = (a[i] +% a[i]) +| trit(b[i], 1);
+    w[i] = b[i] *% b[i];
+    T27 q = rescale3(b[i], 2);
+    r[i] = (shl3(q, 1) as I64) + (rescale3_rem(b[i], 2) as I64);
+}
+
+export I64 run() {
+    T1[5] a;
+    T27[5] b;
+    T1[5] s;
+    T27[5] w;
+    I64[5] r;
+    for i in 0..5 {
+        a[i] = (i % 3 - 1) as T1;
+        b[i] = (i * 7 - 14) as T27;
+    }
+    b[0] = -3812798742493 as T27;
+    b[4] = 3812798742493 as T27;
+    digits(a, b, s, w, r);
+    I64 result = 0;
+    for i in 0..5 {
+        result += (i + 1) * ((s[i] as I64) + 3 * (w[i] as I64) + 7 * r[i]);
+    }
+    return result;
+}

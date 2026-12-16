@@ -1,0 +1,21 @@
+case gpu_ternary/gt_faults.rotate_right
+clause SPEC-05 TR-T1-2, TR-T27-2, TR-DIG-6, SPEC-01 4.3 to 4.10, SPEC-02 F-6
+format 7
+source reference
+outcome fault
+stdout-bytes 0
+fuel-consumed 4
+fault.code E_SHIFT
+fault.operation rotr.checked.u64
+fault.operand U64 1
+fault.operand I64 -1
+fault.exact none
+fault.limit I64 63
+fault.position gpu_ternary/gt_faults.ci:32:27
+fault.revision self
+fault.source-map self
+fault.phase work-item
+fault.kernel gpu_ternary.gt_faults.fail
+fault.address 0 1 1
+fault.stack-depth 1
+fault.stack gpu_ternary/gt_faults.ci:168:5

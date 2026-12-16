@@ -1951,6 +1951,7 @@ void h_infer[s, r](in U8[_] src, in scan.Token[_] toks, in parse.Node[_] nodes, 
                     resolve.is_array(sem[x].ty) && sem[wk[cs[0].base].node as I64].lit_at >= 0) {
                 // An element-form kernel's name of an array parameter denotes its element (K-12).
                 sem[x].ty = resolve.array_elem(sem[x].ty);
+                if (fold.ty_packed(sem[x].ty)) { sem[x].ty = fold.TY_T1; }
                 sem[x].flags = sem[x].flags | resolve.SEM_ELEMENT;
             }
             if (syms[found].kind == resolve.SK_CONST) {
@@ -2315,7 +2316,7 @@ void h_infer[s, r](in U8[_] src, in scan.Token[_] toks, in parse.Node[_] nodes, 
             sem[x].flags = sem[x].flags | resolve.SEM_CONST | resolve.SEM_IMPORT;
             pop(cs);
         case parse.N_INDEX:
-            h_index(toks, nodes, sem, wk, diag, rs, cs, f);
+            h_index(toks, nodes, sem, syms, decls, wk, diag, rs, cs, f);
         default:
             resolve.fail(toks, diag, rs, resolve.C_UNSUPPORTED, tok_of(nodes, x));
     }
@@ -2587,6 +2588,18 @@ void h_builtin[s, r](in U8[_] src, in scan.Token[_] toks, in parse.Node[_] nodes
             _ = push(toks, nodes, wk, diag, rs, cs, K_INFER, builtin_value(nodes, sem, x, 1), 0);
             return;
         }
+    }
+    if (id == fold.BI_RAND_U64) {
+        if (wk[f].b as I64 < nv) {
+            I64 arg = builtin_value(nodes, sem, x, wk[f].b as I64);
+            wk[f].b += 1;
+            _ = push(toks, nodes, wk, diag, rs, cs, K_EXPECT, arg, fold.TY_U64);
+        } else {
+            sem[x].ty = fold.TY_U64;
+            sem[x].opty = fold.TY_U64;
+            pop(cs);
+        }
+        return;
     }
     if (wk[f].d == 1) {
         wk[f].d = 2;
@@ -2931,10 +2944,11 @@ void builtin_result[r](in scan.Token[_] toks, in parse.Node[_] nodes, inout reso
     if ((fold.ty_limbs(t) && fold.builtin_result(id)) ||
             ((id == fold.BI_ROTL || id == fold.BI_ROTR || id == fold.BI_RSHR) &&
                 fold.ty_wide(sem[builtin_value(nodes, sem, x, 1)].ty)) ||
-            (id == fold.BI_MULDIV && fold.ty_wide(target) && !fold.ty_wide(t))) {
+            (id == fold.BI_MULDIV && ((fold.ty_wide(target) && !fold.ty_wide(t)) ||
+                (fold.ty_ternary(target) && fold.ty_wide(t))))) {
         // `add_result` and the others on a wide type or fixed point of 128 bits (an error
         // union's value type is a code below 256, resolve.union_type), a rotation by a wide
-        // count (rt/OPEN.md RT-OQ-52), and `muldiv` of narrow operands into a wide type are
+        // count (rt/OPEN.md RT-OQ-52), and `muldiv` from narrow to wide or wide to ternary are
         // outside this implementation (box 15 unit 4, games wave G2b; CINTC-OQ-15).
         resolve.fail(toks, diag, rs, resolve.C_UNSUPPORTED, at);
         return;
@@ -3288,7 +3302,7 @@ void h_arrayfn[s, r](in U8[_] src, in scan.Token[_] toks, in parse.Node[_] nodes
             _ = push(toks, nodes, wk, diag, rs, cs, K_INFER, a0, 0);
             return;
         }
-        if (af_reduction(id) && rs[0].ctx == resolve.CTX_KERNEL) {
+        if (af_reduction(id) && id != resolve.AF_DOT && id != resolve.AF_TDOT && rs[0].ctx == resolve.CTX_KERNEL) {
             resolve.fail(toks, diag, rs, resolve.C_UNSUPPORTED, at);
             return;
         }
@@ -3421,6 +3435,16 @@ void h_arrayfn[s, r](in U8[_] src, in scan.Token[_] toks, in parse.Node[_] nodes
         I64 y0 = af_array(nodes, sem, x, 0);
         I64 elem = resolve.array_elem(sem[y0].ty);
         if (stage == 3) {
+            if (rs[0].ctx == resolve.CTX_KERNEL) {
+                I64 rt = af_target(toks, nodes, sem, x);
+                I64 right = sem[af_array(nodes, sem, x, 1)].ty;
+                if ((rt != fold.TY_I32 && rt != fold.TY_I64) || resolve.array_elem(right) != fold.TY_I8 ||
+                        (id == resolve.AF_DOT && elem != fold.TY_I8) || resolve.array_rank(sem[y0].ty) != 1 ||
+                        resolve.array_rank(right) != 1) {
+                    resolve.fail(toks, diag, rs, resolve.C_UNSUPPORTED, at);
+                    return;
+                }
+            }
             if (id == resolve.AF_TDOT) {
                 // SPEC-05 TR-DOT-2, TR-DOT-5. Dynamic lengths are checked at the call.
                 // The runtime accumulates exactly even without a static I32 bound.
@@ -3429,7 +3453,7 @@ void h_arrayfn[s, r](in U8[_] src, in scan.Token[_] toks, in parse.Node[_] nodes
                 I64 nx = resolve.array_extent(xt);
                 if (!fold.ty_packed(elem) || resolve.array_rank(sem[y0].ty) != 1 ||
                         resolve.array_rank(xt) != 1 || resolve.array_elem(xt) != fold.TY_I8 ||
-                        af_target(toks, nodes, sem, x) != fold.TY_I32) {
+                        (af_target(toks, nodes, sem, x) != fold.TY_I32 && af_target(toks, nodes, sem, x) != fold.TY_I64)) {
                     resolve.fail(toks, diag, rs, resolve.C_UNSUPPORTED, at);
                 } else if (nw >= 0 && nx >= 0 && nw != nx) {
                     resolve.fail(toks, diag, rs, C_SHAPE, at);
@@ -4648,10 +4672,11 @@ Bool settle_i64[s, r](in scan.Token[_] toks, in parse.Node[_] nodes, inout resol
 // are folded, low then high, up to the first that is not constant. An index of every
 // dimension gives the element; fewer, or a slice, give a view (SEM_VIEW; SEM_PARTIAL
 // without a slice) of the base's storage, of the slices' dimensions then the remaining
-// ones, outside a kernel (C9102 there). A slice's Sem row holds its step in bits and the
+// ones. In a kernel only read-only slices are admitted. A slice holds its step in bits and the
 // extent code of its dimension in lit_at. Frame: b the item, c its dimension, d the stage
 // of a slice item.
-void h_index[s, r](in scan.Token[_] toks, in parse.Node[_] nodes, inout resolve.Sem[_] sem, inout parse.Frame[s] wk,
+void h_index[s, r](in scan.Token[_] toks, in parse.Node[_] nodes, inout resolve.Sem[_] sem,
+        in resolve.Sym[_] syms, in limits.Decl[_] decls, inout parse.Frame[s] wk,
         inout limits.CompilerDiag[r] diag, inout resolve.RState[_] rs, inout CState[_] cs, I64 f) {
     I64 x = wk[f].node as I64;
     I64 step = wk[f].state as I64 - 1;
@@ -4792,7 +4817,7 @@ void h_index[s, r](in scan.Token[_] toks, in parse.Node[_] nodes, inout resolve.
                     return;
                 }
             }
-            if (fold.ty_packed(resolve.array_elem(t))) {
+            if (fold.ty_packed(resolve.array_elem(t)) && wk[f].c as I64 == resolve.array_rank(t) - 1) {
                 I64 group = 4;
                 if (resolve.array_elem(t) == fold.TY_PT5) { group = 5; }
                 if (sem[g].bits != 1 || (lo >= 0 && is_const(sem, lo) && (sem[lo].bits as% I64) % group != 0)) {
@@ -4828,7 +4853,10 @@ void h_index[s, r](in scan.Token[_] toks, in parse.Node[_] nodes, inout resolve.
         pop(cs);
         return;
     }
-    if (rs[0].ctx == resolve.CTX_KERNEL) {
+    // Picking the packed axis while retaining a row axis would expose
+    // a noncontiguous sequence of trits as a packed row.
+    if ((fold.ty_packed(resolve.array_elem(t)) && n == rank && nodes[arg_at(nodes, x, n - 1)].kind != parse.N_SLICE) ||
+            (rs[0].ctx == resolve.CTX_KERNEL && writable_view(nodes, sem, syms, decls, a))) {
         resolve.fail(toks, diag, rs, resolve.C_UNSUPPORTED, at);
         return;
     }
@@ -5406,6 +5434,11 @@ Bool static_view[s](in parse.Node[_] nodes, in resolve.Sem[_] sem, in resolve.Sy
         v[3 + d] = ext;
         v[7 + d] = stride;
         stride = stride * ext;
+        if (rank == 2 && d == 1 && fold.ty_packed(resolve.array_elem(ty))) {
+            I64 group = 4;
+            if (resolve.array_elem(ty) == fold.TY_PT5) { group = 5; }
+            stride = ((stride + group - 1) / group) * group;
+        }
         d -= 1;
     }
     I64 j = n - 1;
@@ -6843,7 +6876,8 @@ void h_type[s](in U8[_] src, in scan.Token[_] toks, in parse.Node[_] nodes,
         if (fold.ty_packed(resolve.array_elem(sem[x].ty))) {
             Bool local = wh == WHERE_LOCAL && rs[0].ctx == resolve.CTX_FUNCTION;
             Bool param = fn >= 0 && nodes[fn].kind == parse.N_FUNC && (nodes[fn].flags & parse.F_EXPORT) == 0;
-            if (rank != 1 || !(local || param)) {
+            Bool kp = fn >= 0 && nodes[fn].kind == parse.N_KERNEL;
+            if (rank > 2 || !(local || param || kp)) {
                 resolve.fail(toks, diag, rs, resolve.C_UNSUPPORTED, first(nodes, x));
                 return;
             }
@@ -7203,7 +7237,8 @@ void h_stmt[s, l, r](in U8[_] src, in scan.Token[_] toks, in parse.Node[_] nodes
                     return;
                 }
                 if (resolve.is_array(t) && fold.ty_packed(resolve.array_elem(t)) &&
-                        (b >= 0 || constant || resolve.array_extent(t) < 0)) {
+                        (b >= 0 || constant || resolve.dim_extent(t, 0) < 0 ||
+                         (resolve.array_rank(t) == 2 && resolve.dim_extent(t, 1) < 0))) {
                     resolve.fail(toks, diag, rs, resolve.C_UNSUPPORTED, tok);
                     return;
                 }
@@ -7343,6 +7378,10 @@ void h_stmt[s, l, r](in U8[_] src, in scan.Token[_] toks, in parse.Node[_] nodes
                     if (!resolve.is_array(syms[sem[root].sym].ty) || k == parse.N_INCDEC ||
                             nodes[x].op != scan.OP_ASSIGN) {
                         resolve.fail(toks, diag, rs, resolve.C_UNSUPPORTED, first(nodes, a));
+                        return;
+                    }
+                    if ((sem[syms[sem[root].sym].node].flags & resolve.SEM_INDEXED_SUM) != 0) {
+                        resolve.fail(toks, diag, rs, resolve.C_UNSUPPORTED, tok_of(nodes, a));
                         return;
                     }
                     if ((sem[root].flags & resolve.SEM_ELEMENT) == 0 &&
@@ -7893,7 +7932,7 @@ const I64 C_KERNEL_DISPATCH = 5023;
 const I64 C_KERNEL_MODVAR = 5025;
 const I64 C_KERNEL_TYPE = 5028;
 const I64 C_WRITE_RULE = 5031;
-// A scalar `out` that a `reduce` statement targets (symbol flag).
+// An `out` that a `reduce` statement targets (symbol flag).
 const I64 SF_REDUCED = 8;
 // The root name of an assignment's target (`cint_ref` _write): a write, not a read of `out`.
 const I64 SEM_WRITE = 262144;
@@ -8157,20 +8196,21 @@ I64 element_form[s, n](in U8[n] src, in scan.Token[_] toks, in parse.Node[_] nod
 }
 
 // The checks of kernel parameter p after its type (`cint_ref` kernel_signature; SPEC-04
-// LS-246, SPEC-02 K-1, K-2): an array of integer or fixed-point elements (C5028 at the
+// LS-246, SPEC-02 K-1, K-2): numeric or packed arrays and Bool outputs (C5028 at the
 // parameter) whose extents are shape expressions (C9102), or a scalar of such a type (C5028) that is not
 // `inout` (C2064). False after an error.
 Bool kernel_param_ok(in scan.Token[_] toks, in parse.Node[_] nodes, in resolve.Sem[_] sem,
         inout limits.CompilerDiag[_] diag, inout resolve.RState[_] rs, I64 p) {
     I64 t = sem[p].ty;
     I64 at = nodes[p].start as I64;
-    if (fold.ty_ternary(t) || (resolve.is_array(t) && fold.ty_ternary(resolve.array_elem(t)))) {
-        // No kernel takes T1 or T27 until box 20 (OQ-474, TS-Q4 A; SPEC-05 9.5).
+    if ((fold.ty_ternary(t) && nodes[p].op == scan.KW_OUT) ||
+            (resolve.is_array(t) && fold.ty_packed(resolve.array_elem(t)) && nodes[p].op == scan.KW_INOUT)) {
         resolve.fail(toks, diag, rs, resolve.C_UNSUPPORTED, at);
         return false;
     }
     if (resolve.is_array(t)) {
-        if (!resolve.is_num(resolve.array_elem(t))) {
+        Bool mask_out = resolve.array_elem(t) == fold.TY_BOOL && nodes[p].op == scan.KW_OUT;
+        if (!mask_out && !resolve.is_num(resolve.array_elem(t)) && !fold.ty_packed(resolve.array_elem(t))) {
             resolve.fail(toks, diag, rs, C_KERNEL_TYPE, at);
             return false;
         }
@@ -8694,11 +8734,22 @@ void h_kernel[s, r](in U8[_] src, in scan.Token[_] toks, in parse.Node[_] nodes,
             }
             return;
         }
-        // K-8: the leading extents of each written array parameter are the `over` extents.
+        // R-1a. Mark indexed targets before K-8 and before checking assignments,
+        // including assignments that precede the reduction in source order.
+        I64 end = nodes[x].next as I64;
+        if (end < 0) { end = cs[0].base; }
+        for g in body..end {
+            if (nodes[g].kind == parse.N_REDUCE && nodes[g].b >= 0) {
+                I64 q = kernel_param(src, toks, nodes, x, nodes[g].c as I64);
+                if (q >= 0) { sem[q].flags = sem[q].flags | resolve.SEM_INDEXED_SUM; }
+            }
+        }
+        // K-8: the leading extents of each ordinary written array are the `over` extents.
         I64 d = over_count(nodes, sem, x, p0);
         I64 p = nodes[x].b as I64;
         while (p >= 0) {
-            if (resolve.is_array(sem[p].ty) && written_mode(nodes, p)) {
+            if (resolve.is_array(sem[p].ty) && written_mode(nodes, p) &&
+                    (sem[p].flags & resolve.SEM_INDEXED_SUM) == 0) {
                 Bool ok = resolve.array_rank(sem[p].ty) >= d;
                 for j in 0..d {
                     ok = ok && shape_same(src, toks, nodes, sem, over_extent(nodes, x, p0, j), param_extent(nodes, p, j));
@@ -8781,7 +8832,8 @@ void h_kernel[s, r](in U8[_] src, in scan.Token[_] toks, in parse.Node[_] nodes,
     I64 d = over_count(nodes, sem, x, p0);
     p = nodes[x].b as I64;
     while (p >= 0) {
-        if (nodes[p].op == scan.KW_OUT && resolve.is_array(sem[p].ty)) {
+        if (nodes[p].op == scan.KW_OUT && resolve.is_array(sem[p].ty) &&
+                (sem[p].flags & resolve.SEM_INDEXED_SUM) == 0) {
             // The element form covers the parameters its statements assign, and only those.
             Bool ok = false;
             if (p0 >= 0) {
@@ -9036,7 +9088,7 @@ void h_dispatch[s, r](in U8[_] src, in scan.Token[_] toks, in parse.Node[_] node
 
 // The `reduce` statement x on frame f at step `step` (`cint_ref` _stmt_Reduce; SPEC-02 R-1
 // to R-3, 8.2; SPEC-04 LS-249): in a kernel body (C9102), not in a loop (C9102), its target
-// a scalar `out` parameter (C3005 when undefined, C9102 otherwise) that no other `reduce`
+// a scalar or indexed `out` parameter (C3005 when undefined, C9102 otherwise) that no other `reduce`
 // statement targets (C9102), its operation a call of `sum`, `fold_checked`, `sum_wrap`,
 // `sum_sat`, `min`, `max` or `count` (C9102) with no named argument (C2063), its arguments
 // counted (C2022); for `fold_checked` the operation `add` (C3007 for another name, C9102 for
@@ -9069,10 +9121,31 @@ void h_reduce[s, r](in U8[_] src, in scan.Token[_] toks, in parse.Node[_] nodes,
         }
         I64 pn = syms[sy].node;
         if (syms[sy].kind != resolve.SK_PARAM || (syms[sy].flags & resolve.SF_OUT) == 0 ||
-                resolve.is_array(syms[sy].ty) || pn < 0 || nodes[pn].kind != parse.N_PARAM) {
+                resolve.is_array(syms[sy].ty) != (nodes[x].b >= 0) || pn < 0 || nodes[pn].kind != parse.N_PARAM) {
             resolve.fail(toks, diag, rs, resolve.C_UNSUPPORTED, tt);
             return;
         }
+        sem[x].sym = sy;
+        sem[x].ty = syms[sy].ty;
+        if (nodes[x].b >= 0) {
+            I64 elem = resolve.array_elem(syms[sy].ty);
+            if (resolve.array_rank(syms[sy].ty) != 1 || !resolve.is_int(elem) || fold.ty_ternary(elem) ||
+                    fold.ty_width(elem) > 64) {
+                resolve.fail(toks, diag, rs, resolve.C_UNSUPPORTED, tt);
+                return;
+            }
+            sem[x].ty = elem;
+            wk[f].state = 5;
+            _ = push(toks, nodes, wk, diag, rs, cs, K_EXPECT, nodes[x].b as I64, fold.TY_I64);
+            return;
+        }
+    }
+    if (st == 5) {
+        _ = push(toks, nodes, wk, diag, rs, cs, K_FOLD, nodes[x].b as I64, 0);
+        return;
+    }
+    if (st == 0 || st == 6) {
+        I64 sy = sem[x].sym;
         if ((syms[sy].flags & SF_REDUCED) != 0) {
             resolve.fail(toks, diag, rs, resolve.C_UNSUPPORTED, tok_of(nodes, x));
             return;
@@ -9084,8 +9157,8 @@ void h_reduce[s, r](in U8[_] src, in scan.Token[_] toks, in parse.Node[_] nodes,
             I64 ct = tok_of(nodes, callee);
             id = resolve.array_builtin(src, toks[ct].start as I64, toks[ct].len as I64);
         }
-        if (id != resolve.AF_SUM && id != resolve.AF_FOLD && id != resolve.AF_SUM_WRAP && id != resolve.AF_SUM_SAT &&
-                id != resolve.AF_MIN && id != resolve.AF_MAX && id != resolve.AF_COUNT) {
+        if (id != resolve.AF_SUM && (nodes[x].b >= 0 || (id != resolve.AF_FOLD && id != resolve.AF_SUM_WRAP &&
+                id != resolve.AF_SUM_SAT && id != resolve.AF_MIN && id != resolve.AF_MAX && id != resolve.AF_COUNT))) {
             resolve.fail(toks, diag, rs, resolve.C_UNSUPPORTED, first(nodes, c));
             return;
         }
@@ -9098,9 +9171,7 @@ void h_reduce[s, r](in U8[_] src, in scan.Token[_] toks, in parse.Node[_] nodes,
             g = nodes[g].next as I64;
         }
         I64 argc = list_length(nodes, a0);
-        sem[x].sym = sy;
         sem[x].lit_at = id;
-        sem[x].ty = syms[sy].ty;
         syms[sy].flags = syms[sy].flags | SF_REDUCED;
         if (id == resolve.AF_FOLD) {
             if (argc != 3) {
@@ -9170,8 +9241,8 @@ void h_reduce[s, r](in U8[_] src, in scan.Token[_] toks, in parse.Node[_] nodes,
                     return;
                 }
             }
-            elem = sem[v].ty;
-            if (!resolve.is_num(elem)) {
+            elem = ety(sem, v);
+            if (!resolve.is_num(elem) || fold.ty_ternary(elem)) {
                 resolve.fail(toks, diag, rs, resolve.C_NO_OPERATOR, first(nodes, v));
                 return;
             }

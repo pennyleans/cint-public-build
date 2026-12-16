@@ -52,7 +52,13 @@ class UnsupportedLines(unittest.TestCase):
         names = set(re.findall(r'w_str\(w, dst, "([a-z.]+)"\)',
                                (ROOT / "compiler" / "back_ptx.ci").read_text(encoding="utf-8")))
         gpu = {case: v for (case, compiler), v in entries.items() if compiler == GPU}
-        self.assertEqual(len(gpu), 10)
+        self.assertEqual(len([case for case in gpu if not case.startswith("gpu_ternary/")]), 10)
+        # GT-1 records the first missing capability per program. A newly admitted
+        # program must leave both refusal lists together.
+        required = cint_check.read_required(ROOT / "conformance/required/T3.txt")
+        expected = {case for (case, token), row in required.items()
+                    if token == GPU and row == ("unsupported", "BACK-05")}
+        self.assertEqual(set(gpu), expected)
         for case, (_, _, reason) in gpu.items():
             self.assertIn(reason.split(" ")[1], names, case)
             self.assertTrue((ROOT / "conformance" / (case + ".ci")).is_file(), case)

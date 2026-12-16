@@ -2,6 +2,29 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), with one section added: **Compiler coverage**, the conformance counts for the release and the cases that moved from unsupported to compared. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, a minor version may break anything.
 
+## [0.3.2] - 2026-12-16
+
+cint 0.3.2 is an experimental pre-release. Version 0.2.20 stays marked as Latest. The published specifications still describe 0.3.0. The [GPU ternary conformance suite](conformance/gpu_ternary/) and [packed row tests](conformance/ternary/packed/README.md) cover the experimental semantics in this build.
+
+### Added
+
+- Packed balanced-ternary views `PT4` (four trits per byte, 2.00 bits/trit) and `PT5` (five trits per byte, biased base-243 encoding at 1.60 bits/trit) now bind across 1D and 2D kernel parameters, byte-aligned row slices, Python host buffers, and CUDA device storage, with boundary validation rejecting invalid `PT5` byte codes (`>= 243`) before kernel entry.
+- `compiler/back_ptx.ci` and `rt/cint_cuda*.{c,h}` execute balanced ternary scalars (`T1`, `T27`), packed `PT4` and `PT5` rows, `tdot`, integer built-ins (`muldiv`, `isqrt`, `isqrt_round`, `div_round`, `rotl`, `rotr`, `clamp`, `uabs`), `switch`, narrow owned stores, and `rand_u64` (Random123 Philox4x32-10) on `gpu-cuda` with sequential `cpu-c17` parity across outputs, fuel charges, wide reductions, and canonical fault records:
+  - `sm_52`: portable SWAR bit-plane `PT4` and `PT5` decoding and scalar ternary arithmetic.
+  - `sm_61`: `lop3.b32` two-bit `PT4` unpacking and a 972-byte `.const` base-243 `PT5` lookup table feeding signed `dp4a.s32.s32` dot products.
+  - `sm_80`: warp-cooperative `.shared`-memory tiled 2D projections (`PT4`, `PT5`, or `I8` weights against `I8` activations into `I32` or chunk-widened `I64`) driving `mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32` integer Tensor Cores (`rt/cint_cuda_mma.h`).
+- Device-resident sibling pointer-swap publication (`rt/cint_cuda_storage.c`) publishes whole-buffer `out` and `inout` kernel updates on device without intermediate host-device copies while preserving pre-dispatch state on any canonical fault.
+- Two-limb `I128` (`add.cc.u64` / `addc.u64`) warp, block, and device reductions (`rt/cint_cuda_fold.h`), including extrema and indexed bin sums (`reduce dst[k] = sum(...)`) checked once in declaration and bin order after work-item completion.
+- 85 conformance programs and 147 canonical expectations in `conformance/gpu_ternary/`.
+
+### Changed
+
+- `cint --version` reports 0.3.2.
+
+### Compiler coverage
+
+On the 147 canonical records of `conformance/gpu_ternary/`, Linux x86-64 GCC, Windows x64 MSVC, and macOS arm64 Apple Clang agree with one receipt identity (`b893065140fdfba942fb42e4571b7aff4e89bead73c521a9cf9f098c7dbe1c44`), and physical CUDA execution across `sm_52`, `sm_61`, and `sm_80` tiers passes 1,530 schedule replays (block sizes 32 and 256 under ascending, descending, and affine-permuted logical item maps) under `compute-sanitizer` with zero errors and zero leaked bytes. On an NVIDIA GeForce RTX 4090 (`sm_89`), resident `4096 x 4096 x 4096` projections sustain 514.35 `PT4` TOPS and 494.01 `I8` TOPS while matching single-core AVX2 `cpu-c17` output digests byte for byte.
+
 ## [0.3.1] - 2026-12-16
 
 cint 0.3.1 is an experimental pre-release. Version 0.2.20 stays marked as Latest. The published specifications still describe 0.3.0. The [packed row tests](conformance/ternary/packed/README.md) describe the experimental semantics in this build.

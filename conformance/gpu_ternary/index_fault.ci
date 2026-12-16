@@ -1,0 +1,17 @@
+// case: gpu_ternary/index_fault
+// clause: SPEC-02 R-1b, F-6, F-11
+// subset: cint-core-1 (GT kernels)
+// entry: run; args: none
+// A bounds fault at the target precedes division by zero and any bin overflow.
+
+kernel place[n, m](in I64[n] k, in I64[n] d, out I8[m] dst) over [i: n] {
+    reduce dst[k[i]] = sum(128 / d[i]);
+}
+
+export I64 run() {
+    I64[3] k = [0, 2, 1];
+    I64[3] d = [1, 0, 0];
+    I8[2] dst;
+    place(k, d, dst);
+    return 0;
+}

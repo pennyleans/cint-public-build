@@ -1,0 +1,70 @@
+// case: gpu_ternary/gt_muldiv
+// clause: SPEC-01 4.3 to 4.10
+// subset: cint-core-1 (GT kernels)
+// entry: run; args: none
+// All rounding modes on exact, fractional and halfway results, with both divisor signs.
+// Include products requiring all 128 bits and divisors above I64.max.
+
+kernel rounded[n, m](in I64[n] a, in I64[n] b, in I64[n] c,
+                     in U64[n] x, in U64[n] y, in U64[n] z,
+                     out I64[n, m] s, out U64[n, m] u) over [i: n] {
+    for j in 0..m {
+        I64 v = 0;
+        U64 w = 0;
+        switch (j) {
+            case 0:
+                v = muldiv(I64, a[i], b[i], c[i], floor);
+                w = muldiv(U64, x[i], y[i], z[i], floor);
+            case 1:
+                v = muldiv(I64, a[i], b[i], c[i], ceil);
+                w = muldiv(U64, x[i], y[i], z[i], ceil);
+            case 2:
+                v = muldiv(I64, a[i], b[i], c[i], trunc);
+                w = muldiv(U64, x[i], y[i], z[i], trunc);
+            case 3:
+                v = muldiv(I64, a[i], b[i], c[i], away);
+                w = muldiv(U64, x[i], y[i], z[i], away);
+            case 4:
+                v = muldiv(I64, a[i], b[i], c[i], half_even);
+                w = muldiv(U64, x[i], y[i], z[i], half_even);
+            case 5:
+                v = muldiv(I64, a[i], b[i], c[i], half_away);
+                w = muldiv(U64, x[i], y[i], z[i], half_away);
+            case 6:
+                v = muldiv(I64, a[i], b[i], c[i], half_trunc);
+                w = muldiv(U64, x[i], y[i], z[i], half_trunc);
+            case 7:
+                v = muldiv(I64, a[i], b[i], c[i], half_up);
+                w = muldiv(U64, x[i], y[i], z[i], half_up);
+            default:
+                v = muldiv(I64, a[i], b[i], c[i], half_down);
+                w = muldiv(U64, x[i], y[i], z[i], half_down);
+        }
+        s[i, j] = v;
+        u[i, j] = w;
+    }
+}
+
+kernel narrow[n](in U16 x, in I32 a, out I64[n] result) over [i: n] {
+    I32 r = muldiv(I32, x, x, x, trunc);
+    I32 q = muldiv(I32, a, 2, 4, floor);
+    result[i] = (r as I64) + (q as I64);
+}
+
+export I64 run() {
+    I64[12] a = [5, 7, -5, -7, 5, -7, 1, -2, I64.min, I64.max, I64.min, I64.max];
+    I64[12] b = [1, 1, 1, 1, 1, -1, 1, 1, I64.min, I64.max, I64.max, I64.max];
+    I64[12] c = [2, 2, 2, 2, -2, -2, 3, 3, I64.min, I64.max, I64.min, I64.min];
+    U64[12] x = [5, 7, 1, 2, 0, 1, 9223372036854775808, U64.max, U64.max, U64.max, U64.max, 9223372036854775809];
+    U64[12] y = [1, 1, 1, 1, 5, 1, 1, 18446744073709551614, U64.max, 9223372036854775808, 1, 9223372036854775809];
+    U64[12] z = [2, 2, 3, 3, 1, U64.max, U64.max, U64.max, U64.max, U64.max, 2, 9223372036854775810];
+    I64[12, 9] s;
+    U64[12, 9] u;
+    rounded(a, b, c, x, y, z, s, u);
+    for i in 0..12 {
+        for j in 0..9 { "{s[i, j]} {u[i, j]}\n"; }
+    }
+    I64[1] v;
+    narrow(65535, 2000000000, v);
+    return v[0];
+}

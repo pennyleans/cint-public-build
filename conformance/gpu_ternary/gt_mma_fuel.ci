@@ -1,0 +1,17 @@
+// case: gpu_ternary/gt_mma_fuel
+// clause: SPEC-02 B-22a, B-23b, F-11
+// subset: cint-core-1 (GT kernels)
+// entry: run; args: none; fuel 205
+// Item 8 is in the second tile. Its two-unit dot cannot spend the last unit.
+
+kernel dense[m, k, n](in I8[m, k] a, in I8[n, k] x, out I32[m, n] y) over [i: m, j: n] {
+    y[i, j] = dot(I32, a[i, ..], x[j, ..]);
+}
+
+export I32 run() {
+    I8[17, 65] a;
+    I8[11, 65] x;
+    I32[17, 11] y;
+    dense(a, x, y);
+    return y[0, 8];
+}

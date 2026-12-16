@@ -1,0 +1,8 @@
+case gpu_ternary/gt_dot_bounds.run
+clause SPEC-05 TR-VIEW-1, TR-GT-3, SPEC-02 F-6
+format 7
+source reference
+outcome value
+stdout-bytes 0
+return I32 -119
+fuel-consumed 19

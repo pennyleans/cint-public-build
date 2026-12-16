@@ -12,7 +12,7 @@ TV = r"(?:(?:%s|Z) %s|Bool (?:true|false)|%s raw %s)" % (IT, INT, QT, INT)
 REC = lambda p: (r"{p}code E_[A-Z_]+\n{p}operation [a-z0-9_.]+\n(?:{p}operand {tv}\n)*"
                  r"{p}exact (?:{i}|none)\n{p}limit (?:{tv}|none)\n").format(p=re.escape(p), tv=TV, i=INT)
 OUT = r"stdout-bytes %s\n(?:stdout-sha256 [0-9a-f]{64}\n)?" % CNT; FUEL = r"fuel-consumed %s\n" % CNT
-DESC = r"(?:%s|%s) (?:%s %s|none) %s %s(?: %s %s %s)+ (?:read|write)" % (
+DESC = r"(?:%s|%s|PT[45]) (?:%s %s|none) %s %s(?: %s %s %s)+ (?:read|write)" % (
     IT, QT, CNT, CNT, CNT, INT, CNT, INT, INT)                          # format 4: a view descriptor
 KFAULT = (r"fault\.code E_[A-Z_]+\nfault\.operation [a-z0-9_.]+\n(?:fault\.operand {tv}\n)*(?:fault\.descriptor {d}\n)*"
           r"fault\.exact (?:{i}|none)\nfault\.limit (?:{tv}|none)\nfault\.position {p}\nfault\.revision self\n"
@@ -34,7 +34,7 @@ REFUSED = r"source reference\noutcome refused\nrefused\.reason %s\n" % TEXT
 FILE = re.compile(r"case %s\nclause %s\n(?:format [23457]\n)?(?:%s|%s|%s)" % (PATH, TEXT, RUN, COMP, REFUSED))
 LATE5 = re.compile(r"^(?:return|state\.global|error\.tag|(?:diagnostic\.)?fault\.[a-z-]+) (?:.* )?(?:U(?:128|256|512)|%s) "
                    % QT, re.M)                                          # a type of format 5 (rule 14)
-LATE7 = re.compile(r"^(?:return|state\.global|(?:diagnostic\.)?fault\.[a-z-]+) (?:.* )?T(?:1|27) ",
+LATE7 = re.compile(r"^(?:return|state\.global|(?:diagnostic\.)?fault\.[a-z-]+) (?:.* )?(?:T1|T27|PT[45]) ",
                    re.M)                                                # a type of format 7 (rule 16)
 IM54 = re.compile(r"^(?:return|state\.global|(?:diagnostic\.)?fault\.[a-z-]+) (?:.* )?Q([0-9]+)\.([0-9]+) "
                   r"(?:raw (-?[0-9]+))?", re.M)                         # rule 14: i + f and the raw range of IM-54
@@ -55,7 +55,7 @@ def check(raw):
     if fmt not in ("format 5", "format 7") and LATE5.search(text):
         return "a U128 to U512 or fixed-point type in a file below format 5 (rule 14)"
     if fmt != "format 7" and LATE7.search(text):
-        return "a T1 or T27 value in a file below format 7 (rule 16)"
+        return "a ternary type in a file below format 7 (rule 16)"
     for m in IM54.finditer(text):
         i, f = int(m.group(1)), int(m.group(2))
         if i + f not in (8, 16, 32, 64, 128) or (m.group(3) is not None and

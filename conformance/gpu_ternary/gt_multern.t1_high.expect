@@ -1,0 +1,23 @@
+case gpu_ternary/gt_multern.t1_high
+clause SPEC-01 IM-53, SPEC-05 TR-T1-2, TR-T27-2
+format 7
+source reference
+outcome fault
+stdout-bytes 0
+fuel-consumed 5
+fault.code E_OVERFLOW
+fault.operation muldiv.checked.i64.t1.half_even
+fault.operand I64 3
+fault.operand I64 1
+fault.operand I64 2
+fault.exact 2
+fault.limit T1 1
+fault.position gpu_ternary/gt_multern.ci:8:12
+fault.revision self
+fault.source-map self
+fault.phase work-item
+fault.kernel gpu_ternary.gt_multern.rounded
+fault.address 0 2 2
+fault.stack-depth 2
+fault.stack gpu_ternary/gt_multern.ci:33:12
+fault.stack gpu_ternary/gt_multern.ci:17:5

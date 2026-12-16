@@ -64,6 +64,9 @@
 #include "cint_rt_internal.h"
 #include "cint_state.h"
 #include "cint_state_internal.h"
+#if defined(CINT_GPU_CUDA)
+#include "cint_cuda_storage.h"
+#endif
 #define CINT_MEM_STATE 1  /* a context's arenas and pools (rt/cint_mem.h) */
 #include "cint_mem.h"
 #include "cint_ternary.h"  /* T1 and T27 carriers (SPEC-05 TR-VAL-2) */
@@ -1759,7 +1762,7 @@ static void put_state(const cint_ctx *ctx, const snap *s, cint_state_wr *w)
         const buffer_slot *b = s->live[i];
         cint_state_w_le(w, b->id, 8u);
         cint_state_w_le(w, b->generation, 8u);
-        cint_state_w_le(w, b->storage == STORAGE_CREATED ? CINT_OWNER_BRIDGE : CINT_OWNER_BORROWED, 1u);
+        cint_state_w_le(w, b->storage == STORAGE_BORROWED ? CINT_OWNER_BORROWED : CINT_OWNER_BRIDGE, 1u);
         cint_state_w_le(w, b->type.code, 2u);  /* 0 for a registration without an element type */
         cint_state_w_le(w, b->type.storage, 1u);
         cint_state_w_le(w, b->type.frac_bits, 2u);
@@ -2334,6 +2337,10 @@ cint_status cint_ctx_restore(cint_ctx *ctx, const uint8_t *bytes, size_t length)
                 b->generation++;
             }
         }
+#if defined(CINT_GPU_CUDA)
+        /* Restoring invalidates the entire registry, including both sides of each Swap. */
+        cint_cuda_storage_reset(ctx);
+#endif
         ctx->last_id = c.next_buffer - 1u > ctx->last_id ? c.next_buffer - 1u : ctx->last_id;
         ctx->last_arena = c.next_arena - 1u > ctx->last_arena ? c.next_arena - 1u : ctx->last_arena;
         ctx->last_pool = c.next_pool - 1u > ctx->last_pool ? c.next_pool - 1u : ctx->last_pool;

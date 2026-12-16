@@ -355,10 +355,30 @@ static void fake_launches(cint_cuda *c, const cint_cuda_kernel *k)
     int64_t a[40], b[40], out[40];
     struct mul_buffers m;
     cint_cuda_launch_info info;
-    void *params[3];
     m.a = a, m.b = b, m.out = out;
     m.da = (uint64_t)(uintptr_t)a, m.db = (uint64_t)(uintptr_t)b, m.dout = (uint64_t)(uintptr_t)out;
 
+#if defined(CINT_CUDA_DIAGNOSTIC_ORDER)
+    /* Observe actual bases, including the odd-length wrap. Item 4 faults before 1. */
+    fill_safe(&m, 5);
+    a[1] = a[4] = INT64_MAX;
+    b[1] = b[4] = 2;
+    EXPECT(run_mul(c, k, &m, 5, 32u, &info) == CINT_OK);
+    EXPECT(info.launches == 5 && info.fault == 1u && outputs_ok(&m, 5, info.fault));
+    EXPECT(fake_get("launch.0.block") == 32 && fake_get("launch.4.blocks") == 1);
+#if CINT_CUDA_DIAGNOSTIC_ORDER == 1
+    EXPECT(fake_get("launch.0.base") == 4 && fake_get("launch.1.base") == 3 && fake_get("launch.2.base") == 2);
+    EXPECT(fake_get("launch.3.base") == 1 && fake_get("launch.4.base") == 0);
+#else
+    EXPECT(fake_get("launch.0.base") == 2 && fake_get("launch.1.base") == 3 && fake_get("launch.2.base") == 4);
+    EXPECT(fake_get("launch.3.base") == 0 && fake_get("launch.4.base") == 1);
+#endif
+    fill_safe(&m, 8);
+    EXPECT(run_mul(c, k, &m, 8, 256u, &info) == CINT_OK);
+    EXPECT(info.launches == 8 && info.fault == UINT64_MAX && outputs_ok(&m, 8, UINT64_MAX));
+    EXPECT(run_mul(c, k, &m, 0, 32u, &info) == CINT_OK && info.launches == 0 && info.fault == UINT64_MAX);
+#else
+    void *params[3];
     /* One launch: the first overflowing row is the record (F-11). */
     fill_rows(&m, NROWS);
     EXPECT(run_mul(c, k, &m, NROWS, 0u, &info) == CINT_OK);
@@ -404,6 +424,7 @@ static void fake_launches(cint_cuda *c, const cint_cuda_kernel *k)
     EXPECT(cint_cuda_launch(c, k, 4, 0u, params, 2u, NULL) == CINT_REFUSED);
     EXPECT(fake_get("launches") == 8);
 
+#endif
     /* Driver failures are CINT_RESOURCE with the call named (B-16e). */
     fill_rows(&m, NROWS);
     fake_set("fail.cuLaunchKernel", 700);

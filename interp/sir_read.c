@@ -42,7 +42,7 @@ static const char *const BUILTIN_NAMES[] = {"", "abs", "uabs", "min", "max", "cl
                                             "div_euclid", "rem_euclid", "div_round", "muldiv", "mul_full",
                                             "isqrt", "isqrt_round", "rotl", "rotr", "sqrt", "qmul", "mul_int",
                                             "", "", "", "", "", "", "", "", "", "", "hadd", "rhadd", "rmulh", "rshr",
-                                            "sign", "trit", "shl3", "rescale3", "rescale3_rem"};
+                                            "sign", "trit", "shl3", "rescale3", "rescale3_rem", "rand_u64"};
 static const char *const MODE_NAMES[] = {"", "floor", "ceil", "trunc", "away", "half_even", "half_away",
                                          "half_trunc", "half_up", "half_down"};
 
@@ -535,7 +535,7 @@ static int elem_type(rd *r, si_type *ty)
     return fail_at(r, n.at, "no struct %.*s", (int)n.len, (const char *)r->t + n.at);
 }
 
-/* Packed storage occurs only on rank-one locals and views in functions. */
+/* Packed storage is restricted to array and view elements. */
 static int row_element(rd *r, si_type *ty, int allow_packed)
 {
     if (peek_at(r, 3) == '[' && (take(r, "PT4") || take(r, "PT5"))) {
@@ -1082,7 +1082,7 @@ static int arith_name(const uint8_t *t, si_name w, si_node *n)
                    !(f == FM_RESULT && (is_wide(from) || is_wide(to)));
         return p.n == 4u && f >= 0 && from > 0 && is_arith(to) && (f != FM_SAT || from != SC_BOOL);
     }
-    int id = lookup(t, p.p[0], BUILTIN_NAMES, 39);   /* rmulh is `rmulh.sat.<q>.<k>.half_up` (IM-134) */
+    int id = lookup(t, p.p[0], BUILTIN_NAMES, 40);   /* rmulh is `rmulh.sat.<q>.<k>.half_up` (IM-134) */
     if (id < 1 || p.n < 3u || !name_is(t, p.p[1], id == BI_RMULH ? "sat" : "checked")) return 0;
     int sc = scalar_of(t, p.p[2], 1);
     uint32_t k = 3;
@@ -1100,7 +1100,8 @@ static int arith_name(const uint8_t *t, si_name w, si_node *n)
     }
     if (id == BI_UABS || id == BI_MUL_FULL || id == BI_MULDIV || id == BI_QMUL) {
         int r = k < p.n ? scalar_of(t, p.p[k++], 1) : -1;
-        if (id == BI_QMUL ? !sc_is_q(r) : !is_arith(r)) return 0;
+        int tern_result = id == BI_MULDIV && is_integer(sc) && sc_is_t(r);
+        if (id == BI_QMUL ? !sc_is_q(r) : !is_arith(r) && !tern_result) return 0;
         n->t2 = (uint16_t)r;
     }
     if (id == BI_DIV_ROUND || id == BI_ISQRT_ROUND || id == BI_MULDIV || id == BI_SQRT || id == BI_RMULH ||
@@ -1109,6 +1110,7 @@ static int arith_name(const uint8_t *t, si_name w, si_node *n)
         if (md < 1 || ((id == BI_RMULH || id == BI_RSHR) && md != 8)) return 0;   /* half_up (IM-191, IM-192) */
         n->mode = (uint8_t)md;
     }
+    if (id == BI_RAND_U64) return k == p.n && sc == SC_U64;
     if (id >= BI_SIGN) {   /* sign and trit give T1; shl3, rescale3, rescale3_rem the type of x (SPEC-05 4) */
         n->t2 = (uint16_t)(id <= BI_TRIT ? SC_T1 : sc);
         return k == p.n && (is_arith(sc) || sc == SC_T27);
@@ -1169,7 +1171,7 @@ static int can_fault(const si_node *n)
         return n->form == FM_CHECKED && n->t1 != SC_BOOL;
     case OP_BUILTIN:
         return n->sub != BI_UABS && n->sub != BI_MIN && n->sub != BI_MAX && n->sub != BI_MUL_FULL &&
-               n->sub != BI_HADD && n->sub != BI_RHADD && n->sub != BI_RMULH && n->sub != BI_SIGN;
+               n->sub != BI_HADD && n->sub != BI_RHADD && n->sub != BI_RMULH && n->sub != BI_SIGN && n->sub != BI_RAND_U64;
     case OP_ICHECK: case OP_BSHAPE: case OP_CSHAPE: case OP_CALL: case OP_ASSERT: case OP_FUEL:
     case OP_PRINT_BEGIN: case OP_VSLICE: case OP_VCOPY: case OP_REDUCE: case OP_CALIAS: case OP_VALLOC: case OP_VFILL:
     case OP_FCHARGE: case OP_KCALL: case OP_MEMBER: case OP_HVIEW: case OP_HLEASE: case OP_PDEREF:
@@ -1585,7 +1587,9 @@ static int view_body(rd *r, si_node *n, si_name word)
             return st;
         }
         if (sc_is_pt(a.scalar)) {
-            if (!begin) return fail_at(r, s, "a packed view has unit stride");
+            if ((!begin && !(rev && b.rank == 2 && r->m->opds[r->m->nopd - 1u].value == 0)) ||
+                (begin && b.kind == TK_ARRAY && a.rank > 1))
+                return fail_at(r, s, "a packed view requires a contiguous final dimension");
             n->t1 = a.scalar;
         }
         n->rank = a.rank;
@@ -1610,8 +1614,7 @@ static int view_body(rd *r, si_node *n, si_name word)
             return st;
         }
         /* a pick or an offset may name a dimension its view has while its subscript runs */
-        if (sc_is_pt(a.scalar) && n->op == OP_VPICK) return fail_at(r, s, "a packed view has rank 1");
-        if ((st = small(r, dim || sc_is_pt(a.scalar) ? a.rank : 4, 0)) != CINT_SIR_OK) return st;
+        if ((st = small(r, dim ? a.rank : 4, 0)) != CINT_SIR_OK) return st;
         return n->op == OP_EOFF ? define(r, n, i64) : CINT_SIR_OK;
     }
     if (word.len > 14u && memcmp(t + word.at, "slice.checked.", 14) == 0) {
@@ -1640,8 +1643,8 @@ static int view_body(rd *r, si_node *n, si_name word)
         size_t at = r->pos + 2u;
         if ((st = sep(r)) != CINT_SIR_OK || (st = value(r, SC_I64, &step.value)) != CINT_SIR_OK)
             return st;
-        if (sc_is_pt(sc) && (fl % 64 != 0 || step.value != 1))
-            return fail_at(r, f, "a packed slice has rank 1 and unit stride");
+        if (sc_is_pt(sc) && fl % 8 >= 2)
+            return fail_at(r, f, "a packed slice has at most two dimensions");
         return step.value == 0 ? fail_at(r, at, "a slice's step is never 0") : add_opd(r, step);
     }
     if (name_is(t, word, "view.end")) {
@@ -1689,6 +1692,7 @@ static int view_body(rd *r, si_node *n, si_name word)
         if (a.scalar != n->t1 || (dot && (b.scalar != (tdot ? n->t3 : n->t1) ||
                                           rank_of(a) != rank_of(b) || (!eq && rank_of(a) != 1u))))
             return fail_at(r, s, "the reduction names another element type or rank");
+        if (tdot && take(r, ", I64")) n->t2 = SC_I64;
         if (tdot && a.extent >= 0 && b.extent >= 0 && a.extent != b.extent)
             return fail_at(r, s, "tdot takes rows of equal length");
         if ((fold || n->sub == CINT_REDUCE_MIN || n->sub == CINT_REDUCE_MAX) && take(r, ", ")) {
@@ -1962,13 +1966,15 @@ static int kernel_body(rd *r, si_node *n, si_name word)
     case 6:   /* dispatch.stage $s, %v, f: the staging view of written view v; f 2 copies it in */
         if ((st = expect(r, " ")) != CINT_SIR_OK || (st = slot(r, &o, 1)) != CINT_SIR_OK || (st = add_opd(r, o)) != CINT_SIR_OK ||
             (st = sep(r)) != CINT_SIR_OK || (st = kernel_param(r, &a, 0)) != CINT_SIR_OK || (st = sep(r)) != CINT_SIR_OK ||
-            (st = small(r, 3, 0)) != CINT_SIR_OK) {
+            (st = small(r, 5, 0)) != CINT_SIR_OK) {
             return st;
         }
+        int64_t stage = r->m->opds[r->m->nopd - 1u].value;
+        if (!stage || (stage >= 3 && (a.rank != 1 || !is_integer(a.scalar))))
+            return fail_at(r, s, "a stage is an output (1), inout (2) or indexed sum (3, 4 for wide contributions)");
         r->f->frame |= 2u;
         a.extent = -1;
-        return r->m->opds[r->m->nopd - 1u].value == 0 ? fail_at(r, s, "a stage copies in (2) or not (1)")
-                                                       : receive(r, o, s, a, 0);
+        return receive(r, o, s, a, 0);
     case 7:   /* reduce.init %out, %v: the accumulator's initial value */
         if ((st = expect(r, " ")) != CINT_SIR_OK || (st = kernel_param(r, &a, 1)) != CINT_SIR_OK || (st = sep(r)) != CINT_SIR_OK)
             return st;
@@ -2007,8 +2013,25 @@ static int kernel_body(rd *r, si_node *n, si_name word)
         n->fmt[0] = w.at;   /* the reduction, which its site names */
         n->fmt[1] = w.len;
         s = r->pos + 1u;
-        if ((st = expect(r, " ")) != CINT_SIR_OK || (st = kernel_param(r, &a, 1)) != CINT_SIR_OK)
+        if ((st = expect(r, " ")) != CINT_SIR_OK || (st = percent(r, &o, &s)) != CINT_SIR_OK)
             return st;
+        r->pos = s;
+        int bin = o.kind == OD_PARAM && nview(r->m->params[r->f->param + o.index].ty);
+        if ((st = kernel_param(r, &a, !bin)) != CINT_SIR_OK) return st;
+        if (bin) {
+            if (n->sub != CINT_REDUCE_SUM || a.rank != 1 || a.scalar != n->t2 ||
+                !is_integer(a.scalar) || !is_arith(n->t1))
+                return fail_at(r, s, "an indexed sum requires a rank-one integer target");
+            if ((st = sep(r)) != CINT_SIR_OK) return st;
+            if (k == 11) {
+                if ((st = val(r, scalar_type(n->t1))) != CINT_SIR_OK || (st = sep(r)) != CINT_SIR_OK)
+                    return st;
+                return val(r, i64);
+            }
+            if ((st = view_place(r, &b, 1)) != CINT_SIR_OK) return st;
+            return b.scalar == a.scalar && b.rank == 1 && r->m->opds[r->m->nopd - 1u].kind == OD_SLOT ?
+                CINT_SIR_OK : fail_at(r, s, "an indexed sum requires its staging view");
+        }
         if (a.scalar != n->t2)
             return fail_at(r, s, "the reduction's result is not of its out parameter's type");
         return k == 11 && (st = sep(r)) == CINT_SIR_OK ? val(r, scalar_type(n->t1)) : st;
@@ -2181,14 +2204,15 @@ static int node_body(rd *r, si_node *n, si_name word)
         if (n->op == OP_BUILTIN) {
             arity = n->sub == 1 || n->sub == BI_UABS || n->sub == BI_ISQRT || n->sub == BI_ISQRT_ROUND ||
                             n->sub == BI_SQRT || n->sub == BI_SIGN ? 1
-                    : n->sub == BI_CLAMP || n->sub == BI_MULDIV ? 3 : 2;
+                    : n->sub == BI_CLAMP || n->sub == BI_MULDIV || n->sub == BI_RAND_U64 ? 3 : 2;
             res = scalar_type(n->t2);
         }
         for (int k = 0; k < arity && st == CINT_SIR_OK; k++) {
             st = expect(r, k == 0 ? " " : ", ");
             int shift = n->op == OP_BIN && (n->sub == BO_SHL || n->sub == BO_SHR);
+            int digit = n->sub >= BI_TRIT && n->sub <= BI_RESCALE3_REM;
             int count = k == 1 && (shift || (n->op == OP_BUILTIN && (n->sub == BI_ROTL || n->sub == BI_ROTR ||
-                                                                     n->sub == BI_RSHR || n->sub >= BI_TRIT)));
+                                                                     n->sub == BI_RSHR || digit)));
             /* a shift's count may be wide (RT-OQ-52); a rotation's, which B1 refuses, may not */
             if (st == CINT_SIR_OK)   /* qmul's and mul_int's second operand: its own type (box 15) */
                 st = val(r, count ? (shift ? ANY_COUNT : ANY_INTEGER)
@@ -2809,7 +2833,8 @@ static int param_type(rd *r, si_func *f, si_type *ty)
 {
     int st;
     int io = take(r, "inout ");
-    if ((st = row_element(r, ty, f->kind == FN_FUNC && !f->exported)) != CINT_SIR_OK) return st;
+    int packed = !f->exported && (f->kind == FN_FUNC || f->kind == FN_KERNEL || f->kind == FN_KCOPY);
+    if ((st = row_element(r, ty, packed)) != CINT_SIR_OK) return st;
     if (io) {
         if (ty->kind != TK_STRUCT) return fail_at(r, r->pos, "inout takes a struct");
         ty->inout = 1;
@@ -2838,9 +2863,9 @@ static int param_type(rd *r, si_func *f, si_type *ty)
         ty->extent = (int64_t)e;
     }
     if (peek(r) == ',') {   /* a view of rank 2 to 4, `T[_, _]` (CINTC-OQ-35, item 5) */
-        if (sc_is_pt(ty->scalar)) return fail_at(r, r->pos, "a packed view has rank 1");
         if (ty->extent != -1) return fail_at(r, r->pos, "a view of rank 2 to 4 is written T[_, _]");
         for (ty->rank = 1; take(r, ", "); ty->rank++) {
+            if (sc_is_pt(ty->scalar) && ty->rank == 2) return fail_at(r, r->pos, "a packed view has at most two dimensions");
             if (ty->rank == 4 || (st = expect(r, "_")) != CINT_SIR_OK)
                 return ty->rank == 4 ? fail_at(r, r->pos, "a view has rank 1 to 4") : st;
         }
@@ -2852,13 +2877,14 @@ static int param_type(rd *r, si_func *f, si_type *ty)
 static int view_type(rd *r, si_type *ty)
 {
     int st = expect(r, ": ");
-    if (st != CINT_SIR_OK || (st = row_element(r, ty, r->f->kind == FN_FUNC)) != CINT_SIR_OK ||
+    int packed = r->f->kind == FN_FUNC || r->f->kind == FN_KERNEL || r->f->kind == FN_KCOPY;
+    if (st != CINT_SIR_OK || (st = row_element(r, ty, packed)) != CINT_SIR_OK ||
         (st = expect(r, "[_")) != CINT_SIR_OK)
         return st;
     ty->kind = TK_VIEW;
     ty->extent = -1;
-    if (sc_is_pt(ty->scalar) && peek(r) == ',') return fail_at(r, r->pos, "a packed view has rank 1");
     for (ty->rank = 1; take(r, ", "); ty->rank++) {
+        if (sc_is_pt(ty->scalar) && ty->rank == 2) return fail_at(r, r->pos, "a packed view has at most two dimensions");
         if (ty->rank == 4 || (st = expect(r, "_")) != CINT_SIR_OK)
             return ty->rank == 4 ? fail_at(r, r->pos, "a view has rank 1 to 4") : st;
     }

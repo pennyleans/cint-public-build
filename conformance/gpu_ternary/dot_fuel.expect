@@ -1,0 +1,19 @@
+case gpu_ternary/dot_fuel
+clause SPEC-02 B-23a, F-6, F-11
+format 4
+source reference
+outcome fault
+stdout-bytes 0
+fuel-consumed 2
+fault.code E_FUEL
+fault.operation fuel.charge
+fault.exact none
+fault.limit I64 3
+fault.position gpu_ternary/dot_fuel.ci:8:12
+fault.revision self
+fault.source-map self
+fault.phase work-item
+fault.kernel gpu_ternary.dot_fuel.rows
+fault.address 0 0 3
+fault.stack-depth 1
+fault.stack gpu_ternary/dot_fuel.ci:15:5

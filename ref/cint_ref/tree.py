@@ -326,10 +326,11 @@ class Fallthrough(Stmt):
 
 @dataclass(eq=False)
 class Reduce(Stmt):
-    """`reduce target = op(...);` in a kernel body (SPEC-02 R-1, SPEC-04 LS-249)."""
+    """A scalar reduction or indexed sum in a kernel body (SPEC-02 R-1, R-1a)."""
     target: str = ""
     target_pos: Position = None
     call: Expr = None
+    place: Index | None = None    # indexed sum (R-1a)
 
 
 @dataclass(eq=False)

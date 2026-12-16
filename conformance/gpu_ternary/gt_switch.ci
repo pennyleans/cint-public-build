@@ -1,0 +1,36 @@
+// case: gpu_ternary/gt_switch
+// clause: SPEC-04 LS-178, LS-182, LS-183, SPEC-02 B-21a
+// subset: cint-core-1 (GT kernels)
+// entry: run; args: none
+// Only two items enter the loop. The other cases must not be charged.
+
+kernel choose[n](in I8[n] x, in U64[n] y, out I64[n] dst) over [i: n] {
+    I64 v = 0;
+    switch (x[i]) {
+        case -128, -3..=-1:
+            for j in 0..3 { v += j + 1; }
+            fallthrough;
+        case 0: v += 10;
+        default: v = 20;
+    }
+    switch (x[i]) {
+        case -128..=127:
+            v += 1;
+            fallthrough;
+        default: v += 2;
+    }
+    switch (y[i]) {
+        case 9223372036854775808..=18446744073709551615: v = -v;
+        default: v += 3;
+    }
+    dst[i] = v;
+}
+
+export I64 run() {
+    I8[5] x = [-128, -4, -1, 0, 127];
+    U64[5] y = [0, 1, 9223372036854775807, 9223372036854775808, U64.max];
+    I64[5] dst;
+    choose(x, y, dst);
+    for i in 0..5 { "{dst[i]}\n"; }
+    return 0;
+}

@@ -1,0 +1,35 @@
+// case: gpu_ternary/indexed
+// clause: SPEC-02 R-1a, R-1b, R-7, B-21
+// subset: cint-core-1 (GT kernels)
+// entry: run, overflow, empty; args: none
+// Empty bins replace the previous value. Cancellation follows exact addition.
+
+kernel bins[n, m](in I64[n] keys, in I64[n] values, out I8[m] dst) over [i: n] {
+    if (keys[i] >= 0) {
+        reduce dst[keys[i]] = sum(values[i]);
+    }
+}
+
+export I64 run() {
+    I64[7] k = [0, 2, 0, 2, 0, -1, 2];
+    I64[7] v = [127, -9223372036854775808, 1, 9223372036854775807, -1, 999, -1];
+    I8[4] dst = [1, 2, 3, 4];
+    bins(k, v, dst);
+    return (dst[0] as I64) + 256 * (dst[1] as I64) + 65536 * (dst[2] as I64) + 16777216 * (dst[3] as I64);
+}
+
+export I64 overflow() {
+    I64[4] k = [1, 0, 0, 1];
+    I64[4] v = [-128, 127, 1, -1];
+    I8[2] dst = [11, 12];
+    bins(k, v, dst);
+    return 0;
+}
+
+export I64 empty() {
+    I64[0] k;
+    I64[0] v;
+    I8[2] dst = [11, 12];
+    bins(k, v, dst);
+    return (dst[0] as I64) + (dst[1] as I64);
+}

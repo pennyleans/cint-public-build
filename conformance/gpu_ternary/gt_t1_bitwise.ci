@@ -1,0 +1,16 @@
+// case: gpu_ternary/gt_t1_bitwise
+// clause: SPEC-05 TR-T1-2, X-10
+// subset: cint-core-1 (GT kernels)
+// entry: run; args: none
+// Port of ternary/scalar_t1_bitwise.
+
+kernel check[n](in T1[n] a, out T1[n] b) over [i: n] {
+    b[i] = a[i] & a[i];
+}
+
+export I64 run() {
+    T1[1] a = [1];
+    T1[1] b;
+    check(a, b);
+    return b[0] as I64;
+}

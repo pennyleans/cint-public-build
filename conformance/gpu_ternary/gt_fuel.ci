@@ -1,0 +1,22 @@
+// case: gpu_ternary/gt_fuel
+// clause: SPEC-05 TR-FUEL-1, SPEC-01 IM-139
+// subset: cint-core-1 (GT kernels)
+// entry: run; args: none; fuel 2
+// Port of ternary/scalar_fuel. Only entry and the one item charge fuel.
+
+kernel calc[n](in T27 a, in T1 t, out T27[n] dst) over [i: n] {
+    T27 b = a + a - a * (t as T27);
+    T27 c = (b +% a) -% (b *% a) + (b +| a) -| (b *| a);
+    T27 d = c / 3 + c % 3 + (-c);
+    T1 s = sign(d) * t;
+    T1 u = (s +% t) -% (s *% t) +| (s -| t);
+    I64 x = (d as I64) + (u as I64) + (((d as I64) * 7) as% T27) as I64;
+    T27 e = rescale3(shl3(a, 2), 2) + rescale3_rem(b, 1) + (trit(c, 3) as T27);
+    dst[i] = e + ((x as| T27) - (x as| T27)) + (u as T27) - (u as T27) - (t as T27) + (t as T27);
+}
+
+export I64 run() {
+    T27[1] dst;
+    calc(8, 1, dst);
+    return dst[0] as I64;
+}

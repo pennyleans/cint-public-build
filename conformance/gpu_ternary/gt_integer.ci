@@ -1,0 +1,48 @@
+// case: gpu_ternary/gt_integer
+// clause: SPEC-01 4.3 to 4.10, SPEC-05 TR-PRIN-4
+// subset: cint-core-1 (GT kernels)
+// entry: run; args: none
+// Exercise wrapping and saturating conversions at signed and unsigned limits.
+// Rotation counts include zero and one less than the width.
+
+kernel convert[n, m](in I64[n] a, in U64[n] b, out I64[n, m] x, out U64[n, m] y) over [i: n] {
+    I64 s = a[i];
+    U64 u = b[i];
+    for j in 0..m {
+        I64 left = 0;
+        U64 right = 0;
+        switch (j) {
+            case 0: left = (s as% I8) as I64; right = (s as% U8) as U64;
+            case 1: left = (s as| I8) as I64; right = (s as| U8) as U64;
+            case 2: left = (u as% I16) as I64; right = (u as% U16) as U64;
+            case 3: left = (u as| I16) as I64; right = (u as| U16) as U64;
+            case 4: left = (s as% I32) as I64; right = (s as% U32) as U64;
+            case 5: left = (s as| I32) as I64; right = (s as| U32) as U64;
+            case 6: left = u as% I64; right = s as% U64;
+            case 7: left = u as| I64; right = s as| U64;
+            case 8: left = (u as% T1) as I64; right = (s as| T1) as% U64;
+            case 9: left = (u as| T1) as I64; right = (s as% T27) as| U64;
+            case 10: left = min(s, 1); right = max(u, 1);
+            case 11: left = max(s, -1); right = min(u, 9223372036854775808);
+            case 12: left = abs(clamp(s, -127, 127)); right = uabs(s);
+            case 13: left = (uabs(s as% I8)) as I64; right = clamp(u, 1, 9223372036854775808);
+            case 14: left = (rotl(u as% U8, i % 8)) as I64; right = rotr(u as% U16, i % 16) as U64;
+            case 15: left = (rotr(u as% U32, 31 - i)) as I64; right = rotl(u, 63 - i);
+            default: left = (rotl(u as% U16, 15 - i)) as I64; right = rotr(u, i);
+        }
+        x[i, j] = left;
+        y[i, j] = right;
+    }
+}
+
+export I64 run() {
+    I64[12] a = [I64.min, -4294967297, -32769, -129, -128, -1, 0, 127, 128, 65535, 4294967296, I64.max];
+    U64[12] b = [1, 0, 129, 255, 32767, 32768, 65535, 65536, 4294967295, 4294967296, 9223372036854775808, U64.max];
+    I64[12, 17] x;
+    U64[12, 17] y;
+    convert(a, b, x, y);
+    for i in 0..12 {
+        for j in 0..17 { "{x[i, j]} {y[i, j]}\n"; }
+    }
+    return 0;
+}

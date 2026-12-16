@@ -190,7 +190,7 @@ enum { BI_SQRT = 17, BI_QMUL, BI_MUL_INT };
 /* The lane Q built-ins (SPEC-01 IM-190 to IM-192; S-1 U-1), compiler/fold.ci's numbers. */
 enum { BI_HADD = 30, BI_RHADD, BI_RMULH, BI_RSHR };
 /* `sign` and the digit operations of the ternary unit (SPEC-05 TR-T1-4, section 4; compiler/fold.ci). */
-enum { BI_SIGN = 34, BI_TRIT, BI_SHL3, BI_RESCALE3, BI_RESCALE3_REM };
+enum { BI_SIGN = 34, BI_TRIT, BI_SHL3, BI_RESCALE3, BI_RESCALE3_REM, BI_RAND_U64 };
 /* OP_CMP sub-operations. */
 enum { CM_EQ, CM_NE, CM_LT, CM_LE, CM_GT, CM_GE };
 

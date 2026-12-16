@@ -1,0 +1,28 @@
+// case: gpu_ternary/pt5_codes
+// clause: SPEC-05 TR-PT5-1, TR-GT-1, TR-GT-2
+// subset: cint-core-1 (GT kernels)
+// entry: run; args: none
+// One row per signed base-243 byte. Reconstruct each original integer with positional weights.
+
+kernel pack_rows[n](out PT5[n, 5] w) over [i: n] {
+    for j in 0..5 {
+        w[i, j] = trit(i - 121, j);
+    }
+}
+
+kernel unpack_rows[n](in PT5[n, 5] w, in I8[5] x, out I32[n] y) over [i: n] {
+    y[i] = tdot(I32, w[i, ..], x);
+}
+
+export I64 run() {
+    PT5[243, 5] w;
+    I8[5] x = [1, 3, 9, 27, 81];
+    I32[243] y;
+    pack_rows(w);
+    unpack_rows(w, x, y);
+    I64 bad = 0;
+    for i in 0..243 {
+        if ((y[i] as I64) != i - 121) { bad += 1; }
+    }
+    return bad;
+}

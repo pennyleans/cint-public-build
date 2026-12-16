@@ -2423,13 +2423,13 @@ bool cint_rt_dispatch_bound(cint_ctx *ctx, cint_site site);
  * kept; false. */
 bool cint_rt_fault_where(cint_ctx *ctx, cint_site site, int64_t index, int64_t left, int64_t right);
 
-/* The staging buffer of a written array parameter (SPEC-02 P-4): the product of
- * arg's extents in elements of `size` bytes, zero-filled, scratch storage that
- * the arena does not charge (decision 2026-10-08 on OQ-237), freed as
- * cint_rt_scratch's is (cint_cuda_stage for a device view, B-16d), and *stage a
- * row-major view of them with arg's rank and extents; with copy_in (an `inout`
- * parameter) arg's elements copied in, in logical order. False with the
- * allocator's record: E_UNSUPPORTED arena.alloc, as cint_rt_scratch's. */
+uint64_t cint_rand_u64(uint64_t key, uint64_t c0, uint64_t c1);
+/* R-1a uses an exact sum and contribution count per destination. */
+typedef struct cint_kbin { cint_zacc z; int64_t n; } cint_kbin;
+
+/* P-4 staging in logical order. Uncharged scratch (OQ-237) or device storage
+ * (B-16d), zeroed unless copy_in requests the argument's values. Allocation
+ * failure records E_UNSUPPORTED arena.alloc, as cint_rt_scratch does. */
 bool cint_rt_dispatch_stage(cint_ctx *ctx, cint_site site, cint_vdesc *stage, const cint_vdesc *arg, size_t size,
                             bool copy_in);
 

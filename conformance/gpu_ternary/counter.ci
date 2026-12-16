@@ -1,0 +1,24 @@
+// case: gpu_ternary/counter
+// clause: SPEC-02 N-3a, B-22, F-6
+// subset: cint-core-1 (GT kernels)
+// entry: run; args: none
+// Vary each input independently. The first draw is the Threefry4x64-20 zero vector.
+
+kernel draws[n](in U64[n] key, in U64[n] a, in U64[n] b, out U64[n] r) over [i: n] {
+    r[i] = rand_u64(key[i], a[i], b[i]);
+}
+
+export I64 run() {
+    U64[5] key = [0, 1, 0, 0, 18446744073709551615];
+    U64[5] a = [0, 0, 1, 0, 9223372036854775808];
+    U64[5] b = [0, 0, 0, 1, 123456789];
+    U64[5] r;
+    draws(key, a, b, r);
+    I64 bad = 0;
+    for i in 0..5 {
+        "{r[i]}\n";
+        if (r[i] != rand_u64(key[i], a[i], b[i])) { bad += 1; }
+    }
+    if (r[0] != 0x09218ebde6c85537) { bad += 1; }
+    return bad;
+}

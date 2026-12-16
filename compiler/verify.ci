@@ -638,6 +638,9 @@ export I64 check_func[nf](inout lowering.Sir[_] sir, in lowering.SirFunc[nf] fun
                 Bool tb_ = fold.builtin_ternary(sir[i].f as I64);
                 if (qb) {
                     ok = q_builtin(sir, funcs, slots, fn, i);
+                } else if (sir[i].f as I64 == fold.BI_RAND_U64) {
+                    ok = ty == lowering.T_U64 && bo == lowering.T_U64 as I64 &&
+                        operand(sir, funcs, slots, fn, i, a, ta) && ta[0] == bo;
                 } else if (tb_) {
                     // `sign` and the digit operations (unit TS; SPEC-05 TR-T1-4, section 4): on an
                     // integer type or T27, `sign` and `trit` into T1, the others into the
@@ -702,7 +705,7 @@ export I64 check_func[nf](inout lowering.Sir[_] sir, in lowering.SirFunc[nf] fun
                     ((sir[i].c as I64) == lowering.NO_OPERAND ||
                      (operand(sir, funcs, slots, fn, i, sir[i].c as I64, ta) && ta[0] == sir[i].val));
                 if (rop == 11) {
-                    ok = sir[i].dst >= 0 && ty == lowering.T_I32 && rmode == 0 &&
+                    ok = sir[i].dst >= 0 && (ty == lowering.T_I32 || ty == lowering.T_I64) && rmode == 0 &&
                         lowering.group_size(sir[i].val as I32) > 1 &&
                         elements_of(funcs, slots, fn, a, sir[i].val as I32) &&
                         elements_of(funcs, slots, fn, b, lowering.T_I8) &&
@@ -808,16 +811,22 @@ export I64 check_func[nf](inout lowering.Sir[_] sir, in lowering.SirFunc[nf] fun
                     (vars < 0 || i64_slots(funcs, slots, fn, vars, sir[i].f as I64));
             case lowering.SO_KSTAGE:
                 ok = view_local(funcs, slots, fn, a, ty) && kparam(funcs, slots, fn, b, lowering.SK_NVIEW) &&
-                    slots[b].ty == slots[a].ty && (sir[i].f == 1 || sir[i].f == 2);
+                    slots[b].ty == slots[a].ty && (sir[i].f == 1 || sir[i].f == 2 ||
+                    (sir[i].f == 3 && sum_view(funcs, slots, fn, b, ty)));
             case lowering.SO_KACC:
                 ok = kparam(funcs, slots, fn, a, lowering.SK_KOUT) && slots[a].ty == ty &&
                     operand(sir, funcs, slots, fn, i, b, tb) && tb[0] == ty as I64;
             case lowering.SO_KRED:
-                ok = kparam(funcs, slots, fn, b, lowering.SK_KOUT) && slots[b].ty == ty && sir[i].f >= 1 &&
-                    sir[i].f <= 8 && sir[i].f != 5 && operand(sir, funcs, slots, fn, i, a, ta) && ta[0] == sir[i].val;
+                ok = operand(sir, funcs, slots, fn, i, a, ta) && ta[0] == sir[i].val &&
+                    ((kparam(funcs, slots, fn, b, lowering.SK_KOUT) && slots[b].ty == ty &&
+                      sir[i].f >= 1 && sir[i].f <= 8 && sir[i].f != 5) ||
+                     (sir[i].f == 1 && sum_view(funcs, slots, fn, b, ty) &&
+                      operand(sir, funcs, slots, fn, i, sir[i].c as I64, tb) && tb[0] == lowering.T_I64 as I64));
             case lowering.SO_KEPI:
-                ok = kparam(funcs, slots, fn, a, lowering.SK_KOUT) && slots[a].ty == ty && sir[i].f >= 1 &&
-                    sir[i].f <= 8 && sir[i].f != 5;
+                ok = (kparam(funcs, slots, fn, a, lowering.SK_KOUT) && slots[a].ty == ty &&
+                    sir[i].f >= 1 && sir[i].f <= 8 && sir[i].f != 5) ||
+                    (sir[i].f == 1 && sum_view(funcs, slots, fn, a, ty) && view_local(funcs, slots, fn, b, ty) &&
+                     slots[a].ty == slots[b].ty);
             case lowering.SO_KPUB:
                 if (b >= 0) {
                     ok = kparam(funcs, slots, fn, a, lowering.SK_NVIEW) && view_local(funcs, slots, fn, b, ty) &&
@@ -1275,4 +1284,11 @@ export I64 verify(inout lowering.Sir[_] sir, inout lowering.SirFunc[_] funcs, in
     }
     mark_used(sir, funcs, ls[0].nfunc);
     return -1;
+}
+
+// R-1a. Indexed sums have a rank-one binary integer destination through 64 bits.
+Bool sum_view(in lowering.SirFunc[_] funcs, in lowering.SirSlot[_] slots, I64 fn, I64 k, I32 ty) {
+    return kparam(funcs, slots, fn, k, lowering.SK_NVIEW) && lowering.slot_rank(slots, k) == 1 &&
+        lowering.array_elem(slots[k].ty) == ty && lowering.is_int(ty) &&
+        !lowering.is_tern(ty) && !lowering.is_wide(ty);
 }

@@ -1,0 +1,8 @@
+case gpu_ternary/gt_mma.empty
+clause SPEC-02 B-22, B-23b, SPEC-05 TR-GT-5
+format 7
+source reference
+outcome value
+stdout-bytes 0
+return I64 0
+fuel-consumed 766

@@ -2,8 +2,8 @@
 
 `Context.last_entry()` lists each copy an entry made: what was copied, why,
 its element type, and its element count. The report counts elements, not
-bytes, so it reads the same on every backend and representation. Under
-BX10-03 A a function entry lists no copy.
+bytes. Device publications and fault read-backs are reported even for
+dispatches issued from a function (SPEC-02 B-20a).
 """
 from __future__ import annotations
 

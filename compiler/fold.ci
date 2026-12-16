@@ -196,6 +196,8 @@ export const I64 BI_TRIT = 35;
 export const I64 BI_SHL3 = 36;
 export const I64 BI_RESCALE3 = 37;
 export const I64 BI_RESCALE3_REM = 38;
+// SPEC-02 N-3a. The counter operation always takes three U64 arguments.
+export const I64 BI_RAND_U64 = 39;
 
 // ---------------------------------------------------------------- structs
 
@@ -801,7 +803,7 @@ export I64 builtin_values(I64 id) {
     if (id == BI_ABS || id == BI_UABS || id == BI_ISQRT || id == BI_ISQRT_ROUND || id == BI_SQRT || id == BI_SIGN) {
         return 1;
     }
-    if (id == BI_CLAMP || id == BI_MULDIV) {
+    if (id == BI_CLAMP || id == BI_MULDIV || id == BI_RAND_U64) {
         return 3;
     }
     return 2;
@@ -817,7 +819,7 @@ export Bool builtin_mode(I64 id) {
 // call of it takes its type from its context (SPEC-04 4.2 rule 4.7).
 export Bool builtin_same(I64 id) {
     return id != BI_UABS && id != BI_MULDIV && id != BI_MUL_FULL && !builtin_result(id) && id != BI_QMUL &&
-        id != BI_MUL_INT && id != BI_RMULH && id != BI_SIGN && id != BI_TRIT;
+        id != BI_MUL_INT && id != BI_RMULH && id != BI_SIGN && id != BI_TRIT && id != BI_RAND_U64;
 }
 
 // Whether built-in id is a digit operation of SPEC-05 section 4, whose last value is a digit
@@ -840,7 +842,7 @@ export Bool builtin_result(I64 id) {
 // hadd, rhadd, rmulh and sign cannot; rshr faults on its count only.
 export Bool builtin_faults(I64 id) {
     return id != BI_UABS && id != BI_MIN && id != BI_MAX && id != BI_MUL_FULL && id != BI_QMUL_WRAP &&
-        id != BI_QMUL_SAT && !(id >= BI_HADD && id <= BI_RMULH) && id != BI_SIGN;
+        id != BI_QMUL_SAT && !(id >= BI_HADD && id <= BI_RMULH) && id != BI_SIGN && id != BI_RAND_U64;
 }
 
 // Whether built-in id is a lane Q operation (SPEC-01 IM-190 to IM-192).
@@ -2167,6 +2169,7 @@ export void render_builtin[b](inout emit.Writer[_] w, inout U8[b] dst, I64 id) {
         case BI_SHL3: emit.w_text(w, dst, "shl3");
         case BI_RESCALE3: emit.w_text(w, dst, "rescale3");
         case BI_RESCALE3_REM: emit.w_text(w, dst, "rescale3_rem");
+        case BI_RAND_U64: emit.w_text(w, dst, "rand_u64");
         default: emit.w_text(w, dst, "rotr");
     }
 }

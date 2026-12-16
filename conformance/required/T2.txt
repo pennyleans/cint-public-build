@@ -40,7 +40,7 @@
 # One case ID per program or table, including multi-entry programs; one per anchor.
 # Columns: <case> <compiler> <category> [<limit-or-open-item>].
 # The reference comment preceding each row gives its clause/limit derivation.
-# All 1124 available IDs have cintc requirements. Imported library files are not case IDs.
+# All 1275 available IDs have cintc requirements. Imported library files are not case IDs.
 # The dynamic initializer seed row retains measured outside_subset classification
 # from core-initializer measure-01, seed 7ef4b191a6abcbd8.
 # B1 requirements cover the T2 scalar surface, including saturation and scalar built-ins.
@@ -2934,6 +2934,170 @@ fixed/type_properties cintc compared
 fixed/type_properties_q128 cint-seed outside_subset
 # Reference: fixed/type_properties_q128 cintc SPEC-09 CONF-14.1; SPEC-09 5.5; compiler/OPEN.md CINTC-OQ-15; B1 from games wave G2b (OQ-293); frozen from cint_ref, games wave G2a (OQ-292)
 fixed/type_properties_q128 cintc compared
+# Reference: gpu_ternary/block_filter cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-1)
+gpu_ternary/block_filter cint-seed outside_subset
+# Reference: gpu_ternary/block_filter cintc SPEC-09 CONF-14.1; SPEC-02 12.10, 12.11; frozen from cint_ref (GT-1)
+gpu_ternary/block_filter cintc compared
+# Reference: gpu_ternary/counter cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-1)
+gpu_ternary/counter cint-seed outside_subset
+# Reference: gpu_ternary/counter cintc SPEC-09 CONF-14.1; SPEC-02 12.10, 12.11; frozen from cint_ref (GT-1)
+gpu_ternary/counter cintc compared
+# Reference: gpu_ternary/dot cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-1)
+gpu_ternary/dot cint-seed outside_subset
+# Reference: gpu_ternary/dot cintc SPEC-09 CONF-14.1; SPEC-02 12.10, 12.11; frozen from cint_ref (GT-1)
+gpu_ternary/dot cintc compared
+# Reference: gpu_ternary/dot_fuel cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-1)
+gpu_ternary/dot_fuel cint-seed outside_subset
+# Reference: gpu_ternary/dot_fuel cintc SPEC-09 CONF-14.1; SPEC-02 12.10, 12.11; frozen from cint_ref (GT-1)
+gpu_ternary/dot_fuel cintc compared
+# Reference: gpu_ternary/gt_digit_rule4 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-3)
+gpu_ternary/gt_digit_rule4 cint-seed outside_subset
+# Reference: gpu_ternary/gt_digit_rule4 cintc SPEC-09 CONF-14.1; SPEC-05 TR-DIG-0, SPEC-01 IM-21; frozen from cint_ref (GT-3)
+gpu_ternary/gt_digit_rule4 cintc compared
+# Reference: gpu_ternary/gt_digits cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-3)
+gpu_ternary/gt_digits cint-seed outside_subset
+# Reference: gpu_ternary/gt_digits cintc SPEC-09 CONF-14.1; SPEC-05 TR-DIG-0 to TR-DIG-6; frozen from cint_ref (GT-3)
+gpu_ternary/gt_digits cintc compared
+# Reference: gpu_ternary/gt_dot_bounds cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-4)
+gpu_ternary/gt_dot_bounds cint-seed outside_subset
+# Reference: gpu_ternary/gt_dot_bounds cintc SPEC-09 CONF-14.1; SPEC-05 TR-VIEW-1, TR-GT-3, SPEC-02 F-6; frozen from cint_ref (GT-4)
+gpu_ternary/gt_dot_bounds cintc compared
+# Reference: gpu_ternary/gt_faults cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-3)
+gpu_ternary/gt_faults cint-seed outside_subset
+# Reference: gpu_ternary/gt_faults cintc SPEC-09 CONF-14.1; SPEC-05 TR-T1-2, TR-T27-2, TR-DIG-6, SPEC-01 4.3 to 4.10, SPEC-02 F-6; frozen from cint_ref (GT-3)
+gpu_ternary/gt_faults cintc compared
+# Reference: gpu_ternary/gt_fmt_01_alt cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-3)
+gpu_ternary/gt_fmt_01_alt cint-seed outside_subset
+# Reference: gpu_ternary/gt_fmt_01_alt cintc SPEC-09 CONF-14.1; SPEC-05 TR-FMT-2, SPEC-04 LS-205; frozen from cint_ref (GT-3)
+gpu_ternary/gt_fmt_01_alt cintc compared
+# Reference: gpu_ternary/gt_fuel cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-3)
+gpu_ternary/gt_fuel cint-seed outside_subset
+# Reference: gpu_ternary/gt_fuel cintc SPEC-09 CONF-14.1; SPEC-05 TR-FUEL-1, SPEC-01 IM-139; frozen from cint_ref (GT-3)
+gpu_ternary/gt_fuel cintc compared
+# Reference: gpu_ternary/gt_integer cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-3)
+gpu_ternary/gt_integer cint-seed outside_subset
+# Reference: gpu_ternary/gt_integer cintc SPEC-09 CONF-14.1; SPEC-01 4.3 to 4.10, SPEC-05 TR-PRIN-4; frozen from cint_ref (GT-3)
+gpu_ternary/gt_integer cintc compared
+# Reference: gpu_ternary/gt_lit_03 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-3)
+gpu_ternary/gt_lit_03 cint-seed outside_subset
+# Reference: gpu_ternary/gt_lit_03 cintc SPEC-09 CONF-14.1; SPEC-05 TR-LIT-1, SPEC-01 IM-23; frozen from cint_ref (GT-3)
+gpu_ternary/gt_lit_03 cintc compared
+# Reference: gpu_ternary/gt_interleaved cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-4)
+gpu_ternary/gt_interleaved cint-seed outside_subset
+# Reference: gpu_ternary/gt_interleaved cintc SPEC-09 CONF-14.1; SPEC-02 A-5, V-3a; frozen from cint_ref (GT-4)
+gpu_ternary/gt_interleaved cintc compared
+# Reference: gpu_ternary/gt_literals cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-3)
+gpu_ternary/gt_literals cint-seed outside_subset
+# Reference: gpu_ternary/gt_literals cintc SPEC-09 CONF-14.1; SPEC-05 TR-LIT-1, TR-FMT-1, TR-FMT-2; frozen from cint_ref (GT-3)
+gpu_ternary/gt_literals cintc compared
+# Reference: gpu_ternary/gt_mixed cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-3)
+gpu_ternary/gt_mixed cint-seed outside_subset
+# Reference: gpu_ternary/gt_mixed cintc SPEC-09 CONF-14.1; SPEC-05 TR-PRIN-4; frozen from cint_ref (GT-3)
+gpu_ternary/gt_mixed cintc compared
+# Reference: gpu_ternary/gt_mma cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-5)
+gpu_ternary/gt_mma cint-seed outside_subset
+# Reference: gpu_ternary/gt_mma cintc SPEC-09 CONF-14.1; SPEC-02 B-22, B-23b, SPEC-05 TR-GT-5; frozen from cint_ref (GT-5)
+gpu_ternary/gt_mma cintc compared
+# Reference: gpu_ternary/gt_mma_fuel cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-5)
+gpu_ternary/gt_mma_fuel cint-seed outside_subset
+# Reference: gpu_ternary/gt_mma_fuel cintc SPEC-09 CONF-14.1; SPEC-02 B-22a, B-23b, F-11; frozen from cint_ref (GT-5)
+gpu_ternary/gt_mma_fuel cintc compared
+# Reference: gpu_ternary/gt_mma_limits cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-5)
+gpu_ternary/gt_mma_limits cint-seed outside_subset
+# Reference: gpu_ternary/gt_mma_limits cintc SPEC-09 CONF-14.1; SPEC-02 B-22a, B-23b, SPEC-05 TR-GT-5; frozen from cint_ref (GT-5)
+gpu_ternary/gt_mma_limits cintc compared
+# Reference: gpu_ternary/gt_muldiv cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-3)
+gpu_ternary/gt_muldiv cint-seed outside_subset
+# Reference: gpu_ternary/gt_muldiv cintc SPEC-09 CONF-14.1; SPEC-01 4.3 to 4.10; frozen from cint_ref (GT-3)
+gpu_ternary/gt_muldiv cintc compared
+# Reference: gpu_ternary/gt_multern cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-3)
+gpu_ternary/gt_multern cint-seed outside_subset
+# Reference: gpu_ternary/gt_multern cintc SPEC-09 CONF-14.1; SPEC-01 IM-53, SPEC-05 TR-T1-2, TR-T27-2; frozen from cint_ref (GT-3)
+gpu_ternary/gt_multern cintc compared
+# Reference: gpu_ternary/gt_narrow cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-3)
+gpu_ternary/gt_narrow cint-seed outside_subset
+# Reference: gpu_ternary/gt_narrow cintc SPEC-09 CONF-14.1; SPEC-02 B-23, N-3a; frozen from cint_ref (GT-3)
+gpu_ternary/gt_narrow cintc compared
+# Reference: gpu_ternary/gt_rem_unsigned cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-3)
+gpu_ternary/gt_rem_unsigned cint-seed outside_subset
+# Reference: gpu_ternary/gt_rem_unsigned cintc SPEC-09 CONF-14.1; SPEC-05 TR-DIG-5, X-10; frozen from cint_ref (GT-3)
+gpu_ternary/gt_rem_unsigned cintc compared
+# Reference: gpu_ternary/gt_rows cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-4)
+gpu_ternary/gt_rows cint-seed outside_subset
+# Reference: gpu_ternary/gt_rows cintc SPEC-09 CONF-14.1; SPEC-05 TR-PK-2, TR-PT4-2, TR-PT5-1, TR-VIEW-3, TR-WR-1, TR-DOT-1; frozen from cint_ref (GT-4)
+gpu_ternary/gt_rows cintc compared
+# Reference: gpu_ternary/gt_rs_25 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-3)
+gpu_ternary/gt_rs_25 cint-seed outside_subset
+# Reference: gpu_ternary/gt_rs_25 cintc SPEC-09 CONF-14.1; SPEC-05 TR-DIG-4, TR-DIG-6; frozen from cint_ref (GT-3)
+gpu_ternary/gt_rs_25 cintc compared
+# Reference: gpu_ternary/gt_storage cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-3)
+gpu_ternary/gt_storage cint-seed outside_subset
+# Reference: gpu_ternary/gt_storage cintc SPEC-09 CONF-14.1; SPEC-05 TR-T1-2, TR-T27-2, SPEC-02 B-23; frozen from cint_ref (GT-3)
+gpu_ternary/gt_storage cintc compared
+# Reference: gpu_ternary/gt_switch cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-3)
+gpu_ternary/gt_switch cint-seed outside_subset
+# Reference: gpu_ternary/gt_switch cintc SPEC-09 CONF-14.1; SPEC-04 LS-178, LS-182, LS-183, SPEC-02 B-21a; frozen from cint_ref (GT-3)
+gpu_ternary/gt_switch cintc compared
+# Reference: gpu_ternary/gt_t1_bitwise cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-3)
+gpu_ternary/gt_t1_bitwise cint-seed outside_subset
+# Reference: gpu_ternary/gt_t1_bitwise cintc SPEC-09 CONF-14.1; SPEC-05 TR-T1-2, X-10; frozen from cint_ref (GT-3)
+gpu_ternary/gt_t1_bitwise cintc compared
+# Reference: gpu_ternary/gt_t1_values cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-3)
+gpu_ternary/gt_t1_values cint-seed outside_subset
+# Reference: gpu_ternary/gt_t1_values cintc SPEC-09 CONF-14.1; SPEC-05 TR-T1-2, TR-PRIN-4; frozen from cint_ref (GT-3)
+gpu_ternary/gt_t1_values cintc compared
+# Reference: gpu_ternary/gt_t27_values cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-3)
+gpu_ternary/gt_t27_values cint-seed outside_subset
+# Reference: gpu_ternary/gt_t27_values cintc SPEC-09 CONF-14.1; SPEC-05 TR-T27-2, TR-PRIN-4; frozen from cint_ref (GT-3)
+gpu_ternary/gt_t27_values cintc compared
+# Reference: gpu_ternary/gt_tr27_11 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-3)
+gpu_ternary/gt_tr27_11 cint-seed outside_subset
+# Reference: gpu_ternary/gt_tr27_11 cintc SPEC-09 CONF-14.1; SPEC-05 TR-T27-2, X-10; frozen from cint_ref (GT-3)
+gpu_ternary/gt_tr27_11 cintc compared
+# Reference: gpu_ternary/gt_windows cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-3)
+gpu_ternary/gt_windows cint-seed outside_subset
+# Reference: gpu_ternary/gt_windows cintc SPEC-09 CONF-14.1; SPEC-02 B-23a, V-6, F-6; frozen from cint_ref (GT-3)
+gpu_ternary/gt_windows cintc compared
+# Reference: gpu_ternary/index_fault cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-1)
+gpu_ternary/index_fault cint-seed outside_subset
+# Reference: gpu_ternary/index_fault cintc SPEC-09 CONF-14.1; SPEC-02 12.10, 12.11; frozen from cint_ref (GT-1)
+gpu_ternary/index_fault cintc compared
+# Reference: gpu_ternary/indexed cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-1)
+gpu_ternary/indexed cint-seed outside_subset
+# Reference: gpu_ternary/indexed cintc SPEC-09 CONF-14.1; SPEC-02 12.10, 12.11; frozen from cint_ref (GT-1)
+gpu_ternary/indexed cintc compared
+# Reference: gpu_ternary/lattice cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-1)
+gpu_ternary/lattice cint-seed outside_subset
+# Reference: gpu_ternary/lattice cintc SPEC-09 CONF-14.1; SPEC-02 12.10, 12.11; frozen from cint_ref (GT-1)
+gpu_ternary/lattice cintc compared
+# Reference: gpu_ternary/narrow cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-1)
+gpu_ternary/narrow cint-seed outside_subset
+# Reference: gpu_ternary/narrow cintc SPEC-09 CONF-14.1; SPEC-02 12.10, 12.11; frozen from cint_ref (GT-1)
+gpu_ternary/narrow cintc compared
+# Reference: gpu_ternary/order_fault cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-1)
+gpu_ternary/order_fault cint-seed outside_subset
+# Reference: gpu_ternary/order_fault cintc SPEC-09 CONF-14.1; SPEC-02 12.10, 12.11; frozen from cint_ref (GT-1)
+gpu_ternary/order_fault cintc compared
+# Reference: gpu_ternary/projections cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-1)
+gpu_ternary/projections cint-seed outside_subset
+# Reference: gpu_ternary/projections cintc SPEC-09 CONF-14.1; SPEC-02 12.10, 12.11; frozen from cint_ref (GT-1)
+gpu_ternary/projections cintc compared
+# Reference: gpu_ternary/pt5_codes cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-1)
+gpu_ternary/pt5_codes cint-seed outside_subset
+# Reference: gpu_ternary/pt5_codes cintc SPEC-09 CONF-14.1; SPEC-02 12.10, 12.11; frozen from cint_ref (GT-1)
+gpu_ternary/pt5_codes cintc compared
+# Reference: gpu_ternary/scalar cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-1)
+gpu_ternary/scalar cint-seed outside_subset
+# Reference: gpu_ternary/scalar cintc SPEC-09 CONF-14.1; SPEC-02 12.10, 12.11; frozen from cint_ref (GT-1)
+gpu_ternary/scalar cintc compared
+# Reference: gpu_ternary/scalar_fault cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-1)
+gpu_ternary/scalar_fault cint-seed outside_subset
+# Reference: gpu_ternary/scalar_fault cintc SPEC-09 CONF-14.1; SPEC-02 12.10, 12.11; frozen from cint_ref (GT-1)
+gpu_ternary/scalar_fault cintc compared
+# Reference: gpu_ternary/tails cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-1)
+gpu_ternary/tails cint-seed outside_subset
+# Reference: gpu_ternary/tails cintc SPEC-09 CONF-14.1; SPEC-02 12.10, 12.11; frozen from cint_ref (GT-1)
+gpu_ternary/tails cintc compared
 # Reference: kernel/advance_element_form cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; measured C9100 at 7:1 (`kernel` at module level); box 09 freeze OQ-197
 kernel/advance_element_form cint-seed outside_subset
 # Reference: kernel/advance_element_form cintc SPEC-09 CONF-14.1; OQ-197; compiler/OPEN.md CINTC-OQ-42 (box 09 forms); SPEC-02 K-1, K-12, P-1, X-8

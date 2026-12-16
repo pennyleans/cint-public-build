@@ -708,6 +708,24 @@ cint_status cint_cuda_kernel_get(cint_cuda *cuda, const cint_cuda_module *module
 /* ------------------------------------------------------------------------- */
 /* Launches (SPEC-02 B-16a, B-16b; F-2, F-3, F-9, F-10).                      */
 
+/* A fold has no item faults. Every lane must participate even when the
+ * diagnostic item schedule uses singleton launches. */
+cint_status cint_cuda_launch_fold(cint_cuda *cuda, const cint_cuda_kernel *kernel,
+                                  uint32_t blocks, uint32_t block, void **params)
+{
+    if (cuda == NULL || kernel == NULL || kernel->function == NULL || params == NULL ||
+        blocks == 0u || blocks > cuda->info.max_grid_blocks || block == 0u || block % 32u != 0u ||
+        block > (uint32_t)cuda->info.max_threads_per_block) {
+        return CINT_REFUSED;
+    }
+    if (kernel->max_threads < 1 || block > (uint32_t)kernel->max_threads) {
+        set_error(&cuda->error, 0, "cuFuncGetAttribute", "the block size exceeds what the kernel can run");
+        return CINT_RESOURCE;
+    }
+    return CU_ONE(cuda, "cuLaunchKernel",
+                  cuda->api.launch(kernel->function, blocks, 1u, 1u, block, 1u, 1u, 0u, cuda->stream, params, NULL));
+}
+
 /* Reads the fault word once the stream has drained. */
 static cint_status read_fault(cint_cuda *c, uint64_t *word)
 {
@@ -719,20 +737,50 @@ static cint_status read_fault(cint_cuda *c, uint64_t *word)
 }
 
 static cint_status run_launches(cint_cuda *c, const cint_cuda_kernel *k, uint64_t n, unsigned block, void **args,
-                                cu_ptr *base, cint_cuda_launch_info *info)
+                                cu_ptr *base, cint_cuda_launch_info *info, uint32_t tiles)
 {
-    /* At most 2^31 - 1 blocks of at most 2^31 - 1 work-items: the product fits in 62 bits. */
-    const uint64_t per = (uint64_t)c->grid_limit * (uint64_t)block;
-    uint64_t first, word = UINT64_MAX;
+    uint64_t word = UINT64_MAX;
     cint_status s;
     CU_CALL(c, "cuMemsetD32Async", c->api.memset_d32(c->fault_word, 0xFFFFFFFFu, 2u, c->stream));
-    for (first = 0; first < n; first += per) {
+    /* A cooperative kernel maps schedule slots to logical items inside
+     * one grid. Keep the same minimum and synchronization as scalar work. */
+    if (tiles != 0u) {
+        CU_CALL(c, "cuLaunchKernel",
+                c->api.launch(k->function, tiles, 1u, 1u, block, 1u, 1u, 0u, c->stream, args, NULL));
+        info->launches = 1;
+        info->fault_reads = 1;
+        return read_fault(c, &info->fault);
+    }
+#if defined(CINT_CUDA_DIAGNOSTIC_ORDER)
+    /* B-22. Issue singleton ranges in one stream, so even a sub-block fixture
+     * gets the requested order. Keep all logical indices and one fault word.
+     * An earlier fault cannot rule out a later launch. */
+    for (uint64_t slot = 0; slot < n; ++slot) {
+#if CINT_CUDA_DIAGNOSTIC_ORDER == 1
+        const uint64_t item = n - 1u - slot;
+#elif CINT_CUDA_DIAGNOSTIC_ORDER == 2
+        /* n <= INT64_MAX. Rotate by floor(n/2) without overflowing. */
+        const uint64_t item = (slot + n / 2u) % n;
+#else
+#error Invalid CUDA diagnostic launch order
+#endif
+        *base = item;
+        *(cu_ptr *)args[1] = item + 1u;
+        CU_CALL(c, "cuLaunchKernel",
+                c->api.launch(k->function, 1u, 1u, 1u, block, 1u, 1u, 0u, c->stream, args, NULL));
+        info->launches++;
+    }
+#else
+    /* At most 2^31 - 1 blocks of at most 2^31 - 1 work-items: the product fits in 62 bits. */
+    const uint64_t per = (uint64_t)c->grid_limit * (uint64_t)block;
+    for (uint64_t first = 0; first < n; first += per) {
         const uint64_t count = n - first < per ? n - first : per;
         const uint64_t blocks = count / block + (count % block != 0u ? 1u : 0u);
         if (info->launches > 0) {
             if ((s = read_fault(c, &word)) != CINT_OK) {
                 return s;
             }
+            info->fault_reads++;
             if (first > word) {
                 break; /* F-3: the whole range lies above a recorded fault */
             }
@@ -742,10 +790,12 @@ static cint_status run_launches(cint_cuda *c, const cint_cuda_kernel *k, uint64_
                 c->api.launch(k->function, (unsigned)blocks, 1u, 1u, block, 1u, 1u, 0u, c->stream, args, NULL));
         info->launches++;
     }
+#endif
     if (info->launches > 0) {
         if ((s = read_fault(c, &word)) != CINT_OK) {
             return s;
         }
+        info->fault_reads++;
     }
     info->fault = word;
     return CINT_OK;
@@ -794,10 +844,29 @@ cint_status cint_cuda_launch(cint_cuda *cuda, const cint_cuda_kernel *kernel, in
     if ((s = enter(cuda)) != CINT_OK) {
         return s;
     }
-    s = run_launches(cuda, kernel, (uint64_t)n, block, args, &base, &result);
+    s = run_launches(cuda, kernel, (uint64_t)n, block, args, &base, &result, 0u);
     s = leave(cuda, s);
     if (s == CINT_OK) {
         *info = result;
     }
     return s;
+}
+
+cint_status cint_cuda_launch_mma(cint_cuda *cuda, const cint_cuda_kernel *kernel, uint32_t blocks,
+                                 uint32_t block, void **args, cint_cuda_launch_info *info)
+{
+    cint_status s;
+    cu_ptr fault;
+    if (cuda == NULL || kernel == NULL || kernel->function == NULL || args == NULL ||
+        info == NULL || blocks == 0u || blocks > cuda->info.max_grid_blocks ||
+        (block != 32u && block != 256u) || block > (uint32_t)cuda->info.max_threads_per_block ||
+        kernel->max_threads < 1 || block > (uint32_t)kernel->max_threads) return CINT_REFUSED;
+    memset(info, 0, sizeof *info);
+    info->block = block;
+    fault = cuda->fault_word;
+    if ((s = enter(cuda)) != CINT_OK) return s;
+    args[2] = &fault;
+    s = run_launches(cuda, kernel, 0u, block, args, NULL, info, blocks);
+    args[2] = NULL;
+    return leave(cuda, s);
 }

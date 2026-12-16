@@ -1,0 +1,31 @@
+export kernel step[n](in I64[n] x, out I64[n] y) over [i: n] {
+    y[i] = x[i] + 1;
+}
+export void ping[n](inout I64[n] a, inout I64[n] b) {
+    for i in 0..20 {
+        step(a, b);
+        step(b, a);
+    }
+}
+export kernel both[n](in I64[n] x, in I64 k, out I64[n] y, out I64[n] z, out I64 total) over [i: n] {
+    y[i] = x[i] + 3;
+    z[i] = k + x[i];
+    reduce total = sum(k);
+}
+export kernel inc[n](inout I64[n] x) over [i: n] {
+    x[i] = x[i] + 1;
+}
+
+// Mix ordered and parallel folds, 32-bit and 64-bit marks, and an odd tail.
+export kernel mixed[n, m](in I64[n] a, out I64 total, out I64 hi, out I64[m] dst,
+                          out I64 ordered, out I64 lo) over [i: n] {
+    I64 s = 0;
+    for j in 0..3 {
+        s += a[i];
+    }
+    reduce hi = max(a[i]);
+    reduce dst[i % 3] = sum(a[i]);
+    reduce total = sum(s);
+    reduce ordered = fold_checked(add, 0, a[i]);
+    reduce lo = min(a[i]);
+}

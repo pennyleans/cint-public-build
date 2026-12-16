@@ -1,14 +1,14 @@
 <p align="center">
   <a href="https://integerc.dev/"><img src="https://integerc.dev/cint-wordmark.svg" width="320" alt="cint"></a>
   <br>
-  <a href="https://github.com/pennyleans/cint-public-build/releases/tag/v0.3.1"><img src="https://img.shields.io/badge/pre--release-v0.3.1-orange" alt="Pre-release v0.3.1"></a>
+  <a href="https://github.com/pennyleans/cint-public-build/releases/tag/v0.3.2"><img src="https://img.shields.io/badge/pre--release-v0.3.2-orange" alt="Pre-release v0.3.2"></a>
   <a href="#supported-platforms"><img src="https://img.shields.io/badge/CPU-x86--64-blue" alt="Supported processor architecture: x86-64"></a>
   <a href="#supported-platforms"><img src="https://img.shields.io/badge/CPU-Arm64-blue" alt="Supported processor architecture: Arm64"></a>
 </p>
 
 # cint
 
-Version 0.3.1 is an experimental pre-release. [Changes and current limits](CHANGELOG.md) include packed trit rows and explicit SIMD selection. The published editions cover 0.3.0. For the experimental extensions, see the [packed row examples](conformance/ternary/packed/README.md) and [runtime measurements](rt/tests/packed_dot.md).
+Version 0.3.2 is an experimental pre-release. [Changes and current limits](CHANGELOG.md) add packed `PT4` (four trits per byte, 2.00 bits/trit) and `PT5` (five trits per byte, 1.60 bits/trit) views, exact CUDA PTX execution across `sm_52`, `sm_61` (`dp4a`), and `sm_80` integer Tensor Cores (`mma.sync`), device-resident zero-copy buffer swaps, and two-limb `I128` device reductions. The published specification editions cover 0.3.0. For the experimental extensions, see the [GPU ternary conformance cases](conformance/gpu_ternary/) and [packed row examples](conformance/ternary/packed/README.md).
 
 cint is a compiled programming language for checked integer arithmetic. It uses C-family syntax and integer and fixed-point types.
 

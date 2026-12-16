@@ -207,6 +207,7 @@ bool cint_rt_fault_assert_wide(cint_ctx *ctx, cint_site site, uint32_t tag, cons
 typedef struct cint_wzacc {
     uint64_t limb[33];
 } cint_wzacc;
+typedef struct cint_kwbin { cint_wzacc z; int64_t n; } cint_kwbin;
 /* Adds x, or the exact product of x and y, both of type `tag`. */
 void cint_wzacc_add(cint_wzacc *a, uint32_t tag, const uint64_t *x);
 void cint_wzacc_add_product(cint_wzacc *a, uint32_t tag, const uint64_t *x, const uint64_t *y);

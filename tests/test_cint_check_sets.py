@@ -121,5 +121,50 @@ class T27Scalar(unittest.TestCase):
                 self.assertRegex(path.read_text(), r"(?m)^// subset: cint-core-1 ")
 
 
+class GpuTernary(unittest.TestCase):
+    def test_complete_inventory(self):
+        sys.path.insert(0, str(ROOT / "compiler/tests"))
+        self.addCleanup(sys.path.pop, 0)
+        import ptx_suite
+
+        entries = ptx_suite.frozen(ptx_suite.GT)
+        all_entries, stopped = ptx_suite.inventory()
+        self.assertEqual(set(all_entries) - set(entries),
+                         {"kernel/" + f.stem for f in (ROOT / "conformance/kernel").glob("*.ci")})
+        self.assertTrue(stopped and stopped <= set(all_entries))
+        self.assertEqual(stopped & set(entries),
+                         {"gpu_ternary/" + p.stem for p in ptx_suite.GT.glob("*.expect")
+                          if "source compile-error" in p.read_text().splitlines()})
+        self.assertTrue(stopped - set(entries))
+        self.assertEqual(cint_check.SETS["gpu-ternary"], ("gpu_ternary/",))
+        required = ROOT / "conformance/required"
+        for stage, token in (("T1", "cint-seed"), ("T2", "cintc"), ("T3", "cintc/gpu-cuda"),
+                             ("T4", "cintc/cpu-sir-interp")):
+            rows = cint_check.read_required(required / (stage + ".txt"))
+            selected = {case for case, comp in rows if comp == token and case.startswith("gpu_ternary/")}
+            self.assertEqual(selected, set(entries))
+        ptx_suite.prepare(None)
+
+    def test_refusal_is_never_an_execution(self):
+        sys.path.insert(0, str(ROOT / "compiler/tests"))
+        self.addCleanup(sys.path.pop, 0)
+        import ptx_suite
+
+        outcome = {"pass": True, "conformance": {"cases": 2, "suite_sha256": "digest"},
+                   "agreement": {"agree": 1}, "device_programs": 1,
+                   "not_compared": {"unsupported": [{"case": "b"}]}}
+        report = {"outcome": outcome, "identity": {},
+                  "observations": {"gpu": {"order": "descending", "block": 32, "device": {"name": "test"}}}}
+        leg = (report, ["a", "b"], 32, "descending")
+        self.assertEqual(ptx_suite.check_leg(*leg, False), "digest")
+        with self.assertRaises(ValueError):
+            ptx_suite.check_leg(*leg, True)
+        with self.assertRaises(ValueError):
+            ptx_suite.check_leg(report, ["a", "b"], None, None, False)
+        outcome["device_programs"] = 0
+        with self.assertRaises(ValueError):
+            ptx_suite.check_leg(*leg, False)
+
+
 if __name__ == "__main__":
     unittest.main()

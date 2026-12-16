@@ -1,15 +1,69 @@
 # The sources of the `ptx` suite (compiler/tests/ptx_suite.py), one per line: the path, the
 # outcome (`ptx`, `stopped`, or `unsupported <capability>`), and `golden` where the PTX
 # is compared with compiler/tests/golden/<name>.ptx. Every kernel case of
-# conformance/kernel/ and every source of compiler/tests/ptx/ is listed.
+# conformance/kernel/ and conformance/gpu_ternary/ and every source of compiler/tests/ptx/ is listed.
+conformance/gpu_ternary/block_filter.ci ptx
+conformance/gpu_ternary/counter.ci ptx
+conformance/gpu_ternary/dot.ci ptx
+conformance/gpu_ternary/dot_fuel.ci ptx
+conformance/gpu_ternary/gt_digit_rule4.ci stopped
+conformance/gpu_ternary/gt_digits.ci ptx
+conformance/gpu_ternary/gt_dot_bounds.ci ptx
+conformance/gpu_ternary/gt_faults.ci ptx
+conformance/gpu_ternary/gt_fmt_01_alt.ci stopped
+conformance/gpu_ternary/gt_fuel.ci ptx
+conformance/gpu_ternary/gt_integer.ci ptx
+conformance/gpu_ternary/gt_lit_03.ci stopped
+conformance/gpu_ternary/gt_interleaved.ci ptx
+conformance/gpu_ternary/gt_literals.ci ptx
+conformance/gpu_ternary/gt_mixed.ci stopped
+conformance/gpu_ternary/gt_mma.ci ptx
+conformance/gpu_ternary/gt_mma_fuel.ci ptx
+conformance/gpu_ternary/gt_mma_limits.ci ptx
+conformance/gpu_ternary/gt_muldiv.ci ptx
+conformance/gpu_ternary/gt_multern.ci ptx
+conformance/gpu_ternary/gt_narrow.ci ptx
+conformance/gpu_ternary/gt_rem_unsigned.ci stopped
+conformance/gpu_ternary/gt_rows.ci ptx
+conformance/gpu_ternary/gt_rs_25.ci ptx
+conformance/gpu_ternary/gt_storage.ci ptx
+conformance/gpu_ternary/gt_switch.ci ptx
+conformance/gpu_ternary/gt_t1_bitwise.ci stopped
+conformance/gpu_ternary/gt_t1_values.ci ptx
+conformance/gpu_ternary/gt_t27_values.ci ptx
+conformance/gpu_ternary/gt_tr27_11.ci stopped
+conformance/gpu_ternary/gt_windows.ci ptx
+conformance/gpu_ternary/index_fault.ci ptx
+conformance/gpu_ternary/indexed.ci ptx
+conformance/gpu_ternary/lattice.ci ptx
+conformance/gpu_ternary/narrow.ci ptx
+conformance/gpu_ternary/order_fault.ci ptx
+conformance/gpu_ternary/projections.ci ptx
+conformance/gpu_ternary/pt5_codes.ci ptx
+conformance/gpu_ternary/scalar.ci ptx
+conformance/gpu_ternary/scalar_fault.ci ptx
+conformance/gpu_ternary/tails.ci ptx
 conformance/kernel/advance_element_form.ci ptx
 conformance/kernel/alias_gcd_accepted.ci ptx
 conformance/kernel/alias_same_view_c5010.ci stopped
 conformance/kernel/alias_uncertain_columns.ci ptx
 conformance/kernel/body_print_c5020.ci stopped
 conformance/kernel/bounds_in_block.ci ptx
+conformance/kernel/call_depth_limit.ci ptx
+conformance/kernel/call_export_helper.ci ptx
+conformance/kernel/call_fault_in_callee.ci ptx
+conformance/kernel/call_fuel_in_callee.ci ptx
+conformance/kernel/call_helpers.ci ptx
+conformance/kernel/call_long_helper.ci ptx
+conformance/kernel/call_print_c5024.ci stopped
+conformance/kernel/call_recursive_c5026.ci stopped
+conformance/kernel/call_state_array_c5024.ci stopped
+conformance/kernel/call_state_c5024.ci stopped
 conformance/kernel/coverage_c5031.ci stopped
 conformance/kernel/dispatch_number_second.ci ptx
+conformance/kernel/div_floor_zero_i32.ci ptx
+conformance/kernel/div_min_neg_one_i16.ci ptx
+conformance/kernel/div_min_neg_one_i64.ci ptx
 conformance/kernel/fuel_before_overflow.ci ptx
 conformance/kernel/fuel_entry_charge.ci ptx
 conformance/kernel/fuel_in_body_located.ci ptx golden
@@ -24,8 +78,22 @@ conformance/kernel/inout_copy_in_copy_out.ci ptx
 conformance/kernel/lane_q_half_sweep.ci unsupported fixed
 conformance/kernel/lane_q_i16_halving.ci unsupported builtin
 conformance/kernel/min_no_contributions.ci ptx
+conformance/kernel/neg_min_i64.ci ptx
+conformance/kernel/ops_sweep_i16.ci ptx
+conformance/kernel/ops_sweep_i32.ci ptx
+conformance/kernel/ops_sweep_i64.ci ptx
+conformance/kernel/ops_sweep_i8.ci ptx
+conformance/kernel/ops_sweep_u16.ci ptx
+conformance/kernel/ops_sweep_u32.ci ptx
+conformance/kernel/ops_sweep_u64.ci ptx
+conformance/kernel/ops_sweep_u8.ci ptx
+conformance/kernel/private_array_index_fault.ci ptx
+conformance/kernel/private_array_param_item.ci ptx
+conformance/kernel/private_array_scratch.ci ptx
 conformance/kernel/scale_over_2d.ci ptx golden
 conformance/kernel/shape_two_pass.ci ptx
+conformance/kernel/shift_count_negative_i8.ci ptx
+conformance/kernel/shl_overflow_u32.ci ptx
 conformance/kernel/sum_bound_plain_add.ci ptx
 conformance/kernel/total_checked_fold.ci ptx
 conformance/kernel/total_empty.ci ptx
@@ -45,8 +113,8 @@ compiler/tests/ptx/ptx_private_array.ci ptx
 compiler/tests/ptx/ptx_sat.ci ptx
 compiler/tests/ptx/ptx_shift.ci ptx
 compiler/tests/ptx/refuse_array.ci unsupported array
-compiler/tests/ptx/refuse_as_wrap.ci unsupported as.wrap
-compiler/tests/ptx/refuse_builtin.ci unsupported builtin
+compiler/tests/ptx/refuse_as_wrap.ci ptx
+compiler/tests/ptx/refuse_builtin.ci ptx
 compiler/tests/ptx/refuse_params.ci unsupported params
-compiler/tests/ptx/refuse_store_narrow.ci unsupported store.narrow
-compiler/tests/ptx/refuse_switch.ci unsupported switch
+compiler/tests/ptx/refuse_store_narrow.ci ptx
+compiler/tests/ptx/refuse_switch.ci ptx

@@ -1,0 +1,66 @@
+// case: gpu_ternary/gt_windows
+// clause: SPEC-02 B-23a, V-6, F-6
+// subset: cint-core-1 (GT kernels)
+// entry: run, bounds, row, index, first; args: none
+// Read windows, including an empty slice and reversed parent and child strides.
+
+kernel take[m, n](in I16[m, n] a, in I64[m] end, out I64[m] dst) over [i: m] {
+    I64 v = len(a[i, 1..end[i] by 2]);
+    if (v != 0) { v += (a[i, 1..end[i] by 2][v - 1] as I64) * 100; }
+    dst[i] = v + (a[i, n - 1..=1 by -2][i] as I64);
+}
+
+export I64 run() {
+    I16[3, 6] a;
+    for i in 0..3 {
+        for j in 0..6 { a[i, j] = (10 * i + j - 7) as I16; }
+    }
+    I64[3] end = [1, 3, 6];
+    I64[3] dst;
+    take(a[.., 5..=0 by -1], end, dst);
+    "{dst[0]} {dst[1]} {dst[2]}\n";
+    return 0;
+}
+
+export I64 bounds() {
+    I16[3, 6] a;
+    I64[3] end = [1, 7, 9];
+    I64[3] dst;
+    take(a, end, dst);
+    return 0;
+}
+
+kernel probe[m, n](in I16[m, n] a, in I64[m] rows, in I64[m] ends, in I64[m] offsets,
+                   out I16[m] dst) over [i: m] {
+    dst[i] = a[rows[i], 0..ends[i]][offsets[i]] + a[i, ..][n];
+}
+
+export I64 row() {
+    I16[2, 4] a;
+    I64[2] rows = [2, 0];
+    I64[2] ends = [5, 4];
+    I64[2] offsets = [3, 4];
+    I16[2] dst;
+    probe(a, rows, ends, offsets, dst);
+    return 0;
+}
+
+export I64 index() {
+    I16[2, 4] a;
+    I64[2] rows = [0, -1];
+    I64[2] ends = [3, 4];
+    I64[2] offsets = [3, 4];
+    I16[2] dst;
+    probe(a, rows, ends, offsets, dst);
+    return 0;
+}
+
+export I64 first() {
+    I16[2, 4] a;
+    I64[2] rows = [0, -1];
+    I64[2] ends = [3, 4];
+    I64[2] offsets = [2, 4];
+    I16[2] dst;
+    probe(a, rows, ends, offsets, dst);
+    return 0;
+}

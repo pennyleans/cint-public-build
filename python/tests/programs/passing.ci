@@ -30,3 +30,8 @@ export I64 own[n](in I64[n] x) {
 export void forward[n](in I64[n] x, inout I64[n] y) {
     triple(x, y);
 }
+
+// Only two views are needed for work-item replay.
+export kernel divide[n, m](in I64[n] x, in I64[m] unused, out I64[n] dst) over [i: n] {
+    dst[i] = 7 / x[i];
+}

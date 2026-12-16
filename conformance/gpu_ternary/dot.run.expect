@@ -1,0 +1,8 @@
+case gpu_ternary/dot.run
+clause SPEC-02 B-23a, F-6
+format 4
+source reference
+outcome value
+stdout-bytes 0
+return I64 128
+fuel-consumed 7

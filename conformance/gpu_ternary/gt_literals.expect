@@ -1,0 +1,9 @@
+case gpu_ternary/gt_literals
+clause SPEC-05 TR-LIT-1, TR-FMT-1, TR-FMT-2
+format 7
+source reference
+outcome value
+stdout-bytes 451
+stdout-sha256 e584b17fb2c87ec1e1d4040c543aa0abdf6d35486f749f2a9c2f1c6ea4807546
+return I64 0
+fuel-consumed 23

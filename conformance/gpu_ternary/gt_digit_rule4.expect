@@ -1,0 +1,7 @@
+case gpu_ternary/gt_digit_rule4
+clause SPEC-05 TR-DIG-0, SPEC-01 IM-21
+format 7
+source compile-error
+outcome compile-error
+diagnostic.code C2001
+diagnostic.position gpu_ternary/gt_digit_rule4.ci:8:19

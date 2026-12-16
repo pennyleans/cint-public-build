@@ -128,13 +128,12 @@ class Programs(unittest.TestCase):
                 o = run(src)
                 self.assertEqual(o.kind, "refused")
 
-    def test_kernels_refuse_ternary(self):
-        # TS-Q4 A (OQ-474): no kernel takes T1 or T27 until box 20; cintc gives C9102.
+    def test_kernels_accept_ternary(self):
         tail = body("I64", "return 0;")
         for k in ("kernel k[n](in T27[n] a, out T27[n] b) over [i: n] {\n    b[i] = a[i];\n}\n",
                   "kernel k[n](in I64[n] a, out I64[n] b) over [i: n] {\n    b[i] = (a[i] as T1) as I64;\n}\n"):
             with self.subTest(k=k):
-                self.assertEqual(run(k + tail).kind, "refused")
+                self.assertEqual(run(k + tail).value, Value("I64", 0))
 
 
 class Format7(unittest.TestCase):

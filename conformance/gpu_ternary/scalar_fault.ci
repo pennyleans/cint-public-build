@@ -1,0 +1,41 @@
+// case: gpu_ternary/scalar_fault
+// clause: SPEC-05 TR-T27-6, TR-DIG-6, SPEC-02 F-6
+// subset: cint-core-1 (GT kernels)
+// entry: tiny, product, digit; args: none
+// The place is checked before each RHS. Each failing call keeps its source operation.
+
+kernel one[n](in T1[n] a, out T1[n] b) over [i: n] {
+    b[i] = a[i] + a[i];
+}
+
+kernel many[n](in T27[n] a, out T27[n] b) over [i: n] {
+    b[i] = a[i] * a[i];
+}
+
+kernel shift[n](in T27[n] a, out T27[n] b) over [i: n] {
+    b[i] = shl3(a[i], i - 1);
+}
+
+export I64 tiny() {
+    T1[5] a;
+    T1[5] b;
+    a[1] = 1 as T1;
+    a[4] = -1 as T1;
+    one(a, b);
+    return 0;
+}
+
+export I64 product() {
+    T27[4] a;
+    T27[4] b;
+    a[2] = 3812798742493 as T27;
+    many(a, b);
+    return 0;
+}
+
+export I64 digit() {
+    T27[4] a;
+    T27[4] b;
+    shift(a, b);
+    return 0;
+}

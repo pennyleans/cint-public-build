@@ -984,13 +984,20 @@ class Parser:
         return d
 
     def parse_reduce(self) -> Reduce:
-        """`reduce target = op(...);` (SPEC-02 R-1, SPEC-04 LS-249)."""
+        """`reduce target = op(...);` or `reduce target[k] = sum(v);` (R-1, R-1a)."""
         kw = self.next()
         target = self.expect_ident()
+        place = None
+        if self.is_op("["):
+            bracket = self.next()
+            index = self.parse_expr()
+            self.expect_op("]")
+            name = Name(self.pos(target), self.pos(target), target.text)
+            place = Index(self.pos(bracket), name.start, name, index, [index])
         self.expect_op("=")
         call = self.parse_expr()
         self.expect_op(";")
-        return Reduce(self.pos(kw), target.text, self.pos(target), call)
+        return Reduce(self.pos(kw), target.text, self.pos(target), call, place)
 
     def _place_ahead(self) -> int:
         """Length of a place `IDENT { . IDENT | [ index ] }` at the cursor, or 0."""

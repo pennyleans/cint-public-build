@@ -1,0 +1,9 @@
+case gpu_ternary/gt_muldiv
+clause SPEC-01 4.3 to 4.10
+format 7
+source reference
+outcome value
+stdout-bytes 1969
+stdout-sha256 d5487f4d53d583681fe46e690dd233bc5f861a507fbbb535ed3f5c0b25e54f08
+return I64 1000065535
+fuel-consumed 242

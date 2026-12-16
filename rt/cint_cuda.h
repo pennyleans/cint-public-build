@@ -24,7 +24,7 @@
  * Kernel parameters (Proposed, for compiler/back_ptx.ci, box 11 unit 3). Every kernel that
  * cint_cuda_launch runs takes three .u64 parameters first, then its own:
  *   base    the first work-item index of this launch;
- *   end     one past the last work-item index of the dispatch;
+ *   end     exclusive upper bound (dispatch size, or item + 1 in diagnostic singleton launches);
  *   fault   the device address of the U64 fault word (SPEC-02 F-9, B-16b).
  * Work-item i = base + ctaid.x * ntid.x + tid.x (K-9); an item with i >= end exits. An item
  * whose index exceeds the fault word exits at its start (F-10); an item that faults performs
@@ -36,8 +36,20 @@
 #include <stdint.h>
 
 #include "cint_rt.h"
+#include "cint_cuda_storage.h"
 
-/* Hidden in a library build but for cint_ctx_device_stream (cint_rt.h, CINT_RT_LIBRARY). */
+/* All byte counts exclude driver internals. control_bytes counts fault-word
+ * traffic. ordered_bytes and charge_bytes count mapped scratch once per
+ * allocation. aggregate_bytes counts final fold transfers. */
+typedef struct cint_cuda_stats {
+    uint64_t dispatches, swaps, pool_reuses, stage_allocations;
+    uint64_t program_h2d, program_d2h, program_d2d, fault_readback;
+    uint64_t control_bytes, aggregate_bytes, device_scratch_peak;
+    uint64_t ordered_bytes, charge_bytes, elided, device_folds;
+} cint_cuda_stats;
+CINT_RT_API cint_status cint_cuda_stats_get(cint_ctx *ctx, cint_cuda_stats *out);
+
+/* Internal driver and dispatch functions. */
 #if defined(CINT_RT_LIBRARY) && !defined(_WIN32) && (defined(__GNUC__) || defined(__clang__))
 #pragma GCC visibility push(hidden)
 #endif
@@ -94,6 +106,7 @@ typedef struct cint_cuda_launch_info {
     uint32_t reserved;
     int64_t launches;  /* driver launches started */
     uint64_t fault;    /* the fault word after the last launch: UINT64_MAX when no item faulted */
+    uint64_t fault_reads; /* completed reads of the fault word */
 } cint_cuda_launch_info;
 
 #define CINT_CUDA_DEFAULT_BLOCK 256u  /* B-16a */
@@ -154,10 +167,16 @@ cint_status cint_cuda_kernel_get(cint_cuda *cuda, const cint_cuda_module *module
  * word is set to all ones, then the items run in launches over ascending index ranges, each
  * of at most the grid limit's blocks; a launch whose first item lies above the fault word
  * after the previous launch is not started (F-2, F-3). Returns after the stream has drained,
- * with the final fault word in *info. n == 0 starts no launch. */
+ * with the final fault word in *info. n == 0 starts no launch. Diagnostic builds
+ * (CINT_CUDA_DIAGNOSTIC_ORDER) use single-item ranges, descending (1) or
+ * rotated by floor(n/2) (2), sharing that same fault word. */
 cint_status cint_cuda_launch(cint_cuda *cuda, const cint_cuda_kernel *kernel, int64_t n,
                              uint32_t block, void *const *params, uint32_t nparams,
                              cint_cuda_launch_info *info);
+/* Queue a complete grid for the internal B-21 fold. Its arguments are the
+ * entire parameter list and the aggregate readback drains the stream. */
+cint_status cint_cuda_launch_fold(cint_cuda *cuda, const cint_cuda_kernel *kernel,
+                                  uint32_t blocks, uint32_t block, void **params);
 
 /* The dispatch path of a gpu-cuda build (box 11 unit 4; rt/cint_cuda_dispatch.c; SPEC-02
  * B-16a to B-16c, F-11). Generated code calls these from a kernel's function, compiled with
@@ -185,8 +204,8 @@ cint_status cint_cuda_launch(cint_cuda *cuda, const cint_cuda_kernel *kernel, in
  * completed (F-11). */
 typedef struct cint_cuda_arg {
     const cint_vdesc *view; /* a view, or NULL for a scalar */
-    size_t elem;            /* a view's element size in bytes */
-    uint64_t value;         /* a scalar, sign- or zero-extended to 64 bits */
+    size_t elem;            /* bytes per element, 0 for a packed view */
+    uint64_t value;         /* extended scalar, or trits per byte for a packed view */
 } cint_cuda_arg;
 
 typedef struct cint_cuda_run {
@@ -198,6 +217,37 @@ typedef struct cint_cuda_run {
     void *state; /* the dispatch's device storage and registrations */
 } cint_cuda_run;
 
+/* B-21. One entry per reduction in declaration order. For 1 (sum), 6 (min)
+ * and 7 (max), elem is the contribution tag. Return a scalar in result or
+ * an indexed sum in host bins with tentative low limbs in the device stage.
+ * Ordered folds alone use run->contrib and run->mark. A negative cost means
+ * that the successful-item fuel prefix must be measured. */
+typedef struct cint_cuda_red {
+    uint32_t op, elem;
+    cint_vdesc *bins, *stage;
+    size_t size;
+    cint_kbin result;
+} cint_cuda_red;
+/* Highest PTX target for this context. A conformance build can pin a profile. */
+uint32_t cint_cuda_target(cint_ctx *ctx);
+bool cint_cuda_check_tier(cint_ctx *ctx, cint_site site);
+/* A complete [M,N] store. All indices refer to the same arguments as
+ * the scalar kernel, including the actual over extents. */
+typedef struct cint_cuda_projection {
+    uint32_t left, right, out, rows, cols;
+} cint_cuda_projection;
+
+cint_status cint_cuda_launch_mma(cint_cuda *cuda, const cint_cuda_kernel *kernel, uint32_t blocks,
+                                 uint32_t block, void **args, cint_cuda_launch_info *info);
+bool cint_cuda_dispatch_plan(cint_ctx *ctx, cint_site site, const char *const *mma,
+                             const cint_cuda_projection *plan, uint32_t count,
+                             const char *const *ptx, const char *entry, int64_t n,
+                             bool fuel, int64_t cost, int64_t reductions, cint_cuda_red *red,
+                             const cint_cuda_arg *args, uint32_t nargs, cint_cuda_run *run);
+bool cint_cuda_dispatch_gt(cint_ctx *ctx, cint_site site, const char *const *ptx, const char *entry, int64_t n,
+                           bool fuel, int64_t cost, int64_t reductions, cint_cuda_red *red,
+                           const cint_cuda_arg *args, uint32_t nargs, cint_cuda_run *run);
+
 bool cint_cuda_dispatch(cint_ctx *ctx, cint_site site, const char *const *ptx, const char *entry, int64_t n,
                         bool fuel, int64_t reductions, const cint_cuda_arg *args, uint32_t nargs,
                         cint_cuda_run *run);
@@ -208,20 +258,23 @@ bool cint_cuda_dispatch_diverged(cint_ctx *ctx, cint_site site);
  * OQ-216). A context created with device_count 1 registers CUDA memory of I8 to U64 with
  * device 1 (cint_buffer_register), and a dispatch issued from the host binds such views only
  * (SPEC-02 F-5 check 4). A dispatch passes them to its kernel as they are, and stages its
- * outputs in device memory of the entry, zero-filled, published by copies on the device
- * (B-16d). cint_rt.c, built with CINT_GPU_CUDA, calls the first three:
- *   cint_cuda_placed: true when v's base lies in a live device(1) registration of ctx or in
- *     the device staging of its current dispatch;
+ * outputs in zero-filled device memory. P-5 and B-20 select Swap or Copy-out.
+ * cint_rt.c, built with CINT_GPU_CUDA, calls the first three:
+ *   cint_cuda_placed: true for device(1) views bound by this entry, its device staging,
+ *     or, outside an entry, an address in a live device(1) registration;
  *   cint_cuda_stage: cint_rt_scratch's staging of `count` elements of `size` bytes in device
- *     memory, freed when a later dispatch stages; false with host.resource;
+ *     memory, reusing a sibling for an eligible out; false with host.resource;
  *   cint_cuda_copy_view: cint_rt_copy_view of views either of which is device placed, one
- *     driver copy per run of elements adjacent in both; false with host.resource.
+ *     pointer swap or one copy per contiguous run; false with host.resource.
  * cint_ctx_device_stream writes the stream of placement `device` (1) of ctx as a cint_sync of
  * kind CINT_MEM_CUDA, opening the context's handle: the stream a DLPack producer makes its
  * data ready on (P-10). CINT_REFUSED for another placement or a context without a device,
  * CINT_BUSY during an entry, CINT_RESOURCE when the handle cannot be opened. */
 bool cint_cuda_placed(cint_ctx *ctx, const cint_vdesc *v);
-bool cint_cuda_stage(cint_ctx *ctx, cint_site site, int64_t count, size_t size, void **out);
+/* TR-GT-2. Check the destination before staging an out block per row. */
+bool cint_cuda_packed_out(cint_ctx *ctx, cint_site site, const cint_vdesc *v, unsigned group);
+bool cint_cuda_stage(cint_ctx *ctx, cint_site site, const cint_vdesc *arg, bool copy_in,
+                     int64_t count, size_t size, void **out);
 bool cint_cuda_copy_view(cint_ctx *ctx, cint_site site, const cint_vdesc *dst, const cint_vdesc *src, size_t size);
 CINT_RT_API cint_status cint_ctx_device_stream(cint_ctx *ctx, uint32_t device, cint_sync *out);
 

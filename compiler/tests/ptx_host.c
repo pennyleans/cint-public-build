@@ -23,7 +23,7 @@ enum { T_SRC, T_PATH, T_PM, T_PBYTES, T_TEXT, T_TOKS, T_NODES, T_SIR, T_FUNCS, T
 
 /* Element bytes and record index (into ids; -1 for none) of each view, in argument order.
  * T_FRAMES is the frame region, the parser's, checker's and lowering's Frame rows (KR-03). */
-static const int64_t elem[TABLES] = {1, 1, 80, 1, 1, 32, 48, 48, 48, 16, 160, 56, 80, 40, 48, 1, 64, 64, 1, 1, 8};
+static const int64_t elem[TABLES] = {1, 1, 80, 1, 1, 32, 48, 48, 56, 16, 160, 56, 80, 40, 48, 1, 64, 64, 1, 1, 8};
 static const int record[TABLES] = {-1, -1, 12, -1, -1, 0, 1, 8, 9, 10, 11, 4, 5, 6, 2, -1, 7, 3, -1, -1, -1};
 
 static uint32_t ids[13];

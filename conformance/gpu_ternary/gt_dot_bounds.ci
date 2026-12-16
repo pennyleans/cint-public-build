@@ -1,0 +1,45 @@
+// case: gpu_ternary/gt_dot_bounds
+// clause: SPEC-05 TR-VIEW-1, TR-GT-3, SPEC-02 F-6
+// subset: cint-core-1 (GT kernels)
+// entry: run, mismatch, before_shape, misaligned, bad_where; args: none
+
+kernel read_row[n, k, m](in PT5[k] w, in I8[m] x, in I64 off, in I64 end, out I32[n] dst) over [i: n] {
+    dst[i] = tdot(I32, w[off..end], x[m - 1..=0 by -1]);
+}
+
+I32 probe(I64 off, I64 end) {
+    PT5[15] w;
+    I8[7] x = [-128, -127, -1, 1, 10, 120, 127];
+    for j in 0..15 {
+        w[j] = (j % 3 - 1) as T1;
+    }
+    I32[2] y;
+    read_row(w, x, off, end, y);
+    return y[1];
+}
+
+export I32 run() {
+    return probe(5, 12);
+}
+
+export I32 mismatch() {
+    return probe(0, 6);
+}
+
+export I32 before_shape() {
+    return probe(5, 16);
+}
+
+export I32 misaligned() {
+    return probe(1, 8);
+}
+
+// A failing constraint takes precedence over the backend's full-byte output limit.
+kernel limited[n](out PT4[n, 1] w) over [i: n] where n <= 1 {
+    for j in 0..1 { w[i, j] = 1 as T1; }
+}
+
+export void bad_where() {
+    PT4[2, 4] w;
+    limited(w[.., 0..1]);
+}

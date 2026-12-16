@@ -1,0 +1,14 @@
+// case: gpu_ternary/gt_interleaved
+// clause: SPEC-02 A-5, V-3a
+// subset: cint-core-1 (GT kernels)
+// entry: run; args: none
+// Interleaved one-trit rows overlap in the interval test. T2 cannot separate packed views.
+
+kernel copy_rows[n](in PT4[n, 1] a, out PT4[n, 1] b) over [i: n] {
+    for j in 0..1 { b[i, j] = a[i, j]; }
+}
+
+export void run() {
+    PT4[4, 1] w;
+    copy_rows(w[0..4 by 2, ..], w[1..4 by 2, ..]);
+}

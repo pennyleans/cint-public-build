@@ -692,14 +692,11 @@ class Context:
         return n
 
     def last_entry(self) -> EntryReport | None:
-        """What the last entry copied (BX10-17): a function entry copies nothing
-        (BX10-03 A); a kernel entry that succeeds lists each array it wrote, a
-        borrowed View as `publish-copy` (P-15) and a Buffer as `staging`, since
-        this runtime stages every output rather than renaming it (M-31). An entry
-        that fails published nothing and lists no copy, except that a kernel's
-        fault at a work-item on a device lists each device array as
-        `fault-readback`, read back for the host's re-execution of that item
-        (SPEC-02 B-16b). None before the first entry."""
+        """What the last entry copied. Published copies of borrowed Views are
+        `publish-copy` and copies of Buffers are `staging`. CUDA functions
+        report each dispatch in order, including earlier publications when a
+        later dispatch faults. Device views copied for work-item replay are
+        `fault-readback`. None before the first entry."""
         return self._last
 
     def fault(self) -> Fault | None:
@@ -965,6 +962,8 @@ class Context:
                         if where is not None:
                             placed.append(b)
                 stream = self._stream() if placed else None
+                native_report = bool(placed) and self._rt.has_cuda_reports
+                placed_by_id = {}
                 bounds = iter(call.bounds)
                 c_args, outs, written, notes, copies, holders = [], [], [], [], [], {}
                 for p in export.params:
@@ -984,10 +983,13 @@ class Context:
                     if isinstance(holder, View):
                         stack.enter_context(holder._entry_exchange(stream if holder._placement else None))
                         notes.extend(holder.notes)
-                    c_args.append(self._view(holder, p))
+                    view = self._view(holder, p)
+                    c_args.append(view)
+                    if native_report and holder._placement is not None:
+                        placed_by_id.setdefault(view.buffer, b)
                     if p.written and isinstance(holder, Buffer):
                         written.append(holder)
-                    if p.written and export.kind == "kernel":
+                    if p.written and export.kind == "kernel" and not native_report:
                         copies.append(CopyRecord(p.name, "staging" if isinstance(holder, Buffer) else "publish-copy",
                                                  p.elem, holder.size))
                 result = entry.result.ctype() if entry.result.ctype is not None else None
@@ -995,6 +997,13 @@ class Context:
                     c_args.append(ctypes.byref(result))
                 self.__dict__["_last"] = EntryReport(export.name, (), tuple(notes))
                 status = entry.fn(self._handle, fuel, *c_args)
+                if native_report and status in (CINT_OK, CINT_FAULT, CINT_HOST_ERROR):
+                    for ident, elements, replay in self._rt.cuda_copies(self._handle):
+                        b = placed_by_id[ident]
+                        kind = "staging" if isinstance(b.value, Buffer) else "publish-copy"
+                        copies.append(CopyRecord(b.param.name, "fault-readback" if replay else kind,
+                                                 b.param.elem, elements))
+                    self.__dict__["_last"] = EntryReport(export.name, tuple(copies), tuple(notes))
                 if status == CINT_OK:
                     for holder in written:
                         holder._mark_published()
@@ -1005,8 +1014,8 @@ class Context:
                 if isinstance(failure, Fault) and failure.operation == "bind.limit" and failure.operands:
                     _publish_hint(failure, export, holders)
                 if (export.kind == "kernel" and isinstance(failure, Fault) and failure.dispatch is not None
-                        and failure.work_item is not None and placed):
-                    # B-16b: the host re-executed the faulting item after reading back each device array.
+                        and failure.work_item is not None and placed and not native_report):
+                    # Compatibility with CUDA libraries predating the per-view reports.
                     self.__dict__["_last"] = EntryReport(export.name, tuple(
                         CopyRecord(b.param.name, "fault-readback", b.param.elem, b.value.size) for b in placed),
                         tuple(notes))

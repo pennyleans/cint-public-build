@@ -343,8 +343,33 @@ class Calls(unittest.TestCase):
                 f = caught.exception
                 self.assertEqual((f.phase, f.dispatch, f.work_item, f.kernel), ("work-item", 1, 0, "kernels.scale"))
                 self.assertEqual(f.stack, (("kernels.ci", 30, 5),))
+                kind = "staging" if pair[0] is a else "publish-copy"
+                self.assertEqual(ctx.last_entry().copies, (cint.CopyRecord("b", kind, "I64", 3),
+                                                            cint.CopyRecord("b", "fault-readback", "I64", 3),
+                                                            cint.CopyRecord("a", "fault-readback", "I64", 3)))
         self.assertEqual((cint.copy(b).tolist(), cint.copy(a).tolist()), ([2, 4, 6], [1, 2, 3]))
         self.assertEqual((db.values(), da.values()), ([2, 4, 6], [1, 2, 3]))
+
+    def test_active_registration(self):
+        ctx = load("passing.ci").context(device=gpu())
+        x = cint.copy([1, 2, 3], elem="I64", device=gpu())
+        out = DeviceArray([0, 0, 0])
+        with (cint.borrow(out, writable=True, publish="copy") as first,
+              cint.borrow(out, writable=True, publish="copy") as second):
+            for view in (first, second):
+                ctx.triple(x, y=view)
+                self.assertEqual(ctx.last_entry().copies, (cint.CopyRecord("y", "publish-copy", "I64", 3),))
+        self.assertEqual(out.values(), [3, 6, 9])
+
+    def test_replay_reads_only_used_arguments(self):
+        ctx = load("passing.ci").context(device=gpu())
+        x = cint.copy([0, 2, 3], elem="I64", device=gpu())
+        unused = cint.copy([0] * 6, elem="I64", device=gpu())
+        dst = cint.empty((3,), "I64", device=gpu())
+        with self.assertRaises(cint.Fault):
+            ctx.divide(x, unused, dst=dst)
+        self.assertEqual(ctx.last_entry().copies, (cint.CopyRecord("x", "fault-readback", "I64", 3),
+                                                   cint.CopyRecord("dst", "fault-readback", "I64", 3)))
 
     def test_marks(self):
         """A function's entry takes a device array only for a parameter its body
@@ -569,6 +594,9 @@ class Stencil(unittest.TestCase):
         ctx = load("stencil.ci").context(device=g)
         a_d, b_d = (cint.copy(rows, elem="I32", device=g) for rows in (hot_spot(), hot_spot(0)))
         self.assertEqual(ctx.field(120, a=a_d, b=b_d), 42319)
+        copies = ctx.last_entry().copies
+        self.assertEqual(len(copies), 240)
+        self.assertEqual([r.buffer for r in copies], ["b", "a"] * 120)
         self.assertEqual(ctx.fuel_consumed(), cpu.fuel_consumed())
         self.assertEqual((cint.copy(a_d).tolist(), cint.copy(b_d).tolist()), (a.tolist(), b.tolist()))
         self.assertEqual(a.tolist()[32][32], 175)

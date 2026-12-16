@@ -1,0 +1,28 @@
+// case: gpu_ternary/narrow
+// clause: SPEC-02 K-10, B-23
+// subset: cint-core-1 (GT kernels)
+// entry: run; args: none
+// Neighboring bytes and halfwords hold different values, including signed minima.
+
+kernel write[n](out I8[n] a, out U8[n] b, out I16[n] c, out U16[n] d) over [i: n] {
+    a[i] = (i - 128) as I8;
+    b[i] = (255 - i) as U8;
+    c[i] = (257 * i - 32768) as I16;
+    d[i] = (65535 - 257 * i) as U16;
+}
+
+export I64 run() {
+    I8[256] a;
+    U8[256] b;
+    I16[256] c;
+    U16[256] d;
+    write(a, b, c, d);
+    I64 bad = 0;
+    for i in 0..256 {
+        if ((a[i] as I64) != i - 128 || (b[i] as I64) != 255 - i
+            || (c[i] as I64) != 257 * i - 32768 || (d[i] as I64) != 65535 - 257 * i) {
+            bad += 1;
+        }
+    }
+    return bad;
+}

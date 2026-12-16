@@ -1,0 +1,8 @@
+case gpu_ternary/indexed.empty
+clause SPEC-02 R-1a, R-1b, R-7, B-21
+format 4
+source reference
+outcome value
+stdout-bytes 0
+return I64 0
+fuel-consumed 1

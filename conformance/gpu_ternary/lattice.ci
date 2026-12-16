@@ -1,0 +1,32 @@
+// case: gpu_ternary/lattice
+// clause: SPEC-02 K-9, P-1, B-20, B-22
+// subset: cint-core-1 (GT kernels)
+// entry: run; args: none
+// Forty heat steps with a zero boundary. A weighted sum distinguishes reflected fields.
+
+kernel heat[h, w](in I32[h, w] u, out I32[h, w] v) over [y: h, x: w] {
+    I32 z = 0;
+    if (y > 0 && x > 0 && y < h - 1 && x < w - 1) {
+        I32 near = u[y - 1, x] + u[y + 1, x] + u[y, x - 1] + u[y, x + 1];
+        z = (near + 4 * u[y, x]) / 8;
+    }
+    v[y, x] = z;
+}
+
+export I64 run() {
+    I32[5, 7] a;
+    I32[5, 7] b;
+    a[1, 2] = 800000;
+    a[2, 4] = -310000;
+    for t in 0..20 {
+        heat(a, b);
+        heat(b, a);
+    }
+    I64 weighted = 0;
+    for y in 0..5 {
+        for x in 0..7 {
+            weighted += (a[y, x] as I64) * (1 + y * 7 + x);
+        }
+    }
+    return weighted;
+}

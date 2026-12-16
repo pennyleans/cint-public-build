@@ -132,7 +132,7 @@ div_euclid rem_euclid divmod div_round muldiv mul_full isqrt isqrt_round add_res
 sub_result mul_result div_result rem_result shl_result rotl rotr mul div mul_wrap mul_sat
 sqrt qmul mul_int hadd rhadd rshr rmulh sum fold_checked sum_wrap sum_sat count wrap_bits rescale3 rescale3_rem shl3 sign
 trit
-tdot random format utf8 embed to_device to_host dot transpose reverse reshape
+tdot random rand_u64 format utf8 embed to_device to_host dot transpose reverse reshape
 """.split())
 # The names box 09 adds to the prelude (rulings R4 and R6); a module parsed without the
 # box 09 surface may still declare them.
@@ -515,7 +515,7 @@ class Checker:
         self.kernel = None           # the KernelDecl being checked
         self.kbad = None             # the first LS-250 construct of the function checked, or None
         self.kernel_calls: list = [] # (call node, callee) of each call in a kernel body (SPEC-02 K-11)
-        self.kreduce: dict = {}      # scalar `out` name -> its `reduce` statement, in the kernel checked
+        self.kreduce: dict = {}      # `out` name -> its `reduce` statement, in the kernel checked
         self.box12 = getattr(module, "box12", True)
         self.types = BUILTIN_TYPES | BOX12_TYPES if self.box12 else BUILTIN_TYPES
         self.memory = self.box12 and getattr(module, "memory", True)
@@ -606,9 +606,12 @@ class Checker:
         elif ref.name in INT_TYPES or ref.name == BOOL:
             elem = ref.name
         elif ref.name in views.PACKED_GROUP:
-            if (not self.box09 or ref.shape is None or len(ref.dims) != 1 or
-                    not (where == "param" or where == "local" and self.ctx == "function")):
-                raise Refused("packed trits require a rank-1 local array or private parameter (SPEC-05 TR-PK-2)", ref.pos)
+            if where == "kparam" and (ref.shape is None or len(ref.dims) > 2):
+                error("C9102", ref.pos, "a packed kernel parameter requires rank one or two")
+            if (not self.box09 or ref.shape is None or len(ref.dims) > 2 or
+                    not (where in ("param", "kparam") or where == "local" and self.ctx == "function")):
+                raise Refused("packed trits require rank-one or rank-two local storage or a private parameter",
+                              ref.pos)
             elem = ref.name
         elif ref.name == GRANTS:
             # A grant set is received as a parameter and passed on; it is not stored, returned
@@ -631,9 +634,6 @@ class Checker:
             elem = ALLOC_ERROR
         else:
             error("C3006", ref.pos, "unknown type `%s`" % ref.name)
-        if self.ctx == "kernel" and is_ternary(elem):
-            raise Refused("a %s place in a kernel body: kernels take T1 and T27 from box 20 (OQ-474; SPEC-05 9.5)"
-                          % elem, ref.pos)
         if ref.shape is None:
             return elem
         return self.shape_type(elem, ref.dims or [ref.shape], where, ref)
@@ -1206,13 +1206,11 @@ class Checker:
             for p in k.params:
                 at = getattr(p, "start", p.pos)
                 t = self.resolve_type(p.type, "kparam")
-                if is_ternary(t.elem if isinstance(t, ArrayType) else t):
-                    # No kernel takes T1 or T27 until box 20; cintc gives C9102 (OQ-474, TS-Q4 A;
-                    # SPEC-05 9.5, TR-IMPL-1).
-                    raise Refused("a kernel parameter of type %s: kernels take T1 and T27 from box 20 (OQ-474; "
-                                  "SPEC-05 9.5)" % type_name(t), at)
                 if isinstance(t, ArrayType):
-                    if not is_num(t.elem):
+                    if t.elem in views.PACKED_GROUP and p.mode == "inout":
+                        error("C9102", at, "a packed kernel parameter must be `in` or `out` (TR-GT-2)")
+                    mask_out = t.elem == BOOL and p.mode == "out"
+                    if not mask_out and not is_num(t.elem) and t.elem not in views.PACKED_GROUP:
                         error("C5028", at, "a kernel array parameter has an integer element type, not %s "
                               "(SPEC-04 LS-246)" % type_name(t.elem))
                     for x in p.type.dims:
@@ -1220,6 +1218,8 @@ class Checker:
                             raise Refused("an extent that is not a shape expression of SPEC-02 K-1", x.start)
                     t.writable = p.mode != "in"
                 else:
+                    if is_ternary(t) and p.mode == "out":
+                        error("C9102", at, "a ternary scalar reduction is not supported")
                     if not is_num(t):
                         error("C5028", at, "a kernel scalar parameter has an integer type, not %s (SPEC-04 LS-246)"
                               % type_name(t))
@@ -1259,8 +1259,10 @@ class Checker:
                 self.settle(extent, "I64")
             elif t != "I64":
                 error("C2001", extent.start, "an extent has type I64, not %s (SPEC-04 LS-62)" % type_name(t))
+        # Identify reduction arrays before enforcing K-8 or checking any ordinary writes.
+        k.indexed = {s.target for s in _substatements(k.body) if isinstance(s, P.Reduce) and s.place is not None}
         for p, t in zip(k.params, k.param_types):
-            if isinstance(t, ArrayType) and p.mode != "in" and (
+            if isinstance(t, ArrayType) and p.mode != "in" and p.name not in k.indexed and (
                     t.rank < len(keys) or [shape_key(x) for x in p.type.dims[:len(keys)]] != keys):
                 raise Refused("the leading extents of `%s` are not the `over` extents (SPEC-02 K-8): no clause gives "
                               "the diagnostic" % p.name, p.pos)
@@ -1355,7 +1357,7 @@ class Checker:
         the parameter, or at the parameter when nothing writes it."""
         d = len(k.over)
         for p, t in zip(k.params, k.param_types):
-            if p.mode != "out" or not isinstance(t, ArrayType):
+            if p.mode != "out" or not isinstance(t, ArrayType) or p.name in k.indexed:
                 continue
             block = [shape_key(x) for x in p.type.dims[d:]]
             if not any(_covers(s, p.name, d, block, []) for s in k.body.stmts):
@@ -1589,11 +1591,6 @@ class Checker:
 
     def infer(self, e):
         t = getattr(self, "_infer_" + type(e).__name__)(e)
-        if self.ctx == "kernel" and is_ternary(t):
-            # No kernel computes with T1 or T27 until box 20; cintc gives C9102 (OQ-474, TS-Q4 A;
-            # SPEC-05 9.5, TR-IMPL-1).
-            raise Refused("a %s value in a kernel body: kernels take T1 and T27 from box 20 (OQ-474; SPEC-05 9.5)"
-                          % t, e.start)
         if isinstance(t, ErrorUnion) and not getattr(e, "_consumed", False):
             # SPEC-04 LS-95: `try`, `catch` and `_ =` consume an error union, and nothing else does.
             error("C2040", e.start, "the error union %s is not consumed by `try`, `catch` or `_ =` (SPEC-04 LS-95)"
@@ -1689,10 +1686,12 @@ class Checker:
         for k, item in enumerate(e.items):
             if isinstance(item, P.Slice):
                 dims.append(self._slice(item, t.dims[k]))
-                if t.elem in views.PACKED_GROUP:
+                if t.elem in views.PACKED_GROUP and k == t.rank - 1:
                     group = views.PACKED_GROUP[t.elem]
                     if item.step_value != 1 or (item.lo is not None and self.is_const(item.lo)
                                                 and item.lo.const.value % group):
+                        if self.ctx == "kernel":
+                            error("C9102", e.pos, "a packed kernel slice requires aligned, unit-stride rows (TR-VIEW-1)")
                         raise Refused("a packed slice needs an aligned origin and unit stride (TR-VIEW-1)", e.pos)
                 continue
             ti = self.infer(item)
@@ -1706,9 +1705,10 @@ class Checker:
         if not e.view:
             e.ty = "T1" if t.elem in views.PACKED_GROUP else t.elem
             return e.ty
-        if self.ctx == "kernel":
-            raise Refused("a slice or a partial index in a kernel body is outside the surface cint_ref implements",
-                          e.pos)
+        if t.elem in views.PACKED_GROUP and len(e.items) == t.rank and not isinstance(e.items[-1], P.Slice):
+            error("C9102", e.pos, "a packed view must retain the packed axis (TR-VIEW-1)")
+        if self.ctx == "kernel" and t.writable:
+            error("C9102", e.pos, "a kernel slice requires a read-only input (B-23a)")
         e.ty = ArrayType(t.elem, dims + t.dims[len(e.items):], t.writable, True)
         return e.ty
 
@@ -1806,6 +1806,8 @@ class Checker:
             self.restrict("C5025", e.start, "a kernel body does not read or write the module-level variable `%s` "
                           "(SPEC-04 LS-250)" % e.name)
         if sym.kind == "param" and sym.mode == "out" and not getattr(e, "_write", False):
+            if self.kernel is not None and sym.name in self.kernel.indexed:
+                error("C9102", e.start, "an indexed sum target cannot be read (R-1a)")
             raise Refused("a read of `out` parameter `%s` (SPEC-02 K-2): no clause gives the diagnostic" % e.name,
                           e.start)
         e.sym = sym
@@ -2091,6 +2093,18 @@ class Checker:
                 return self._dispatch(e, sym.decl)
             if sym.kind == "struct":
                 return self._constructor(e, sym.type)
+        if not local and name == "rand_u64":
+            named = next((a for a in e.args if a.name is not None), None)
+            if named is not None:
+                error("C2063", named.pos, "`rand_u64` takes no named arguments")
+            if len(e.args) != 3:
+                error("C2022", e.start, "`rand_u64` takes three U64 arguments (N-3a)")
+            e.kind = "rand_u64"
+            e.values = [a.value for a in e.args]
+            for arg in e.values:
+                self.expect(arg, "U64")
+            e.ty = "U64"
+            return e.ty
         if not local and name == "len" and "len" not in self.globals:
             return self._len(e)
         if not local and self.box09:
@@ -2273,9 +2287,9 @@ class Checker:
         """The reductions of SPEC-04 LS-145 over an array or view (SPEC-01 IM-77, IM-87):
         `sum(xs)`, `sum(R, xs)`, `fold_checked(op, init, xs)`, `sum_wrap(xs)`, `sum_sat(xs)`,
         `count(mask)`, `min(xs)`, `max(xs)`, `min(init, xs)`, `max(init, xs)` and
-        `dot(R, a, b)` or `tdot(I32, w, x)`. In a kernel body a reduction is a `reduce` statement."""
+        `dot(R, a, b)` or `tdot(R, w, x)`. A row dot is a named operation in a kernel."""
         name = e.callee
-        if self.ctx == "kernel":
+        if self.ctx == "kernel" and name not in ("dot", "tdot"):
             raise Refused("the built-in `%s` in a kernel body is outside the surface cint_ref implements; a kernel "
                           "reduces with a `reduce` statement (SPEC-02 R-1)" % name, e.start)
         named = next((a for a in e.args if a.name is not None), None)
@@ -2320,10 +2334,15 @@ class Checker:
                       % (name, type_name(t) if t is not None else "a literal"))
             types.append(t)
         elem = types[0].elem
+        if self.ctx == "kernel" and (target not in ("I32", "I64") or types[1].elem != "I8"
+                                     or (name == "dot" and elem != "I8")
+                                     or (name == "tdot" and elem not in views.PACKED_GROUP)
+                                     or any(t.rank != 1 for t in types)):
+            error("C9102", e.start, "a kernel dot requires rows, an I8 vector and an I32 or I64 result (TR-GT-3)")
         if name == "tdot":
-            if (target != "I32" or elem not in views.PACKED_GROUP or types[1].elem != "I8"
+            if (target not in ("I32", "I64") or elem not in views.PACKED_GROUP or types[1].elem != "I8"
                     or any(t.rank != 1 for t in types)):
-                raise Refused("`tdot` requires I32, a packed trit row and an I8 row", e.start)
+                raise Refused("`tdot` requires I32 or I64, a packed trit row and an I8 row", e.start)
             nw, nx = (t.dims[0].extent for t in types)
             if nw is not None and nx is not None and nw != nx:
                 error("C2012", e.start, "`tdot` needs equal lengths, found %d and %d (TR-DOT-2)" % (nw, nx))
@@ -2690,7 +2709,7 @@ class Checker:
             shape = sym.type.extents
             if shape is None:
                 return None
-            return (sym.key or id(sym), 0, tuple(shape), views.row_major(shape))
+            return (sym.key or id(sym), 0, tuple(shape), views.storage_strides(sym.type.elem, shape))
         if isinstance(e, P.Index) and getattr(e, "view", False):
             base = self.static_view(e.obj)
             if base is None:
@@ -3252,6 +3271,8 @@ class Checker:
             if compound:
                 raise Refused("a compound assignment to an element of `%s` `%s` in a kernel body is outside the "
                               "surface cint_ref implements" % (sym.mode, sym.name), target.start)
+            if sym.name in self.kernel.indexed:
+                error("C9102", target.pos, "an indexed sum target cannot be assigned directly (R-1a)")
             self._write_rule(target, root)
             root.wkey = "\0w" + sym.name       # the staged copy (SPEC-02 P-4)
             self.fold(target)
@@ -3367,21 +3388,35 @@ class Checker:
             self.effect = "observe"          # an output-only effect (SPEC-03 H-7)
 
     def _stmt_Reduce(self, s):
-        """`reduce target = op(e);` (SPEC-02 R-1 to R-3, section 8.2; SPEC-04 LS-249): `target`
-        is a scalar `out` parameter, the target of one `reduce` statement, which is not
-        inside a loop. A rule without a diagnostic is refused."""
-        if self.ctx != "kernel":
-            raise Refused("a `reduce` statement outside a kernel body: no clause gives the diagnostic", s.pos)
-        if any(k == "loop" for k, _ in self.loops):
-            raise Refused("a `reduce` statement inside a loop (SPEC-02 R-1): no clause gives the diagnostic", s.pos)
+        """One reduction per scalar or indexed `out` target, outside loops (R-1 to R-3)."""
+        in_loop = any(k == "loop" for k, _ in self.loops)
+        if self.ctx != "kernel" or in_loop:
+            if s.place is not None:
+                error("C9102", s.pos, "an indexed sum must occur in a kernel outside any loop (R-1a)")
+            where = "outside a kernel body" if self.ctx != "kernel" else "inside a loop (SPEC-02 R-1)"
+            raise Refused("a `reduce` statement %s: no clause gives the diagnostic" % where, s.pos)
         sym = self.lookup(s.target, s.target_pos)
-        if sym.kind != "param" or sym.mode != "out" or isinstance(sym.type, ArrayType):
+        if s.place is not None:
+            if (sym.kind != "param" or sym.mode != "out" or not isinstance(sym.type, ArrayType)
+                    or sym.type.rank != 1 or not is_int_type(sym.type.elem) or is_ternary(sym.type.elem)
+                    or int_type(sym.type.elem).width > 64):
+                error("C9102", s.target_pos, "an indexed sum needs a rank-one `out` of 8 to 64 bit integers (R-1a)")
+            # Use the ordinary place checks and position. The dense staging index is the logical bin.
+            s.place.obj._write = True
+            s.place.obj.wkey = "\0w" + s.target
+            self.infer(s.place)
+            self.fold(s.place)
+        elif sym.kind != "param" or sym.mode != "out" or isinstance(sym.type, ArrayType):
             raise Refused("the target of a `reduce` statement is a scalar `out` parameter (SPEC-02 R-1): no clause "
                           "gives the diagnostic", s.target_pos)
         if s.target in self.kreduce:
+            if s.place is not None:
+                error("C9102", s.pos, "an indexed sum target admits one reduction statement (R-1a)")
             raise Refused("a second `reduce` statement for `%s` (SPEC-02 R-1): no clause gives the diagnostic"
                           % s.target, s.pos)
         c = s.call
+        if s.place is not None and (not isinstance(c, P.Call) or c.callee != "sum"):
+            error("C9102", c.start, "an indexed reduction must use `sum` (R-1a)")
         if not (isinstance(c, P.Call) and c.qual is None and c.callee in REDUCE_OPS
                 and not any(c.callee in scope for scope in self.scopes)):
             raise Refused("a `reduce` statement whose operation is not one of SPEC-02 8.2: no clause gives the "
@@ -3389,7 +3424,7 @@ class Checker:
         named = next((a for a in c.args if a.name is not None), None)
         if named is not None:
             error("C2063", named.pos, "`%s` takes no named arguments" % c.callee)
-        rt = sym.type
+        rt = sym.type if s.place is None else sym.type.elem
         args = [a.value for a in c.args]
         op = init = None
         if c.callee == "fold_checked":
@@ -3426,9 +3461,11 @@ class Checker:
             if elem is None:
                 self.settle(x, rt)
                 elem = rt
-            if not is_num(elem):
+            if not is_num(elem) or is_ternary(elem):
                 error("C2103", x.start, "`sum` is defined on integer contributions, not on %s" % type_name(elem))
             if (is_q(elem) or is_q(rt)) and elem != rt:
+                if s.place is not None:
+                    error("C9102", x.start, "an indexed sum requires an integer contribution (R-1b)")
                 raise Refused("`sum` of %s contributions into %s: SPEC-02 R-4 keeps one format, and no clause gives "
                               "the diagnostic" % (type_name(elem), type_name(rt)), x.start)
         else:

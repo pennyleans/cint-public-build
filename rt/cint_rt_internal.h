@@ -54,7 +54,7 @@ typedef struct scratch_block {
     struct scratch_block *prev;  /* the allocation made before it */
     size_t bytes;                /* the whole allocation, header included */
     int64_t elements;            /* charged to the arena: 0 for a dispatch's staging (RT-OQ-34) */
-    int64_t reserved;
+    int64_t packed_cols;         /* registered row width in trits, 0 for ordinary scratch */
 } scratch_block;
 _Static_assert(sizeof(scratch_block) == 32, "scratch_block");
 
@@ -85,6 +85,8 @@ struct cint_ctx {
     cint_fault_descriptor desc[2];
     const cint_bind *host_binds;  /* a host-issued dispatch's binds (cint_rt_dispatch_host), or NULL */
     uint32_t host_count;        /* 0 once cint_rt_dispatch_bound has made checks 6 to 8 */
+    const cint_bind *entry_binds;  /* live wrapper arguments, including nested dispatch inputs */
+    uint32_t entry_count;
     scratch_block *scratch;     /* the newest scratch allocation */
     int64_t scratch_count;      /* live scratch allocations */
     int64_t scratch_used;       /* the elements they hold */

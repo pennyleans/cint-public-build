@@ -1,5 +1,4 @@
-// The refusal of a wrapping conversion in a work-item body by compiler/back_ptx.ci (box 11 unit 3;
-// compiler/tests/ptx_suite.py).
+// GT-3 admits a wrapping conversion in a work-item body.
 
 kernel k[n](in I64[n] a, out I64[n] r) over [i: n] {
     r[i] = (a[i] as% I32) as I64;

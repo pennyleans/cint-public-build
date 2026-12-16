@@ -1,0 +1,20 @@
+case gpu_ternary/gt_windows.index
+clause SPEC-02 B-23a, V-6, F-6
+format 7
+source reference
+outcome fault
+stdout-bytes 0
+fuel-consumed 3
+fault.code E_BOUNDS
+fault.operation index.checked.i16
+fault.operand I64 3
+fault.exact none
+fault.limit I64 3
+fault.position gpu_ternary/gt_windows.ci:35:36
+fault.revision self
+fault.source-map self
+fault.phase work-item
+fault.kernel gpu_ternary.gt_windows.probe
+fault.address 0 0 5
+fault.stack-depth 1
+fault.stack gpu_ternary/gt_windows.ci:54:5

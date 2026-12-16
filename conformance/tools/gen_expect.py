@@ -79,7 +79,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 CONFORMANCE = os.path.join(ROOT, "conformance")
 CATEGORIES = ("arith", "control", "switch", "struct", "diag", "determinism", "boot", "module", "view",
               "reduce", "kernel", "errors", "cleanup", "ternary", "ternary/packed", "memory", "wide", "fixed",
-              "services")
+              "services", "gpu_ternary")
 SEED_OUTCOME = re.compile(r"^// seed outcome: (C[0-9]{4}) at ([1-9][0-9]*):([1-9][0-9]*)$", re.M)
 HELD = os.path.join(CONFORMANCE, "held.txt")
 CINTC = ".cintc"   # the per-compiler expectation of a boot/ refusal case (CONF-11, decision 26)

@@ -1,0 +1,46 @@
+// case: gpu_ternary/block_filter
+// clause: SPEC-02 K-10, B-22, B-23a, SPEC-05 TR-GT-5
+// subset: cint-core-1 (GT kernels)
+// entry: run; args: none
+// Hash 19-byte signal blocks and record a packed signed threshold map per block.
+
+kernel filter[n](in I8[n, 19] samples, out PT4[n, 19] signs, out I64[n] hashes) over [i: n] {
+    I64 h = 17;
+    for j in 0..19 {
+        I64 s = samples[i, j] as I64;
+        I64 t = 0;
+        if (s < -40) { t = -1; }
+        if (s > 40) { t = 1; }
+        signs[i, j] = t as T1;
+        h = (h * 257 + s + 128) % 2147483647;
+    }
+    hashes[i] = h;
+}
+
+kernel score[n](in PT4[n, 19] signs, in I8[n, 19] samples, out I32[n] y) over [i: n] {
+    y[i] = tdot(I32, signs[i, ..], samples[i, ..]);
+}
+
+export I64 run() {
+    I8[33, 19] samples;
+    PT4[33, 19] signs;
+    I64[33] hashes;
+    I32[33] y;
+    for i in 0..33 {
+        for j in 0..19 { samples[i, j] = ((71 * i + 43 * j) % 256 - 128) as I8; }
+    }
+    filter(samples, signs, hashes);
+    score(signs, samples, y);
+    I64 result = 0;
+    for i in 0..33 {
+        I64 energy = 0;
+        for j in 0..19 {
+            I64 v = samples[i, j] as I64;
+            if (v < -40) { energy -= v; }
+            if (v > 40) { energy += v; }
+        }
+        if (energy != (y[i] as I64)) { return -1; }
+        result += (i + 1) * (hashes[i] + energy);
+    }
+    return result;
+}

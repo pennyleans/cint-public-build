@@ -81,6 +81,11 @@ class CintType(ctypes.Structure):
                 ("reserved2", ctypes.c_uint32)]
 
 
+class CintCudaPublication(ctypes.Structure):
+    _fields_ = [("dispatch", ctypes.c_int64), ("buffer", ctypes.c_uint64), ("elements", ctypes.c_int64),
+                ("tag", ctypes.c_uint32), ("swap", ctypes.c_uint32)]
+
+
 class CintView(ctypes.Structure):
     _fields_ = [("buffer", ctypes.c_uint64), ("generation", ctypes.c_uint64), ("type", CintType),
                 ("rank", ctypes.c_uint8), ("perm", ctypes.c_uint8), ("reserved", ctypes.c_uint8 * 6),
@@ -354,6 +359,29 @@ class Runtime:
         except LibraryProblem:
             self._device_stream = None
         self.cuda = self._device_stream is not None
+        self._cuda_reports = ()
+        if self.cuda and hasattr(lib, "cint_cuda_publications") and hasattr(lib, "cint_cuda_readbacks"):
+            self._cuda_reports = tuple(_bind(lib, name, i32, p, ctypes.POINTER(CintCudaPublication),
+                                             ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t))
+                                       for name in ("cint_cuda_publications", "cint_cuda_readbacks"))
+
+    @property
+    def has_cuda_reports(self):
+        return bool(self._cuda_reports)
+
+    def cuda_copies(self, ctx: int):
+        """Device Copy-out records followed by any read-backs for fault replay."""
+        for index, fn in enumerate(self._cuda_reports):
+            n = ctypes.c_size_t()
+            if fn(ctx, None, 0, ctypes.byref(n)) != 0:
+                raise LibraryProblem("could not read CUDA report size")
+            if n.value:
+                rows = (CintCudaPublication * n.value)()
+                if fn(ctx, rows, n.value, ctypes.byref(n)) != 0:
+                    raise LibraryProblem("could not read CUDA report rows")
+                for row in rows:
+                    if not row.swap:
+                        yield row.buffer, row.elements, bool(index)
 
     def create(self, program: int, module: int, depth: int, frame_arena_bytes: int, device=None) -> tuple:
         """cint_ctx_create with `config`: (status, context handle). `device`
