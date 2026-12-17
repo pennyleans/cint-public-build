@@ -73,7 +73,7 @@ export Bool can_fault(in lowering.Sir[_] sir, I64 i) {
                 lowering.SO_ASSERT, lowering.SO_COPY_SHAPE:
             return true;
         case lowering.SO_VSLICE, lowering.SO_VCOPY, lowering.SO_REDUCE, lowering.SO_CALIAS, lowering.SO_VALLOC,
-                lowering.SO_VFILL:
+                lowering.SO_VFILL, lowering.SO_FWHT:
             return true;
         case lowering.SO_MEMBER, lowering.SO_MVIEW, lowering.SO_LEASE, lowering.SO_PREF:
             return true;
@@ -691,6 +691,15 @@ export I64 check_func[nf](inout lowering.Sir[_] sir, in lowering.SirFunc[nf] fun
                     (sir[i].c == -1 || (sir[i].c >= 0 && (sir[i].c as I64) < i && kind_of(sir, sir[i].c as I64) == lowering.SO_EOFF));
             case lowering.SO_VCOPY:
                 ok = elements_of(funcs, slots, fn, a, ty) && elements_of(funcs, slots, fn, b, ty) && sir[i].dst < 0;
+            case lowering.SO_FWHT:
+                // fwht64 and fwht64_scale (SPEC-05 TR-GT2-4, TR-GT2-5): rows of one I32 or I64 element type,
+                // f 0 with no shift or f a rounding mode with an I64 shift.
+                ok = (ty == lowering.T_I32 || ty == lowering.T_I64) && elements_of(funcs, slots, fn, a, ty) &&
+                    elements_of(funcs, slots, fn, b, ty) && lowering.slot_rank(slots, a) == 1 &&
+                    lowering.slot_rank(slots, b) == 1 && sir[i].dst < 0 &&
+                    ((sir[i].f == 0 && (sir[i].c as I64) == lowering.NO_OPERAND) ||
+                     (mode_ok(sir[i].f as I64) && operand(sir, funcs, slots, fn, i, sir[i].c as I64, tb) &&
+                      tb[0] == lowering.T_I64 as I64));
             case lowering.SO_VFILL:
                 ok = elements_of(funcs, slots, fn, a, ty) && operand(sir, funcs, slots, fn, i, b, tb) &&
                     tb[0] == ty as I64 && sir[i].dst < 0;
@@ -711,6 +720,25 @@ export I64 check_func[nf](inout lowering.Sir[_] sir, in lowering.SirFunc[nf] fun
                         elements_of(funcs, slots, fn, b, lowering.T_I8) &&
                         lowering.slot_rank(slots, a) == 1 && lowering.slot_rank(slots, b) == 1 &&
                         (sir[i].c as I64) == lowering.NO_OPERAND;
+                } else if (rop == 12 || rop == 13) {
+                    // gtdot and gtdot32 (SPEC-05 TR-GT2-1, TR-GT2-2): a packed row a and I8 rows of
+                    // rank 1; gtdot the scales b and x the slot c, into I32 or I64; gtdot32 x the
+                    // slot b and the I64 group index c, into I32.
+                    I64 xs = b;
+                    if (rop == 12) {
+                        xs = sir[i].c as I64;
+                    }
+                    ok = sir[i].dst >= 0 && rmode == 0 && lowering.group_size(sir[i].val as I32) > 1 &&
+                        elements_of(funcs, slots, fn, a, sir[i].val as I32) &&
+                        elements_of(funcs, slots, fn, b, lowering.T_I8) && elements_of(funcs, slots, fn, xs, lowering.T_I8) &&
+                        lowering.slot_rank(slots, a) == 1 && lowering.slot_rank(slots, b) == 1 &&
+                        lowering.slot_rank(slots, xs) == 1;
+                    if (rop == 12) {
+                        ok = ok && (ty == lowering.T_I32 || ty == lowering.T_I64);
+                    } else {
+                        ok = ok && ty == lowering.T_I32 && operand(sir, funcs, slots, fn, i, sir[i].c as I64, ta) &&
+                            ta[0] == lowering.T_I64 as I64;
+                    }
                 } else if (ok && rop == 10) {
                     // equal (ruling OQ-307 A): two views of one element type and rank, a Bool.
                     ok = ty == lowering.T_BOOL && b >= 0 && (sir[i].c as I64) == lowering.NO_OPERAND && rmode == 0 &&

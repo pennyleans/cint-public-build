@@ -1,0 +1,32 @@
+// rt/tests/msl/metal_stdlib: the part of the Metal standard library that compiler/back_metal.ci
+// uses, for C++ on a test machine (rt/tests/metal_fake.c compiles module text with this
+// directory on the include path and -fsigned-char). Address spaces are empty; a kernel is an
+// extern "C" function of its parameter block and its thread position; the stand-in runs one
+// thread at a time, so the atomic minimum needs no atomicity.
+#ifndef CINT_MSL_HOST
+#define CINT_MSL_HOST
+#define kernel extern "C"
+#define device
+#define constant
+#define thread
+#define threadgroup
+typedef unsigned char uchar;
+typedef unsigned short ushort;
+typedef unsigned int uint;
+typedef unsigned long ulong;
+static_assert(sizeof(long) == 8, "MSL long is 64 bits");
+// Words MSL reserves that C++ does not: the scalar types `half` and `bfloat` and the stage
+// qualifiers. Defined here as C++ keywords, so module text that uses one as an identifier
+// fails on the stand-in as it fails in newLibraryWithSource (`bool half = ...`).
+#define half int
+#define bfloat int
+#define vertex static
+#define fragment static
+namespace metal {
+enum memory_order { memory_order_relaxed };
+struct atomic_ulong { volatile ulong v; };
+static inline void atomic_min_explicit(atomic_ulong *a, ulong x, memory_order) { if (x < a->v) a->v = x; }
+static inline long mulhi(long a, long b) { return (long)(((__int128)a * (__int128)b) >> 64); }
+static inline ulong mulhi(ulong a, ulong b) { return (ulong)(((unsigned __int128)a * (unsigned __int128)b) >> 64); }
+}
+#endif

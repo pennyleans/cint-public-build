@@ -1,0 +1,19 @@
+case gpu_ternary/gt2_gtdot.shape
+clause SPEC-05 TR-GT2-1, TR-GT2-2, TR-GT2-3, TR-FUEL-1
+format 7
+source reference
+outcome fault
+stdout-bytes 0
+fuel-consumed 2
+fault.code E_SHAPE
+fault.operation gtdot32.checked.pt5.i8
+fault.operand I64 0
+fault.operand I64 63
+fault.exact none
+fault.limit I64 64
+fault.position gpu_ternary/gt2_gtdot.ci:26:12
+fault.revision self
+fault.source-map self
+fault.address none
+fault.stack-depth 1
+fault.stack gpu_ternary/gt2_gtdot.ci:75:12

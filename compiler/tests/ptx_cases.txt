@@ -6,6 +6,17 @@ conformance/gpu_ternary/block_filter.ci ptx
 conformance/gpu_ternary/counter.ci ptx
 conformance/gpu_ternary/dot.ci ptx
 conformance/gpu_ternary/dot_fuel.ci ptx
+conformance/gpu_ternary/gt2_fwht.ci ptx
+conformance/gpu_ternary/gt2_gtdot.ci ptx
+conformance/gpu_ternary/gt2_mma.ci ptx
+conformance/gpu_ternary/gt2_moe.ci ptx
+conformance/gpu_ternary/gt2_pt5x2.ci ptx
+conformance/gpu_ternary/gt2_pt5x2_out.ci stopped
+conformance/gpu_ternary/gt2_router.ci ptx
+conformance/gpu_ternary/gt2_t2_bitwise.ci stopped
+conformance/gpu_ternary/gt2_t2_faults.ci ptx
+conformance/gpu_ternary/gt2_t2_literal.ci stopped
+conformance/gpu_ternary/gt2_t2_values.ci ptx
 conformance/gpu_ternary/gt_digit_rule4.ci stopped
 conformance/gpu_ternary/gt_digits.ci ptx
 conformance/gpu_ternary/gt_dot_bounds.ci ptx

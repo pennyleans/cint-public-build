@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ._elem import SIGNED_TAGS, T27_MAX, TAG_BOOL, TAG_FIXED, TAG_T1, TAG_T27, TAG_Z, UNSIGNED_TAGS, Elem, parse_elem
+from ._elem import SIGNED_TAGS, T27_MAX, TAG_BOOL, TAG_FIXED, TAG_T1, TAG_T2, TAG_T27, TAG_Z, UNSIGNED_TAGS, Elem, parse_elem
 from ._fixed import Fixed
 
 DOMAIN_V1 = b"cint-core-1/fault/v1"
@@ -46,7 +46,7 @@ _SIGNED = {tag: bits for bits, tag in SIGNED_TAGS.items()}
 _WIDE_UNSIGNED = {0x25: 128, 0x26: 256, 0x27: 512}
 _UNSIGNED = {**{tag: bits for bits, tag in UNSIGNED_TAGS.items()}, **_WIDE_UNSIGNED}
 _INT_NAMES = {"I%d" % b for b in SIGNED_TAGS} | {"U%d" % b for b in _UNSIGNED.values()}
-_TERNARY_NAMES = {"T1", "T27"}   # .expect format 7 (SPEC-09 CONF-11 rule 16)
+_TERNARY_NAMES = {"T1", "T27", "T2"}   # .expect format 7 (SPEC-09 CONF-11 rule 16)
 _FAULT_NAMES = ("E_OVERFLOW", "E_DIV_ZERO", "E_BOUNDS", "E_SHAPE", "E_SHIFT", "E_NARROW", "E_ALIAS",
                 "E_STALE_HANDLE", "E_FUEL", "E_UNSUPPORTED", "E_DOMAIN", "E_DEPTH", "E_ASSERT")
 
@@ -186,6 +186,8 @@ def _scalar_desc(rd: _Reader, tag: int, where: str) -> Elem | None:
         return parse_elem("T1")
     if tag == TAG_T27:
         return parse_elem("T27")
+    if tag == TAG_T2:
+        return parse_elem("T2")
     return None
 
 
@@ -338,6 +340,8 @@ def _scalar(elem: Elem, payload: bytes, where: str):
     raw = int.from_bytes(payload, "little", signed=elem.signed)
     if elem.kind == "t1" and raw not in (-1, 0, 1):
         raise ValueError("%s: T1 byte %02x is not ff, 00, or 01" % (where, payload[0]))
+    if elem.kind == "t2" and not -4 <= raw <= 4:
+        raise ValueError("%s: T2 byte %02x is not fc to ff or 00 to 04" % (where, payload[0]))
     if elem.kind == "t27" and not -T27_MAX <= raw <= T27_MAX:
         raise ValueError("%s: T27 carrier %d is outside its range" % (where, raw))
     if elem.kind == "fixed":

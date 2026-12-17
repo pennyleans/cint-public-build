@@ -415,7 +415,7 @@ def tool_identity(configs) -> dict:
                                                      cc.RT / "cint_host.c", cc.RT / "cint_fs.c", cc.RT / "cint_console.c", cc.RT / "cint_wl.c", *sorted((cc.RT / "wl").glob("*.[ch]")), cc.RT / "cint_program.c", cc.RT / "cint_qbe.c", cc.RT / "cint_qbe_wide.c", RT / "cint_qbe_fixed.c", cc.RT / "cint_mem.c", cc.RT / "cint_mem.h",
                                                      cc.RT / "cint_wide.c", cc.RT / "cint_wide.h",
                                                      cc.RT / "cint_fixed.c", cc.RT / "cint_fixed.h",
-                                                     cc.RT / "cint_ternary.c", cc.RT / "cint_ternary.h",
+                                                     cc.RT / "cint_ternary.c", cc.RT / "cint_ternary.h", cc.RT / "cint_gt2.c", cc.RT / "cint_gt2.h", cc.RT / "cint_packed.c",
                                                      cc.RT / "cint_simd.h"])}
     if any(c["compiler"] == "b1" for c in configs):
         tool["compiler_source_identity"] = cc.b1_source_identity()

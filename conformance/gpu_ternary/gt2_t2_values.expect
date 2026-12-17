@@ -1,0 +1,10 @@
+case gpu_ternary/gt2_t2_values
+clause SPEC-05 TR-T2-1 to TR-T2-6, TR-GT-1
+format 7
+source reference
+outcome value
+stdout-bytes 3547
+stdout-sha256 7df4687db0a8902b0a68ee37e344696929d15e2cebd303025343c3bf68e39872
+return I64 276
+fuel-consumed 2656
+state.global gpu_ternary.gt2_t2_values last T2 -2

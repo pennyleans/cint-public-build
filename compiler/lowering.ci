@@ -165,22 +165,28 @@ export const I32 WC_MAX = 4;
 export const I32 WC_BYTES = 5;
 export const I32 WC_DECL = 6;
 // Unit TS (SPEC-05 TR-T1-6, TR-T27-4): the ternary scalars, IM-146 tags 0x41 and 0x42, held
-// as their carriers, an int8_t and an int64_t in C (rt/cint_ternary.h). They are integers to
+// as their carriers, an int8_t and an int64_t in C (rt/cint_ternary.h); unit GT2's T2 (TR-T2-5,
+// tag 0x45) is held as an int8_t. They are integers to
 // lowering (is_int, is_signed); their operators, conversions and digit operations are the
 // ternary helpers' (back_c.tern_node).
 export const I32 T_T1 = 0x41;
 export const I32 T_T27 = 0x42;
 export const I32 T_PT5 = 0x43;
 export const I32 T_PT4 = 0x44;
+export const I32 T_T2 = 0x45;
+// Unit GT2's PT5x2 (SPEC-05 5.2a): two PT5 planes per row, its elements T2. Its views always
+// travel as descriptors (SK_NVIEW), whose stride[3] carries the plane offset P (TR-P52-3).
+export const I32 T_PT5X2 = 0x46;
 
 // Trit slots per byte, or one element per storage unit for unpacked types.
 export I64 group_size(I32 ty) {
     if (ty == T_PT4) { return 4; }
-    if (ty == T_PT5) { return 5; }
+    if (ty == T_PT5 || ty == T_PT5X2) { return 5; }
     return 1;
 }
 
 export I32 indexed_type(I32 ty) {
+    if (ty == T_PT5X2) { return T_T2; }
     if (group_size(ty) > 1) { return T_T1; }
     return ty;
 }
@@ -348,7 +354,9 @@ export const I32 SO_BUILTIN = 59;
 //   SO_REDUCE     dst = reduction f (CINT_REDUCE_* of rt/cint_rt.h) over the view of slot a, b
 //                 the second view of dot (-1 otherwise), c the initial value (NO_OPERAND for none);
 //                 val the element type, ty the result's (rulings R5, R6); f / 16 the rounding
-//                 mode of a dot into a fixed-point type, 0 when it does not round
+//                 mode of a dot into a fixed-point type, 0 when it does not round; f 12 `gtdot`
+//                 with b the view of its scales and c the slot of x, f 13 `gtdot32` with c the
+//                 group index (SPEC-05 TR-GT2-1, TR-GT2-2)
 //   SO_VEXT       dst = the extent of dimension f of the view of slot a; f -1 for its size
 //   SO_CALIAS     bind.alias: the views of slot a, the `inout` argument c, and slot b,
 //                 argument f, of the call that follows (SPEC-04 LS-121)
@@ -482,6 +490,13 @@ export const I32 SO_PREF = 107;
 //                 charged and 2 when they have run-time storage (both may be set); f 2:
 //                 give back to the mark of SO_FRAME a, the parts that b selects
 export const I32 SO_FRAME = 108;
+
+// The exact Walsh-Hadamard transforms of unit GT2 (SPEC-05 TR-GT2-4, TR-GT2-5), at the callee:
+//   SO_FWHT       fwht64.checked.<T>, fwht64_scale.checked.<T>.<mode>: the view of slot b
+//                 transformed into the view of slot a, rank 1, ty the element type (I32 or
+//                 I64); f 0 for `fwht64` with c NO_OPERAND, else f the rounding mode and c the
+//                 operand shift (I64)
+export const I32 SO_FWHT = 109;
 
 // Sir.op = opcode | flags. The flags are verify.ci's flow results (back_c.ci reads them).
 export const I32 OP_MASK = 255;
@@ -770,16 +785,16 @@ export Bool is_signed(I32 ty) {
     return (ty >= T_I8 && ty <= T_I1024) || is_tern(ty);
 }
 
-// Whether ty is T1 or T27 (unit TS).
+// Whether ty is T1 or T27 (unit TS) or T2 (unit GT2).
 export Bool is_tern(I32 ty) {
-    return ty == T_T1 || ty == T_T27;
+    return ty == T_T1 || ty == T_T27 || ty == T_T2;
 }
 
-// The binary integer type of ternary type ty's carrier (I8 for T1, I64 for T27), ty itself
+// The binary integer type of ternary type ty's carrier (I8 for T1 and T2, I64 for T27), ty itself
 // for any other type: what a print, a pattern or a store of its value reads.
 export I32 carrier(I32 ty) {
     if (group_size(ty) > 1) { return T_U8; }
-    if (ty == T_T1) {
+    if (ty == T_T1 || ty == T_T2) {
         return T_I8;
     }
     if (ty == T_T27) {
@@ -853,6 +868,7 @@ I32 class_type(I32 cls) {
         case scan.IDC_U512: return T_U512;
         case scan.IDC_T1: return T_T1;
         case scan.IDC_T27: return T_T27;
+        case scan.IDC_T2: return T_T2;
         case scan.IDC_BOOL: return T_BOOL;
         default: return T_NONE;
     }
@@ -2706,7 +2722,11 @@ Bool arrayfn_array(I64 id, I64 j, I64 nv) {
     if (id == resolve.AF_FILL) {
         return j == 0;
     }
-    return id == resolve.AF_COPY || id == resolve.AF_DOT || id == resolve.AF_TDOT || id == resolve.AF_EQUAL || j == nv - 1;
+    if (id == resolve.AF_GTDOT32 || id == resolve.AF_FWHT64S) {
+        return j < 2;
+    }
+    return id == resolve.AF_COPY || id == resolve.AF_DOT || id == resolve.AF_TDOT || id == resolve.AF_EQUAL ||
+        id == resolve.AF_GTDOT || id == resolve.AF_FWHT64 || j == nv - 1;
 }
 
 // The arguments of array built-in call x before its values: a written result type of
@@ -2717,7 +2737,8 @@ I64 arrayfn_skip(in parse.Node[_] nodes, in resolve.Sem[_] sem, I64 x) {
     if (id == resolve.AF_FOLD) {
         return 1;
     }
-    if ((id == resolve.AF_SUM || id == resolve.AF_DOT || id == resolve.AF_TDOT) && a0 >= 0 && nodes[a0].kind == parse.N_TYPENAME) {
+    if ((id == resolve.AF_SUM || id == resolve.AF_DOT || id == resolve.AF_TDOT || id == resolve.AF_GTDOT) && a0 >= 0 &&
+            nodes[a0].kind == parse.N_TYPENAME) {
         return 1;
     }
     return 0;
@@ -2741,11 +2762,15 @@ I64 arrayfn_values(in parse.Node[_] nodes, in resolve.Sem[_] sem, I64 x) {
     if (id == resolve.AF_DOT && nv > 2) {
         nv = 2;
     }
+    if (id == resolve.AF_FWHT64S && nv > 3) {
+        nv = 3;   // the mode of `fwht64_scale` is the checker's (lit_len)
+    }
     return nv;
 }
 
 // The CINT_REDUCE_* operation of reduction call x (rt/cint_rt.h section 14), 10 for
-// cint_rt_equal, 11 for tdot (packed by I8), or 0.
+// cint_rt_equal, 11 for tdot (packed by I8), 12 for gtdot and 13 for gtdot32 (SPEC-05
+// TR-GT2-1, TR-GT2-2), or 0.
 I64 reduce_op(in resolve.Sem[_] sem, I64 x) {
     switch (sem[x].lit_at) {
         case resolve.AF_SUM: return 1;
@@ -2762,8 +2787,42 @@ I64 reduce_op(in resolve.Sem[_] sem, I64 x) {
         case resolve.AF_DOT: return 9;
         case resolve.AF_EQUAL: return 10;
         case resolve.AF_TDOT: return 11;
+        case resolve.AF_GTDOT: return 12;
+        case resolve.AF_GTDOT32: return 13;
         default: return 0;
     }
+}
+
+// A group dot (SPEC-05 TR-GT2-1, TR-GT2-2) whose three values are st[v0] to st[v0 + 2], as
+// SO_REDUCE of operation op at the callee: `gtdot(R, w, ls, x)` with a the view of w, b that
+// of ls and c that of x; `gtdot32(w, x, j)` with a and b the views of w and x and c the
+// operand j. val is w's element type, rty the result's.
+void group_dot_node[ns, s, r](in scan.Token[_] toks, inout Sir[ns] sir, in SirFunc[_] funcs, inout SirSlot[_] slots,
+        inout parse.Frame[s] st, inout limits.CompilerDiag[r] diag, inout LState[_] ls, I32 rty, I64 elem, I64 op,
+        I64 v0, I64 first, I64 tk) {
+    I64[3] k;
+    for q in 0..3 {
+        k[q] = st[v0 + q].a as I64;
+        if (q < 2 || op == 12) {
+            k[q] = view_value(toks, slots, diag, ls, k[q], tk);
+            if (k[q] < 0 || !lease_check(toks, sir, slots, diag, ls, k[q], tk)) {
+                return;
+            }
+        }
+    }
+    ls[0].sp = v0 + 1;
+    I64 i = def_sir(toks, sir, diag, ls, SO_REDUCE, rty, tk);
+    if (i < 0) {
+        return;
+    }
+    sir[i].a = k[0] as I32;
+    sir[i].b = k[1] as I32;
+    sir[i].c = k[2] as I32;
+    sir[i].f = op as I32;
+    sir[i].val = elem;
+    site(sir, ls, i);
+    kernel_step(toks, sir, funcs, diag, ls, tk);
+    give(ls, i, rty, first, i + 1);
 }
 
 // A call of an array built-in (SEM_ARRAYFN; SPEC-04 LS-70, LS-145; rulings R4 to R6), frame
@@ -2798,7 +2857,9 @@ void arrayfn_step[n, t, m, ns, s, r](in U8[n] text, in scan.Token[t] toks, in pa
     }
     if (j < nv) {
         I32 w = VIEW_ANY << ELEM_BITS;
-        if (!arrayfn_array(id, j, nv)) {
+        if ((id == resolve.AF_GTDOT32 || id == resolve.AF_FWHT64S) && j == 2) {
+            w = T_I64;
+        } else if (!arrayfn_array(id, j, nv)) {
             w = sem[x].opty as I32;
         }
         _ = push(toks, st, diag, ls, K_EXPR, call_arg(nodes, x, j + arrayfn_skip(nodes, sem, x)), w, tk);
@@ -2806,6 +2867,31 @@ void arrayfn_step[n, t, m, ns, s, r](in U8[n] text, in scan.Token[t] toks, in pa
     }
     I64 v0 = at - j;
     I64 first = st[at].c as I64;
+    if (id == resolve.AF_GTDOT || id == resolve.AF_GTDOT32) {
+        group_dot_node(toks, sir, funcs, slots, st, diag, ls, sem[x].ty as I32, sem[x].opty, reduce_op(sem, x), v0,
+            first, tk);
+        return;
+    }
+    if (id == resolve.AF_FWHT64 || id == resolve.AF_FWHT64S) {
+        // `fwht64(out, in)` and `fwht64_scale(out, in, shift)` (SPEC-05 TR-GT2-4, TR-GT2-5).
+        I64 ok = view_value(toks, slots, diag, ls, st[v0].a as I64, tk);
+        I64 ik = view_value(toks, slots, diag, ls, st[v0 + 1].a as I64, tk);
+        I64 sh = NO_OPERAND;
+        I64 mode = 0;
+        if (id == resolve.AF_FWHT64S) {
+            sh = st[v0 + 2].a as I64;
+            mode = sem[x].lit_len;
+        }
+        ls[0].sp = v0 + 1;
+        if (ok < 0 || ik < 0 || !lease_check(toks, sir, slots, diag, ls, ok, tk) ||
+                !lease_check(toks, sir, slots, diag, ls, ik, tk)) {
+            return;
+        }
+        I64 i = view_node(toks, sir, diag, ls, SO_FWHT, array_elem(slots[ok].ty), ok, ik, sh, mode, 0, tk);
+        site(sir, ls, i);
+        give(ls, i, T_NONE, first, ls[0].nsir);
+        return;
+    }
     if (id == resolve.AF_FILL) {
         I64 fk = view_value(toks, slots, diag, ls, st[v0].a as I64, tk);
         I64 fv = st[v0 + 1].a as I64;
@@ -6153,7 +6239,8 @@ I64 array_kind(in parse.Node[_] nodes, in resolve.Sem[_] sem, I64 y) {
     if (slot_elem(ty) != fold.TY_BOOL) {
         bytes = fold.ty_width(slot_elem(ty)) / 8;
     }
-    if (sat_mul(total, bytes) > 4096 || (resolve.array_rank(ty) > 1 && fold.ty_packed(slot_elem(ty)))) {
+    if (sat_mul(total, bytes) > 4096 || (resolve.array_rank(ty) > 1 && fold.ty_packed(slot_elem(ty))) ||
+            slot_elem(ty) == fold.TY_PT5X2) {
         return 2;
     }
     return 1;
@@ -6830,7 +6917,7 @@ Bool box09_local(in parse.Node[_] nodes, in resolve.Sem[_] sem, I64 x) {
     }
     I64 init = nodes[x].b as I64;
     return resolve.array_rank(ty) > 1 || resolve.array_extent(ty) < 0 || array_bytes(ty) > 4096 ||
-        (init >= 0 && nodes[init].kind == parse.N_ARRAY);
+        (init >= 0 && nodes[init].kind == parse.N_ARRAY) || resolve.array_elem(ty) == fold.TY_PT5X2;
 }
 
 // The bytes of the elements of rank-1 array type ty of static extent and scalar element,
@@ -7035,8 +7122,9 @@ void lower_array_var[n, t, m, ns, nl, r](in U8[n] text, in scan.Token[t] toks, i
     if (ety != T_BOOL) {
         bytes = fold.ty_width(ety as I64) / 8;
     }
-    if (fixed && (total * bytes > 4096 || (rk > 1 && group_size(ety) > 1))) {
-        // Packed rows require independent tail padding, even for a small static matrix.
+    if (fixed && (total * bytes > 4096 || (rk > 1 && group_size(ety) > 1) || ety == T_PT5X2)) {
+        // Packed rows require independent tail padding, even for a small static matrix, and
+        // a PT5x2 row its plane offset.
         // Run-time storage from the frame arena (decision 2026-10-06 on OQ-213).
         fixed = false;
     }
@@ -8763,9 +8851,13 @@ void declare_kernel[n, t, m, nf, r](in U8[n] text, in scan.Token[t] toks, in par
         if (resolve.is_array(pt)) {
             et = resolve.array_elem(pt);
         }
-        if ((funcs[k].flags & FN_EXPORT) != 0 && (resolve.is_errset(et) || scalar_type(et) == T_NONE || fold.ty_q(et))) {
-            // A public wrapper and its type signature carry Bool and the integers of 8 to
-            // 64 bits (back_c.c_public_kernel; compiler/OPEN.md CINTC-OQ-58 item 8).
+        // A host registers PT5 and PT4 rows for an `in` array (SPEC-05 5.7, TR-HOST-1).
+        Bool hosted = resolve.is_array(pt) && (et == fold.TY_PT5 || et == fold.TY_PT4) &&
+            (nodes[p].op == 0 || nodes[p].op == scan.KW_IN);
+        if ((funcs[k].flags & FN_EXPORT) != 0 && (resolve.is_errset(et) || (scalar_type(et) == T_NONE && !hosted) ||
+                fold.ty_q(et))) {
+            // A public wrapper and its type signature carry Bool, the integers of 8 to 64 bits
+            // and packed `in` rows (back_c.c_public_kernel; compiler/OPEN.md CINTC-OQ-58 item 8).
             ty = T_NONE;
         }
         if (ty == T_NONE || funcs[k].nparam == 32) {
@@ -9508,6 +9600,10 @@ void declare_func[n, t, m, nf, r](in U8[n] text, in scan.Token[t] toks, in parse
             }
             kind = SK_VIEW;
             if (resolve.array_rank(sem[p].ty) > 1) {
+                kind = SK_NVIEW;
+            } else if (elem == fold.TY_PT5X2) {
+                // A PT5x2 row carries its plane offset in a descriptor (TR-P52-3).
+                ty = T_PT5X2 | ((1 as I32) << ELEM_BITS);
                 kind = SK_NVIEW;
             }
         }
@@ -10731,12 +10827,12 @@ Bool names_module_slot(in Sir[_] sir, in SirSlot[_] slots, I64 i) {
         k == SO_EFSTORE || k == SO_FLOAD || k == SO_FSTORE || k == SO_SCOPY || k == SO_VBEGIN || k == SO_VTRANS ||
         k == SO_VREV || k == SO_VEND || k == SO_VPICK || k == SO_VSLICE || k == SO_EOFF || k == SO_VCOPY ||
         k == SO_VFILL || k == SO_VRESHAPE || k == SO_REDUCE || k == SO_VEXT || k == SO_CALIAS || k == SO_VDIM ||
-        k == SO_VALLOC || k == SO_AINIT || k == SO_MVIEW || k == SO_MEMBER || k == SO_LEASE ||
+        k == SO_VALLOC || k == SO_AINIT || k == SO_MVIEW || k == SO_MEMBER || k == SO_LEASE || k == SO_FWHT ||
         (k == SO_ARG && sir[i].e != 0 && sir[i].e != 4 && sir[i].e != 5);
     Bool sb = k == SO_ACOPY || k == SO_FREF || k == SO_AFREF || k == SO_EREF || k == SO_FSCOPY || k == SO_FACOPY ||
         k == SO_FSLOAD || k == SO_SCOPY || (k == SO_VBEGIN && sir[i].e != 3) || k == SO_VCOPY || k == SO_VRESHAPE ||
-        k == SO_REDUCE || k == SO_CALIAS || k == SO_MVIEW || k == SO_PREF;
-    Bool sc = k == SO_SHAPE || k == SO_COPY_SHAPE || k == SO_VPICK;
+        k == SO_REDUCE || k == SO_CALIAS || k == SO_MVIEW || k == SO_PREF || k == SO_FWHT;
+    Bool sc = k == SO_SHAPE || k == SO_COPY_SHAPE || k == SO_VPICK || (k == SO_REDUCE && sir[i].f == 12);
     Bool sf = k == SO_MEMBER && (sir[i].c as I64 == resolve.MB_INSERT || sir[i].c as I64 == resolve.MB_INSERT_RESULT);
     return (sa && module_slot(slots, sir[i].a as I64)) || (sb && module_slot(slots, sir[i].b as I64)) ||
         (sc && module_slot(slots, sir[i].c as I64)) || (k == SO_VSLICE && module_slot(slots, sir[i].e as I64)) ||

@@ -345,8 +345,9 @@ Bool spells[n, k](in U8[n] src, I64 s, I64 blen, in U8[k] word) {
 }
 
 // The built-in functions of the prelude (SPEC-04 LS-145, the 61 names of `cint_ref`'s
-// PRELUDE with box 09's four, box 15's `qmul` and `mul_int` and the lane Q four of LS-329),
-// which no declaration may take (LS-22, LS-112).
+// PRELUDE with box 09's four, box 15's `qmul` and `mul_int`, the lane Q four of LS-329 and
+// unit GT2's `gtdot`, `gtdot32`, `fwht64` and `fwht64_scale`), which no declaration may take
+// (LS-22, LS-112).
 Bool prelude_name[n](in U8[n] src, I64 s, I64 blen) {
     if (blen < 3 || blen > 12) {
         return false;
@@ -369,7 +370,9 @@ Bool prelude_name[n](in U8[n] src, I64 s, I64 blen) {
         spells(src, s, blen, "fold_checked") || spells(src, s, blen, "sum_wrap") || spells(src, s, blen, "sum_sat") ||
         spells(src, s, blen, "count") || spells(src, s, blen, "wrap_bits") || spells(src, s, blen, "rescale3") ||
         spells(src, s, blen, "rescale3_rem") || spells(src, s, blen, "shl3") || spells(src, s, blen, "sign") ||
-        spells(src, s, blen, "trit") || spells(src, s, blen, "tdot") || spells(src, s, blen, "random") ||
+        spells(src, s, blen, "trit") || spells(src, s, blen, "tdot") || spells(src, s, blen, "gtdot") ||
+        spells(src, s, blen, "gtdot32") || spells(src, s, blen, "fwht64") || spells(src, s, blen, "fwht64_scale") ||
+        spells(src, s, blen, "random") ||
         spells(src, s, blen, "rand_u64") || spells(src, s, blen, "format") ||
         spells(src, s, blen, "utf8") || spells(src, s, blen, "embed") || spells(src, s, blen, "to_device") ||
         spells(src, s, blen, "to_host") || spells(src, s, blen, "dot") || spells(src, s, blen, "transpose") ||
@@ -398,6 +401,14 @@ export const I64 AF_MAX = 16;
 // `equal(a, b)` (SPEC-04 LS-71; ruling OQ-307 A): two arrays or views, no reduction.
 export const I64 AF_EQUAL = 17;
 export const I64 AF_TDOT = 18;
+// The group-scaled ternary dots of SPEC-05 TR-GT2-1 and TR-GT2-2: `gtdot(R, w, ls, x)` and
+// `gtdot32(w, x, j)`.
+export const I64 AF_GTDOT = 19;
+export const I64 AF_GTDOT32 = 20;
+// The exact Walsh-Hadamard transforms of SPEC-05 TR-GT2-4 and TR-GT2-5: `fwht64(out, in)` and
+// `fwht64_scale(out, in, shift[, mode])`.
+export const I64 AF_FWHT64 = 21;
+export const I64 AF_FWHT64S = 22;
 
 // The array built-in (AF_*) that src[s..s + blen) names, or 0; `min` and `max` included.
 export I64 array_builtin[n](in U8[n] src, I64 s, I64 blen) {
@@ -419,6 +430,10 @@ export I64 array_builtin[n](in U8[n] src, I64 s, I64 blen) {
     if (spells(src, s, blen, "count")) { return AF_COUNT; }
     if (spells(src, s, blen, "dot")) { return AF_DOT; }
     if (spells(src, s, blen, "tdot")) { return AF_TDOT; }
+    if (spells(src, s, blen, "gtdot")) { return AF_GTDOT; }
+    if (spells(src, s, blen, "gtdot32")) { return AF_GTDOT32; }
+    if (spells(src, s, blen, "fwht64")) { return AF_FWHT64; }
+    if (spells(src, s, blen, "fwht64_scale")) { return AF_FWHT64S; }
     if (spells(src, s, blen, "min")) { return AF_MIN; }
     if (spells(src, s, blen, "max")) { return AF_MAX; }
     if (spells(src, s, blen, "equal")) { return AF_EQUAL; }
@@ -491,8 +506,8 @@ export I64 round_mode[n](in U8[n] src, I64 s, I64 blen) {
 // (SPEC-01 IM-188) and AllocError (box 12) by spelling in intern: IDC_ROUND denotes the
 // lowercase contextual keyword, not the enum name.
 Bool builtin_type(I32 cls) {
-    return cls == scan.IDC_BOOL || cls == scan.IDC_STR || cls == scan.IDC_T1 ||
-        cls == scan.IDC_T27 || cls == scan.IDC_PT5 || cls == scan.IDC_PT4 || cls == scan.IDC_ARENA ||
+    return cls == scan.IDC_BOOL || cls == scan.IDC_STR || cls == scan.IDC_T1 || cls == scan.IDC_T2 ||
+        cls == scan.IDC_T27 || cls == scan.IDC_PT5 || cls == scan.IDC_PT4 || cls == scan.IDC_PT5X2 || cls == scan.IDC_ARENA ||
         cls == scan.IDC_POOL || cls == scan.IDC_HANDLE;
 }
 
@@ -917,12 +932,13 @@ export I64 int_class(I32 cls) {
         case scan.IDC_U512: return fold.TY_U512;
         case scan.IDC_T1: return fold.TY_T1;
         case scan.IDC_T27: return fold.TY_T27;
+        case scan.IDC_T2: return fold.TY_T2;
         default: return 0;
     }
 }
 
 // Whether ty is one of the integer types: the eight of cint-boot-1, I128 to I1024, U128 to
-// U512, or (unit TS, as `cint_ref`'s INT_TYPES) the ternary T1 and T27, whose operators the
+// U512, or (units TS and GT2, as `cint_ref`'s INT_TYPES) the ternary T1, T27 and T2, whose operators the
 // checker narrows (check.ci op_on, builtin_on; SPEC-05 X-10).
 export Bool is_int(I64 ty) {
     return (ty >= fold.TY_I8 && ty <= fold.TY_I1024) || (ty >= fold.TY_U8 && ty <= fold.TY_U512) || fold.ty_ternary(ty);
@@ -1216,10 +1232,11 @@ export I64 param_type_of[n, t, r](in U8[n] src, in scan.Token[t] toks, in parse.
         inout limits.CompilerDiag[r] diag, inout RState[_] rs, I64 x, I64 f, I64 checked_extent) {
     I64 tok = nodes[x].tok as I64;
     I32 cls = toks[tok].aux & 255;
-    if (toks[tok].kind == scan.TK_IDENT && (cls == scan.IDC_PT4 || cls == scan.IDC_PT5) &&
+    if (toks[tok].kind == scan.TK_IDENT && (cls == scan.IDC_PT4 || cls == scan.IDC_PT5 || cls == scan.IDC_PT5X2) &&
             nodes[x].op == 1 && nodes[x].a >= 0 && nodes[x].b < 0 && checked_extent == -1) {
         I64 pt = fold.TY_PT4;
         if (cls == scan.IDC_PT5) { pt = fold.TY_PT5; }
+        if (cls == scan.IDC_PT5X2) { pt = fold.TY_PT5X2; }
         return shape_type(src, toks, nodes, diag, rs, x, f, pt, checked_extent);
     }
     if (toks[tok].kind == scan.TK_FIXED && nodes[x].op == 1 && nodes[x].a >= 0 && nodes[x].b < 0) {

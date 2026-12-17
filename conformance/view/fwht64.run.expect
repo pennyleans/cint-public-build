@@ -1,0 +1,9 @@
+case view/fwht64.run
+clause SPEC-05 TR-GT2-4, TR-GT2-5, TR-GT2-6, TR-FUEL-1
+format 2
+source reference
+outcome value
+stdout-bytes 248
+stdout-sha256 6414d9a4e89fde99a2bc1576c231195e31105aa01cf0f41c5fa78adfcbccd62c
+return I64 -2305843032358737312
+fuel-consumed 837

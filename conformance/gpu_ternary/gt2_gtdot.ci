@@ -1,0 +1,124 @@
+// case: gpu_ternary/gt2_gtdot
+// clause: SPEC-05 TR-GT2-1, TR-GT2-2, TR-GT2-3, TR-FUEL-1
+// subset: cint-core-1 (GT2 kernels)
+// entry: run, shape, scales, index_high, index_low, fits, too_big; args: none
+
+// One work-item per group sum, and one per scaled row total.
+kernel groups[k, g, t](in PT5[k] w, in I8[t, k] x, out I32[t, g] y) over [i: t, j: g] {
+    y[i, j] = gtdot32(w, x[i, ..], j);
+}
+
+kernel totals[k, g, t](in PT4[k] w, in I8[g] ls, in I8[t, k] x, out I64[t] y) over [i: t] {
+    y[i] = gtdot(I64, w, ls, x[i, ..]);
+}
+
+U32 mix(I64 seed, I64 slot) {
+    U32 h = ((seed *% 2654435761) + (slot *% 40503) + 12345) as% U32;
+    h = h ^ (h >> 16);
+    h = h *% 0x7feb352d;
+    h = h ^ (h >> 15);
+    h = h *% 0x846ca68b;
+    h = h ^ (h >> 16);
+    return h;
+}
+
+I32 group_of(in PT5[_] w, in I8[_] x, I64 j) {
+    return gtdot32(w, x, j);
+}
+
+I32 scaled(in PT5[_] w, in I8[_] ls, in I8[_] x) {
+    return gtdot(I32, w, ls, x);
+}
+
+// Groups that start inside a PT5 byte (32 is not a multiple of 5), a PT4 row, and the
+// identity gtdot == sum of ls[g] * gtdot32(w, x, g) on both packed types.
+export I64 run() {
+    PT5[96] w5;
+    PT4[96] w4;
+    I8[2, 96] x;
+    I8[3] ls;
+    for q in 0..96 {
+        w5[q] = (((mix(1, q) % 3) as I64) - 1) as T1;
+        w4[q] = (((mix(2, q) % 3) as I64) - 1) as T1;
+        for i in 0..2 {
+            x[i, q] = (((mix(3 + i, q) % 256) as I64) - 128) as I8;
+        }
+    }
+    for j in 0..3 {
+        ls[j] = (((mix(5, j) % 256) as I64) - 128) as I8;
+    }
+    I32[2, 3] y;
+    groups(w5, x, y);
+    I64[2] z;
+    totals(w4, ls, x, z);
+    I64 check = 0;
+    for i in 0..2 {
+        I64 loop5 = 0;
+        I64 loop4 = 0;
+        for j in 0..3 {
+            loop5 += (y[i, j] as I64) * (ls[j] as I64);
+            loop4 += (gtdot32(w4, x[i, ..], j) as I64) * (ls[j] as I64);
+        }
+        I64 host5 = gtdot(I64, w5, ls, x[i, ..]);
+        "row {i}: groups {y[i, 0]} {y[i, 1]} {y[i, 2]} pt5 {host5} {loop5} pt4 {z[i]} {loop4}\n";
+        check += host5 - loop5 + z[i] - loop4;
+    }
+    I8[0] none;
+    PT5[0] empty;
+    "empty {gtdot(I32, empty, none, none)}\n";
+    return check;
+}
+
+export I32 shape() {
+    PT5[64] w;
+    I8[63] x;
+    return group_of(w, x, 0);
+}
+
+export I32 scales() {
+    PT5[64] w;
+    I8[64] x;
+    I8[3] ls;
+    return scaled(w, ls, x);
+}
+
+// A row of 70 trits has two whole groups; the tail is never addressed.
+export I32 index_high() {
+    PT5[70] w;
+    I8[70] x;
+    return group_of(w, x, 2);
+}
+
+export I32 index_low() {
+    PT5[64] w;
+    I8[64] x;
+    return group_of(w, x, -1);
+}
+
+// Groups of 32 trits at +1 by -128, each scaled by -128, add 2^19 each: 4,095 fit I32,
+// 4,096 reach 2^31 and fault once, with the exact sum.
+I32 big[n, g](inout PT5[n] w, inout I8[n] x, inout I8[g] ls, I64 used) {
+    for i in 0..n {
+        w[i] = 1 as T1;
+        x[i] = -128;
+    }
+    for j in 0..g {
+        ls[j] = -128;
+    }
+    "wide {gtdot(I64, w[0..used], ls[0..used / 32], x[0..used])}\n";
+    return gtdot(I32, w[0..used], ls[0..used / 32], x[0..used]);
+}
+
+export I32 fits() {
+    PT5[131072] w;
+    I8[131072] x;
+    I8[4096] ls;
+    return big(w, x, ls, 131040);
+}
+
+export I32 too_big() {
+    PT5[131072] w;
+    I8[131072] x;
+    I8[4096] ls;
+    return big(w, x, ls, 131072);
+}

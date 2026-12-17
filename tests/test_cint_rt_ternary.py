@@ -1,12 +1,13 @@
-"""The ternary scalars T1 and T27 and the digit operations of rt/cint_ternary.h against cint_ref
-(unit TS module TS-3; SPEC-05I.6 sections 3, 4 and 9.4, TR-T27-6).
+"""The ternary scalars T1, T2 and T27 and the digit operations of rt/cint_ternary.h against cint_ref
+(unit TS module TS-3, T2 from unit GT2 sub-unit GT2-1a; SPEC-05I.11 sections 3, 3.2a, 4 and 9.4,
+TR-T27-6, TR-T2-6).
 
 rt/tests/test_ternary.c reads cases written here, one per line: `<id> <kind> <tag> <aux> <arg>...
 = <result>`. For the arithmetic kinds (add, sub, mul, div, rem, neg and the _wrap and _sat forms)
-the tag is T1's or T27's (65, 66) and aux is 0; for `as`, `as_wrap` and `as_sat` the tag is the
+the tag is T1's, T27's or T2's (65, 66, 69) and aux is 0; for `as`, `as_wrap` and `as_sat` the tag is the
 target's and aux the source's; for `trit`, `shl3`, `rescale3`, `rescale3_rem` and `sign` the tag is
 the operand's, and the second argument is the position, of any integer type. Each argument is
-`<tag>:<hex>`, the little-endian bytes of its value (one for T1, eight for T27). The result,
+`<tag>:<hex>`, the little-endian bytes of its value (one for T1 and T2, eight for T27). The result,
 computed by cint_ref (ref/cint_ref/arith.py), is `V <tag> <hex>` for a value or `F <hex>`, the
 canonical bytes of the run-time fault record (SPEC-01 IM-149) at `ternary.ci` line 1, column 1,
 with an empty stack. The driver also checks that a checked helper that faults leaves its result
@@ -39,7 +40,7 @@ from cint_ref import arith  # noqa: E402
 from cint_ref.faults import Fault, FaultRecord, Position, encode_fault_record  # noqa: E402
 from cint_ref.types import Value, int_type, trit_capacity  # noqa: E402
 
-TERNARY = (("T1", 0x41), ("T27", 0x42))
+TERNARY = (("T1", 0x41), ("T2", 0x45), ("T27", 0x42))
 NARROW = (("I8", 0x11), ("I16", 0x12), ("I32", 0x13), ("I64", 0x14),
           ("U8", 0x21), ("U16", 0x22), ("U32", 0x23), ("U64", 0x24))
 WIDE = (("I128", 0x15), ("I256", 0x16), ("I512", 0x17), ("I1024", 0x18),
@@ -50,7 +51,7 @@ M = (3 ** 27 - 1) // 2
 
 
 def nbytes(name: str) -> int:
-    return 1 if name == "T1" else 8 if name == "T27" else int_type(name).width // 8
+    return 1 if name in ("T1", "T2") else 8 if name == "T27" else int_type(name).width // 8
 
 
 def arg(name: str, v: int) -> str:
@@ -124,7 +125,7 @@ def generate(seed: int = 27):
                 for kind, form in forms:
                     add(kind, dtag, stag, [arg(s, x)], arith.op("as", form, s, Value(s, x), target=d))
 
-    for t, tag in NARROW + (("T27", 0x42),) + WIDE:
+    for t, tag in NARROW + (("T2", 0x45), ("T27", 0x42)) + WIDE:
         k_cap = trit_capacity(t)
         vals = values(rng, t, 10)
         cs = counts(k_cap)

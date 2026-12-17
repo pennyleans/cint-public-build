@@ -9,6 +9,9 @@
  * the driver library when a handle is opened (nvcuda.dll from the Windows system directory;
  * libcuda.so.1 on Linux and WSL2), so it builds with no CUDA header or toolkit, and on a
  * machine without the driver cint_cuda_open returns CINT_RESOURCE naming the library.
+ * A gpu-metal build implements this same interface in rt/cint_metal.c instead (SPEC-09
+ * BACK-20): module text is MSL there, B-21 folds load rt/cint_metal_fold.h, and
+ * cint_cuda_launch_mma refuses.
  *
  * One handle backs one CINT context (SPEC-03 A-16a): the device's primary context, with the
  * flags the driver sets, and one stream of the handle's own for every launch and copy. Every

@@ -1,0 +1,172 @@
+// case: gpu_ternary/gt2_pt5x2
+// clause: SPEC-05 TR-P52-1 to TR-P52-6, TR-DOT-1, TR-DOT-2, TR-GT2-1 to TR-GT2-3
+// subset: cint-core-1 (GT2 kernels)
+// entry: run, index_high, misaligned, shape, scales, group_low, fits, too_big; args: none
+
+// One work-item per row: the tdot of a PT5x2 row with an I8 vector; one per group sum.
+kernel rows[m, k](in PT5x2[m, k] w, in I8[k] x, out I32[m] y) over [j: m] {
+    y[j] = tdot(I32, w[j, ..], x);
+}
+
+kernel groups[k, g](in PT5x2[k] w, in I8[k] x, out I32[g] y) over [j: g] {
+    y[j] = gtdot32(w, x, j);
+}
+
+U32 mix(I64 seed, I64 slot) {
+    U32 h = ((seed *% 2654435761) + (slot *% 40503) + 12345) as% U32;
+    h = h ^ (h >> 16);
+    h = h *% 0x7feb352d;
+    h = h ^ (h >> 15);
+    h = h *% 0x846ca68b;
+    h = h ^ (h >> 16);
+    return h;
+}
+
+T2 weight(I64 seed, I64 slot) {
+    return (((mix(seed, slot) % 9) as I64) - 4) as T2;
+}
+
+void fill_row(inout PT5x2[_] w, I64 seed) {
+    for i in 0..len(w) {
+        w[i] = weight(seed, i);
+    }
+}
+
+// The sum of (i + 1) * w[i]: every element read through a row view.
+I64 checksum(in PT5x2[_] w) {
+    I64 s = 0;
+    for i in 0..len(w) {
+        s += (i + 1) * (w[i] as I64);
+    }
+    return s;
+}
+
+T2 at(in PT5x2[_] w, I64 i) {
+    return w[i];
+}
+
+I64 dot64(in PT5x2[_] w, in I8[_] x) {
+    return tdot(I64, w, x);
+}
+
+I64 dot_from(in PT5x2[_] w, in I8[_] x, I64 a) {
+    return tdot(I64, w[a..a + 5], x[a..a + 5]);
+}
+
+I32 group_of(in PT5x2[_] w, in I8[_] x, I64 j) {
+    return gtdot32(w, x, j);
+}
+
+I32 scaled(in PT5x2[_] w, in I8[_] ls, in I8[_] x) {
+    return gtdot(I32, w, ls, x);
+}
+
+// All nine T2 values; rows of 96 elements whose groups start inside a byte of each plane;
+// tdot, gtdot and gtdot32 against element loops; a masked tail; empty rows.
+export I64 run() {
+    PT5x2[9] all;
+    for i in 0..9 {
+        all[i] = (i - 4) as T2;
+    }
+    "values";
+    for i in 0..9 {
+        " {all[i]}";
+    }
+    "\n";
+    PT5x2[3, 96] w;
+    I8[96] x;
+    I8[3] ls;
+    for j in 0..3 {
+        fill_row(w[j, ..], 10 + j);
+    }
+    for q in 0..96 {
+        x[q] = (((mix(3, q) % 256) as I64) - 128) as I8;
+    }
+    for g in 0..3 {
+        ls[g] = (((mix(5, g) % 256) as I64) - 128) as I8;
+    }
+    I32[3] y;
+    rows(w, x, y);
+    I32[3] z;
+    groups(w[1, ..], x, z);
+    I64 check = 0;
+    for j in 0..3 {
+        I64 by_loop = 0;
+        I64 by_groups = 0;
+        for i in 0..96 {
+            by_loop += (w[j, i] as I64) * (x[i] as I64);
+        }
+        for g in 0..3 {
+            by_groups += (group_of(w[j, ..], x, g) as I64) * (ls[g] as I64);
+        }
+        I64 d = dot64(w[j, ..], x);
+        I64 s = gtdot(I64, w[j, ..], ls, x);
+        "row {j}: tdot {y[j]} {d} {by_loop} gtdot {s} {by_groups} sum {checksum(w[j, ..])}\n";
+        check += (y[j] as I64) - by_loop + d - by_loop + s - by_groups;
+    }
+    "groups {z[0]} {z[1]} {z[2]}\n";
+    "tail {dot64(w[2, 5..12], x[5..12])} {tdot(I32, w[2, 0..7], x[0..7])} {dot_from(w[0, ..], x, 90)}\n";
+    PT5x2[0] empty;
+    I8[0] none;
+    "empty {tdot(I32, empty, none)} {gtdot(I32, empty, none, none)} {len(empty)}\n";
+    return check;
+}
+
+export I64 index_high() {
+    PT5x2[7] w;
+    return at(w, 7) as I64;
+}
+
+// A row view must start on a byte of its planes (TR-P52-3, TR-VIEW-1).
+export I64 misaligned() {
+    PT5x2[2, 12] w;
+    I8[12] x;
+    return dot_from(w[1, ..], x, 3);
+}
+
+export I64 shape() {
+    PT5x2[7] w;
+    I8[6] x;
+    return dot64(w, x);
+}
+
+export I32 scales() {
+    PT5x2[64] w;
+    I8[64] x;
+    I8[3] ls;
+    return scaled(w, ls, x);
+}
+
+export I32 group_low() {
+    PT5x2[64] w;
+    I8[64] x;
+    return group_of(w, x, -1);
+}
+
+// Groups of 32 elements at +4 by -128, each scaled by -128, add 2^21 each: 1,023 fit I32,
+// 1,024 reach 2^31 and fault once, with the exact sum.
+I32 big[n, g](inout PT5x2[n] w, inout I8[n] x, inout I8[g] ls, I64 used) {
+    for i in 0..n {
+        w[i] = 4 as T2;
+        x[i] = -128;
+    }
+    for j in 0..g {
+        ls[j] = -128;
+    }
+    "wide {gtdot(I64, w[0..used], ls[0..used / 32], x[0..used])} {tdot(I64, w[0..used], x[0..used])}\n";
+    return gtdot(I32, w[0..used], ls[0..used / 32], x[0..used]);
+}
+
+export I32 fits() {
+    PT5x2[32768] w;
+    I8[32768] x;
+    I8[1024] ls;
+    return big(w, x, ls, 32736);
+}
+
+export I32 too_big() {
+    PT5x2[32768] w;
+    I8[32768] x;
+    I8[1024] ls;
+    return big(w, x, ls, 32768);
+}

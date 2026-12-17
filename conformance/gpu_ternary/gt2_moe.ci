@@ -1,0 +1,261 @@
+// case: gpu_ternary/gt2_moe
+// clause: SPEC-05 TR-GT2-8, TR-GT2-1, TR-GT2-2, TR-DOT-1, TR-P52-1, SPEC-02 F-8
+// subset: cint-core-1 (GT2 kernels)
+// entry: run, bank_out, ids_low, ids_high, ids_least; args: none
+
+// The gather-project of a mixture-of-experts layer: banks of expert matrices as rank-three
+// packed arrays [e, m, k], routes ids[t, r] that pick an expert per token, one work-item per
+// token, route, row and group sum.
+kernel route32[e, m, k, t, r, g](in PT5[e, m, k] w, in I32[t, r] ids, in I8[t, k] x, out I32[t, r, m, g] y)
+        over [i: t, h: r, q: m, j: g] {
+    y[i, h, q, j] = gtdot32(w[ids[i, h] as I64, q, ..], x[i, ..], j);
+}
+
+// The scaled total of each picked row, its scales picked with it.
+kernel route_scaled[e, m, k, t, r, g](in PT4[e, m, k] w, in I8[e, m, g] ls, in I32[t, r] ids, in I8[t, k] x,
+        out I64[t, r, m] y) over [i: t, h: r, q: m] {
+    I64 b = ids[i, h] as I64;
+    y[i, h, q] = gtdot(I64, w[b, q, ..], ls[b, q, ..], x[i, ..]);
+}
+
+// The plain dot of each picked PT5x2 row.
+kernel route_pair[e, m, k, t, r](in PT5x2[e, m, k] w, in I32[t, r] ids, in I8[t, k] x, out I32[t, r, m] y)
+        over [i: t, h: r, q: m] {
+    y[i, h, q] = tdot(I32, w[ids[i, h] as I64, q, ..], x[i, ..]);
+}
+
+// Banks written by kernels: one work-item per row, rows that end inside a byte.
+kernel signs4[e, m](in I8[e, m, 19] s, out PT4[e, m, 19] w) over [i: e, j: m] {
+    for c in 0..19 {
+        I64 v = s[i, j, c] as I64;
+        I64 t = 0;
+        if (v < -40) { t = -1; }
+        if (v > 40) { t = 1; }
+        w[i, j, c] = t as T1;
+    }
+}
+
+kernel signs5[e, m](in I8[e, m, 7] s, out PT5[e, m, 7] w) over [i: e, j: m] {
+    for c in 0..7 {
+        w[i, j, c] = (((s[i, j, c] as I64) + 128) % 3 - 1) as T1;
+    }
+}
+
+U32 mix(I64 seed, I64 slot) {
+    U32 h = ((seed *% 2654435761) + (slot *% 40503) + 12345) as% U32;
+    h = h ^ (h >> 16);
+    h = h *% 0x7feb352d;
+    h = h ^ (h >> 15);
+    h = h *% 0x846ca68b;
+    h = h ^ (h >> 16);
+    return h;
+}
+
+I64 pick(I64 seed, I64 slot, I64 n) {
+    return (mix(seed, slot) % (n as U32)) as I64;
+}
+
+void fill5(inout PT5[_, _, _] w, I64 seed) {
+    for a in 0..extent(w, 0) {
+        for b in 0..extent(w, 1) {
+            for c in 0..extent(w, 2) {
+                w[a, b, c] = (pick(seed, (a * extent(w, 1) + b) * extent(w, 2) + c, 3) - 1) as T1;
+            }
+        }
+    }
+}
+
+void fill4(inout PT4[_, _, _] w, I64 seed) {
+    for a in 0..extent(w, 0) {
+        for b in 0..extent(w, 1) {
+            for c in 0..extent(w, 2) {
+                w[a, b, c] = (pick(seed, (a * extent(w, 1) + b) * extent(w, 2) + c, 3) - 1) as T1;
+            }
+        }
+    }
+}
+
+void fill52(inout PT5x2[_, _, _] w, I64 seed) {
+    for a in 0..extent(w, 0) {
+        for b in 0..extent(w, 1) {
+            for c in 0..extent(w, 2) {
+                w[a, b, c] = (pick(seed, (a * extent(w, 1) + b) * extent(w, 2) + c, 9) - 4) as T2;
+            }
+        }
+    }
+}
+
+void fill8(inout I8[_, _] x, I64 seed) {
+    for a in 0..extent(x, 0) {
+        for c in 0..extent(x, 1) {
+            x[a, c] = (pick(seed, a * extent(x, 1) + c, 256) - 128) as I8;
+        }
+    }
+}
+
+// Element loops: the sums each work-item must equal.
+I64 group_loop(in PT5[_, _, _] w, I64 b, I64 q, in I8[_] x, I64 j) {
+    I64 s = 0;
+    for c in 32 * j..32 * j + 32 {
+        s += (w[b, q, c] as I64) * (x[c] as I64);
+    }
+    return s;
+}
+
+I64 scaled_loop(in PT4[_, _, _] w, in I8[_, _, _] ls, I64 b, I64 q, in I8[_] x) {
+    I64 s = 0;
+    for j in 0..extent(ls, 2) {
+        I64 part = 0;
+        for c in 32 * j..32 * j + 32 {
+            part += (w[b, q, c] as I64) * (x[c] as I64);
+        }
+        s += (ls[b, q, j] as I64) * part;
+    }
+    return s;
+}
+
+I64 pair_loop(in PT5x2[_, _, _] w, I64 b, I64 q, in I8[_] x) {
+    I64 s = 0;
+    for c in 0..len(x) {
+        s += (w[b, q, c] as I64) * (x[c] as I64);
+    }
+    return s;
+}
+
+// The sum of (index + 1) * element over a rank-three view, row by row.
+I64 checksum(in PT5[_, _, _] w) {
+    I64 s = 0;
+    I64 n = 0;
+    for a in 0..extent(w, 0) {
+        for b in 0..extent(w, 1) {
+            for c in 0..extent(w, 2) {
+                n += 1;
+                s += n * (w[a, b, c] as I64);
+            }
+        }
+    }
+    return s;
+}
+
+// Four experts of three rows of 96; three tokens of two routes each, one expert picked
+// twice and one never; then rows of 70 that end inside a byte, and a slice of experts.
+export I64 run() {
+    PT5[4, 3, 96] w5;
+    PT4[4, 3, 96] w4;
+    PT5x2[4, 3, 96] w52;
+    I8[4, 3, 3] ls;
+    fill5(w5, 1);
+    fill4(w4, 2);
+    fill52(w52, 3);
+    for a in 0..4 {
+        for b in 0..3 {
+            for j in 0..3 {
+                ls[a, b, j] = (pick(4, (a * 3 + b) * 3 + j, 256) - 128) as I8;
+            }
+        }
+    }
+    I32[3, 2] ids = [[2, 0], [3, 2], [0, 3]];
+    I8[3, 96] x;
+    fill8(x, 5);
+    I32[3, 2, 3, 3] y32;
+    I64[3, 2, 3] ys;
+    I32[3, 2, 3] yp;
+    route32(w5, ids, x, y32);
+    route_scaled(w4, ls, ids, x, ys);
+    route_pair(w52, ids, x, yp);
+    I64 bad = 0;
+    I64 total = 0;
+    for i in 0..3 {
+        for h in 0..2 {
+            I64 b = ids[i, h] as I64;
+            for q in 0..3 {
+                for j in 0..3 {
+                    if ((y32[i, h, q, j] as I64) != group_loop(w5, b, q, x[i, ..], j)) { bad += 1; }
+                    total += y32[i, h, q, j] as I64;
+                }
+                if (ys[i, h, q] != scaled_loop(w4, ls, b, q, x[i, ..])) { bad += 1; }
+                if ((yp[i, h, q] as I64) != pair_loop(w52, b, q, x[i, ..])) { bad += 1; }
+                total += ys[i, h, q] + (yp[i, h, q] as I64);
+            }
+        }
+    }
+    "route {y32[0, 0, 0, 0]} {y32[2, 1, 2, 2]} {ys[1, 0, 1]} {yp[2, 1, 0]}\n";
+    PT5[3, 2, 70] tail;
+    fill5(tail, 6);
+    "tail {checksum(tail)} {checksum(tail[1..3, .., ..])} {checksum(tail[.., 1..2, ..])}\n";
+    "bad {bad}\n";
+    return total;
+}
+
+// The sum of (index + 1) * (element + 1) over a rank-three PT4 view, modulo a prime.
+I64 code4(in PT4[_, _, _] w) {
+    I64 s = 0;
+    I64 n = 0;
+    for a in 0..extent(w, 0) {
+        for b in 0..extent(w, 1) {
+            for c in 0..extent(w, 2) {
+                n += 1;
+                s = (s + n * ((w[a, b, c] as I64) + 1)) % 1000000007;
+            }
+        }
+    }
+    return s;
+}
+
+// Kernels fill whole banks and a slice of experts; the experts outside the slice keep their
+// trits, including those that share a byte with the rows written.
+export I64 bank_out() {
+    I8[3, 4, 19] s4;
+    I8[3, 4, 7] s5;
+    for a in 0..3 {
+        for b in 0..4 {
+            for c in 0..19 {
+                s4[a, b, c] = (pick(7, (a * 4 + b) * 19 + c, 256) - 128) as I8;
+            }
+            for c in 0..7 {
+                s5[a, b, c] = (pick(8, (a * 4 + b) * 7 + c, 256) - 128) as I8;
+            }
+        }
+    }
+    PT4[3, 4, 19] w4;
+    PT5[3, 4, 7] w5;
+    signs4(s4, w4);
+    signs5(s5, w5);
+    PT4[5, 4, 19] wide;
+    fill4(wide, 9);
+    I64 before = code4(wide[0..1, .., ..]) + code4(wide[4..5, .., ..]);
+    signs4(s4, wide[1..4, .., ..]);
+    I64 after = code4(wide[0..1, .., ..]) + code4(wide[4..5, .., ..]);
+    "bank {code4(w4)} {checksum(w5)} {code4(wide[1..4, .., ..]) == code4(w4)} {before == after}\n";
+    return code4(wide);
+}
+
+// A route of -1: E_BOUNDS on the expert axis at the first work-item that reads it.
+export I64 ids_low() {
+    PT5[4, 2, 64] w;
+    I32[2, 2] ids = [[0, 1], [-1, 2]];
+    I8[2, 64] x;
+    I32[2, 2, 2, 2] y;
+    route32(w, ids, x, y);
+    return 0;
+}
+
+// A route of E, one past the last expert.
+export I64 ids_high() {
+    PT5[4, 2, 64] w;
+    I32[2, 2] ids = [[0, 4], [1, 2]];
+    I8[2, 64] x;
+    I32[2, 2, 2, 2] y;
+    route32(w, ids, x, y);
+    return 0;
+}
+
+// Two bad routes: the fault is the least work-item's, whatever order the items run in.
+export I64 ids_least() {
+    PT5[4, 2, 64] w;
+    I32[2, 2] ids = [[2, 7], [0, -1]];
+    I8[2, 64] x;
+    I32[2, 2, 2, 2] y;
+    route32(w, ids, x, y);
+    return 0;
+}

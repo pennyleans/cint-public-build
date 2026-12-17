@@ -133,10 +133,10 @@ typedef struct type_row {
     const char *name;
 } type_row;
 
-static const type_row k_types[11] = {
+static const type_row k_types[12] = {
     {CINT_TAG_I8, "I8"}, {CINT_TAG_I16, "I16"}, {CINT_TAG_I32, "I32"}, {CINT_TAG_I64, "I64"},
     {CINT_TAG_U8, "U8"}, {CINT_TAG_U16, "U16"}, {CINT_TAG_U32, "U32"}, {CINT_TAG_U64, "U64"}, {CINT_TAG_BOOL, "Bool"},
-    {CINT_TAG_T1, "T1"}, {CINT_TAG_T27, "T27"},  /* SPEC-05 TR-T1-6, TR-T27-4: their carriers' patterns */
+    {CINT_TAG_T1, "T1"}, {CINT_TAG_T27, "T27"}, {CINT_TAG_T2, "T2"},  /* SPEC-05 TR-T1-6, TR-T2-5, TR-T27-4 */
 };
 /* Element types of a fault descriptor beyond k_types (CONF-11 rule 13): the wide integers of
  * rt/cint_wide.h (box 15), which no argument or result of CONF-13 X-3 has. */

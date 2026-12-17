@@ -1,0 +1,296 @@
+// The GT2 seam between cint Unit GT2 and Datum-GT (Datum-GT spec R1, 10.1 rule 1).
+//
+// Each kernel returns the exact I32 group sums of Datum's DF_GT1_XS and DF_GT2_XS
+// super-blocks, one per 32 weights: y = ls[g] * sum(w * x) over the group. Datum applies
+// the binary32 fold of its LAW L-4 and L-5 to them. The kernels are exported: Datum splits
+// its blocks at load into contiguous ls, lo and hi planes and registers lo and hi as PT5
+// rows of 256 trits (SPEC-05 5.7). Entry names, argument layouts and the registration are
+// in README.md beside this file. Each group sum is the built-in gtdot32 (SPEC-05
+// TR-GT2-2), which reads 32 trits from any slot of a PT5 row, so a group may start inside
+// a byte; this file's tests hold the kernels to a plain loop over the trits.
+//
+// A row of k weights is kb = k / 256 super-blocks. Block b of row r is w[r * kb + b, ..],
+// its eight scales ls[r, b, ..], and the activations it meets x[i, b, ..]. Packed arrays
+// have rank 1 or 2, so the blocks are one axis of w: w holds at least m * kb blocks, and a
+// shorter w faults E_BOUNDS.
+
+// DF_GT1_XS: one PT5 plane. y[i, r, b, s] is group s of block b of row r against token i.
+export kernel gt1_xs_groups[nb, m, kb, t](in PT5[nb, 256] w, in I8[m, kb, 8] ls, in I8[t, kb, 256] x,
+        out I32[t, m, kb, 8] y) over [i: t, r: m, b: kb, s: 8] {
+    y[i, r, b, s] = gtdot32(w[r * kb + b, ..], x[i, b, ..], s) * (ls[r, b, s] as I32);
+}
+
+// DF_GT2_XS: two PT5 planes, weight 3 * hi + lo in [-4, 4].
+export kernel gt2_xs_groups[nb, m, kb, t](in PT5[nb, 256] lo, in PT5[nb, 256] hi, in I8[m, kb, 8] ls,
+        in I8[t, kb, 256] x, out I32[t, m, kb, 8] y) over [i: t, r: m, b: kb, s: 8] {
+    I64 blk = r * kb + b;
+    I32 part = 3 * gtdot32(hi[blk, ..], x[i, b, ..], s) + gtdot32(lo[blk, ..], x[i, b, ..], s);
+    y[i, r, b, s] = part * (ls[r, b, s] as I32);
+}
+
+// MoE projection over a bank of e experts in DF_GT1_XS (gate and up): y[i, h, r, j] is
+// group j (g = 8 * kb of them) of row r of expert ids[i, h] against token i. Block b of
+// row r of expert ex is w[(ex * m + r) * kb + b, ..]. An id outside [0, e) faults E_BOUNDS
+// at the read of its scales, in the least work-item (i, h, r, j) that holds it.
+export kernel moe_gt1_groups[nb, e, m, kb, t, n, g](in PT5[nb, 256] w, in I8[e, m, kb, 8] ls,
+        in I32[t, n] ids, in I8[t, kb, 256] x, out I32[t, n, m, g] y) over [i: t, h: n, r: m, j: g] {
+    I64 ex = ids[i, h] as I64;
+    I64 b = j / 8;
+    I64 s = j % 8;
+    I32 scale = ls[ex, r, b, s] as I32;
+    y[i, h, r, j] = gtdot32(w[(ex * m + r) * kb + b, ..], x[i, b, ..], s) * scale;
+}
+
+// MoE projection over a bank in DF_GT2_XS (down).
+export kernel moe_gt2_groups[nb, e, m, kb, t, n, g](in PT5[nb, 256] lo, in PT5[nb, 256] hi,
+        in I8[e, m, kb, 8] ls, in I32[t, n] ids, in I8[t, kb, 256] x, out I32[t, n, m, g] y)
+        over [i: t, h: n, r: m, j: g] {
+    I64 ex = ids[i, h] as I64;
+    I64 b = j / 8;
+    I64 s = j % 8;
+    I32 scale = ls[ex, r, b, s] as I32;
+    I64 blk = (ex * m + r) * kb + b;
+    I32 part = 3 * gtdot32(hi[blk, ..], x[i, b, ..], s) + gtdot32(lo[blk, ..], x[i, b, ..], s);
+    y[i, h, r, j] = part * scale;
+}
+
+// ---------------------------------------------------------------- tests
+
+// A trit and a byte from a 32-bit hash (lowbias32) of a seed and a slot.
+U32 mix(I64 seed, I64 slot) {
+    U32 h = (seed *% 2654435761 +% slot *% 40503) as% U32;
+    h = h ^ (h >> 16);
+    h = h *% 0x7feb352d;
+    h = h ^ (h >> 15);
+    h = h *% 0x846ca68b;
+    h = h ^ (h >> 16);
+    return h;
+}
+
+T1 trit_at(I64 seed, I64 slot) {
+    I64 d = ((mix(seed, slot) % 3) as I64) - 1;
+    return d as T1;
+}
+
+I8 byte_at(I64 seed, I64 slot) {
+    return (mix(seed, slot) >> 24) as% I8;
+}
+
+// Each test calls a function, so that the packed rows are locals of a function, which the
+// reference interpreter also runs (cint_ref).
+
+void check_gt1_ones_give_32_times_the_scale() {
+    PT5[1, 256] w;
+    I8[1, 1, 8] ls;
+    I8[1, 1, 256] x;
+    I32[1, 1, 1, 8] y;
+    for q in 0..256 {
+        w[0, q] = 1;
+        x[0, 0, q] = 1;
+    }
+    for s in 0..8 { ls[0, 0, s] = (s + 1) as I8; }
+    gt1_xs_groups(w, ls, x, y);
+    for s in 0..8 { assert(y[0, 0, 0, s] == 32 * ((s + 1) as I32)); }
+}
+
+void check_gt1_extremes_reach_524288_in_magnitude() {
+    PT5[1, 256] w;
+    I8[1, 1, 8] ls;
+    I8[1, 1, 256] x;
+    I32[1, 1, 1, 8] y;
+    for q in 0..256 {
+        w[0, q] = -1;
+        x[0, 0, q] = -128;
+    }
+    for s in 0..8 { ls[0, 0, s] = -128; }
+    gt1_xs_groups(w, ls, x, y);
+    for s in 0..8 { assert(y[0, 0, 0, s] == -524288); }
+}
+
+void check_gt1_reads_one_group_across_mid_byte_edges() {
+    PT5[1, 256] w;
+    I8[1, 1, 8] ls;
+    I8[1, 1, 256] x;
+    I32[1, 1, 1, 8] y;
+    I32 want = 0;
+    for q in 96..128 { w[0, q] = 1; }
+    for q in 0..256 {
+        x[0, 0, q] = byte_at(7, q);
+        if (q >= 96 && q < 128) { want += x[0, 0, q] as I32; }
+    }
+    for s in 0..8 { ls[0, 0, s] = 3; }
+    gt1_xs_groups(w, ls, x, y);
+    for s in 0..8 {
+        I32 e = 0;
+        if (s == 3) { e = 3 * want; }
+        assert(y[0, 0, 0, s] == e);
+    }
+}
+
+void check_gt1_matches_a_plain_loop_over_the_trits() {
+    PT5[4, 256] w;
+    I8[2, 2, 8] ls;
+    I8[2, 2, 256] x;
+    I32[2, 2, 2, 8] y;
+    for blk in 0..4 {
+        for q in 0..256 { w[blk, q] = trit_at(41, blk * 256 + q); }
+        for s in 0..8 { ls[blk / 2, blk % 2, s] = byte_at(42, blk * 8 + s); }
+    }
+    for t in 0..2 {
+        for b in 0..2 {
+            for q in 0..256 { x[t, b, q] = byte_at(43, (t * 2 + b) * 256 + q); }
+        }
+    }
+    gt1_xs_groups(w, ls, x, y);
+    for t in 0..2 {
+        for r in 0..2 {
+            for b in 0..2 {
+                for s in 0..8 {
+                    I32 acc = 0;
+                    for q in 32 * s..32 * s + 32 { acc += (w[r * 2 + b, q] as I32) * (x[t, b, q] as I32); }
+                    assert(y[t, r, b, s] == acc * (ls[r, b, s] as I32));
+                }
+            }
+        }
+    }
+}
+
+void check_gt2_is_three_times_hi_plus_lo() {
+    PT5[4, 256] lo;
+    PT5[4, 256] hi;
+    I8[2, 2, 8] ls;
+    I8[2, 2, 256] x;
+    I32[2, 2, 2, 8] y;
+    I32[2, 2, 2, 8] ylo;
+    I32[2, 2, 2, 8] yhi;
+    for blk in 0..4 {
+        for q in 0..256 {
+            lo[blk, q] = trit_at(11, blk * 256 + q);
+            hi[blk, q] = trit_at(12, blk * 256 + q);
+        }
+        for s in 0..8 { ls[blk / 2, blk % 2, s] = byte_at(13, blk * 8 + s); }
+    }
+    for t in 0..2 {
+        for b in 0..2 {
+            for q in 0..256 { x[t, b, q] = byte_at(14, (t * 2 + b) * 256 + q); }
+        }
+    }
+    gt2_xs_groups(lo, hi, ls, x, y);
+    gt1_xs_groups(lo, ls, x, ylo);
+    gt1_xs_groups(hi, ls, x, yhi);
+    for t in 0..2 {
+        for r in 0..2 {
+            for b in 0..2 {
+                for s in 0..8 { assert(y[t, r, b, s] == 3 * yhi[t, r, b, s] + ylo[t, r, b, s]); }
+            }
+        }
+    }
+}
+
+void check_moe_gathers_the_expert_of_each_id() {
+    PT5[6, 256] w;
+    I8[3, 2, 1, 8] ls;
+    I32[2, 2] ids;
+    I8[2, 1, 256] x;
+    I32[2, 2, 2, 8] y;
+    for blk in 0..6 {
+        for q in 0..256 { w[blk, q] = trit_at(21, blk * 256 + q); }
+    }
+    for ex in 0..3 {
+        for r in 0..2 {
+            for s in 0..8 { ls[ex, r, 0, s] = byte_at(22, ex * 16 + r * 8 + s); }
+        }
+    }
+    for t in 0..2 {
+        for q in 0..256 { x[t, 0, q] = byte_at(23, t * 256 + q); }
+    }
+    ids[0, 0] = 2;
+    ids[0, 1] = 0;
+    ids[1, 0] = 1;
+    ids[1, 1] = 2;
+    moe_gt1_groups(w, ls, ids, x, y);
+    for t in 0..2 {
+        for h in 0..2 {
+            I64 ex = ids[t, h] as I64;
+            PT5[2, 256] wb;
+            I8[2, 1, 8] le;
+            I8[1, 1, 256] xt;
+            I32[1, 2, 1, 8] ye;
+            for r in 0..2 {
+                for q in 0..256 { wb[r, q] = w[ex * 2 + r, q]; }
+                for s in 0..8 { le[r, 0, s] = ls[ex, r, 0, s]; }
+            }
+            for q in 0..256 { xt[0, 0, q] = x[t, 0, q]; }
+            gt1_xs_groups(wb, le, xt, ye);
+            for r in 0..2 {
+                for s in 0..8 { assert(y[t, h, r, s] == ye[0, r, 0, s]); }
+            }
+        }
+    }
+}
+
+void check_moe_gt2_is_three_times_hi_plus_lo() {
+    PT5[2, 256] lo;
+    PT5[2, 256] hi;
+    I8[2, 1, 1, 8] ls;
+    I32[1, 2] ids;
+    I8[1, 1, 256] x;
+    I32[1, 2, 1, 8] y;
+    I32[1, 2, 1, 8] ylo;
+    I32[1, 2, 1, 8] yhi;
+    for blk in 0..2 {
+        for q in 0..256 {
+            lo[blk, q] = trit_at(31, blk * 256 + q);
+            hi[blk, q] = trit_at(32, blk * 256 + q);
+        }
+        for s in 0..8 { ls[blk, 0, 0, s] = byte_at(33, blk * 8 + s); }
+    }
+    for q in 0..256 { x[0, 0, q] = byte_at(34, q); }
+    ids[0, 0] = 1;
+    ids[0, 1] = 0;
+    moe_gt2_groups(lo, hi, ls, ids, x, y);
+    moe_gt1_groups(lo, ls, ids, x, ylo);
+    moe_gt1_groups(hi, ls, ids, x, yhi);
+    for h in 0..2 {
+        for s in 0..8 { assert(y[0, h, 0, s] == 3 * yhi[0, h, 0, s] + ylo[0, h, 0, s]); }
+    }
+}
+
+void check_moe_id_1_faults() {
+    PT5[2, 256] w;
+    I8[2, 1, 1, 8] ls;
+    I32[1, 1] ids;
+    I8[1, 1, 256] x;
+    I32[1, 1, 1, 8] y;
+    ids[0, 0] = -1;
+    moe_gt1_groups(w, ls, ids, x, y);
+}
+
+void check_moe_id_e_faults() {
+    PT5[2, 256] w;
+    I8[2, 1, 1, 8] ls;
+    I32[1, 1] ids;
+    I8[1, 1, 256] x;
+    I32[1, 1, 1, 8] y;
+    ids[0, 0] = 2;
+    moe_gt1_groups(w, ls, ids, x, y);
+}
+
+void check_too_few_blocks_fault() {
+    PT5[1, 256] w;
+    I8[2, 1, 8] ls;
+    I8[1, 1, 256] x;
+    I32[1, 2, 1, 8] y;
+    gt1_xs_groups(w, ls, x, y);
+}
+
+test "gt1 ones give 32 times the scale" { check_gt1_ones_give_32_times_the_scale(); }
+test "gt1 extremes reach 524288 in magnitude" { check_gt1_extremes_reach_524288_in_magnitude(); }
+test "gt1 reads one group across mid-byte edges" { check_gt1_reads_one_group_across_mid_byte_edges(); }
+test "gt1 matches a plain loop over the trits" { check_gt1_matches_a_plain_loop_over_the_trits(); }
+test "gt2 is three times hi plus lo" { check_gt2_is_three_times_hi_plus_lo(); }
+test "moe gathers the expert of each id" { check_moe_gathers_the_expert_of_each_id(); }
+test "moe gt2 is three times hi plus lo" { check_moe_gt2_is_three_times_hi_plus_lo(); }
+test "moe id -1 faults" expect_fault E_BOUNDS { check_moe_id_1_faults(); }
+test "moe id e faults" expect_fault E_BOUNDS { check_moe_id_e_faults(); }
+test "too few blocks fault" expect_fault E_BOUNDS { check_too_few_blocks_fault(); }

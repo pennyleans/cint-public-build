@@ -13,7 +13,7 @@
 
 size_t cint_rt_host_width(uint32_t tag)
 {
-    if (tag == CINT_TAG_BOOL || tag == CINT_TAG_T1) {
+    if (tag == CINT_TAG_BOOL || tag == CINT_TAG_T1 || tag == CINT_TAG_T2) {
         return 1u;
     }
     if (tag == CINT_TAG_T27) {
@@ -31,7 +31,7 @@ bool cint_rt_host_fits(uint32_t tag, uint64_t bits)
     if (tag == CINT_TAG_BOOL) {
         return bits <= 1u;
     }
-    if (tag == CINT_TAG_T1 || tag == CINT_TAG_T27) {  /* a carrier in its range (SPEC-05 TR-VAL-2) */
+    if (CINT_T_SCALAR(tag)) {  /* a carrier in its range (SPEC-05 TR-VAL-2) */
         return cint_rt_carrier_ok(tag, bits);
     }
     w = 8u << ((tag & 0x0fu) - 1u);
@@ -270,12 +270,12 @@ static bool host_result_ok(const cint_value *r, uint32_t error_count)
     return r->kind == 0u || (r->kind == CINT_VAL_SCALAR && cint_rt_host_fits(r->type.code, r->as.u64));
 }
 
-/* Whether every element the host staged in `out` view a is a value of its type: a T1 or T27
- * carrier in its range (SPEC-05 TR-T27-4, TR-VAL-2); the bytes of any other tag are values. */
+/* Whether every element the host staged in `out` view a is a value of its type: a T1, T2 or
+ * T27 carrier in its range (SPEC-05 TR-T27-4, TR-VAL-2); the bytes of any other tag are values. */
 static bool host_out_ok(const cint_arg_view *a)
 {
     size_t w = cint_rt_host_width(a->type.code);
-    if (a->type.code != CINT_TAG_T1 && a->type.code != CINT_TAG_T27) {
+    if (!CINT_T_SCALAR(a->type.code)) {
         return true;
     }
     for (int64_t j = 0; j < a->shape[0]; j++) {

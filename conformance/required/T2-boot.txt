@@ -5,12 +5,12 @@
 # One case ID per program or table, including multi-entry programs; one per anchor.
 # Columns: <case> <compiler> <category> [<limit-or-open-item>].
 # The reference comment preceding each row gives its clause/limit derivation.
-# All 1275 available IDs are accounted for. Imported library files are not case IDs.
+# All 1295 available IDs are accounted for. Imported library files are not case IDs.
 # B1 boot-scope requirements include held and the boot applicability of each listed anchor.
 # Unsupported seed limits become B1 comparison obligations under CINTC-02/LS-311.
 # Approval covers these rows and exclusions; a later change to either needs a new
 # approval. Stage acceptance still needs the fresh receipts of STAGE-01.
-# The following 784 core-only IDs (690 programs and tables, 18 saturating anchors,
+# The following 804 core-only IDs (710 programs and tables, 18 saturating anchors,
 # 76 built-in anchors) are explicitly outside this boot scope. We assign no
 # outside_subset category to B1. This is not full T2 coverage. B1 compares the 18
 # saturating anchors since task 2.14b and the 76 built-in anchors since box 07.
@@ -431,6 +431,17 @@
 # Boot scope exclusion: gpu_ternary/counter SPEC-09 BOOT-01 excludes kernels (GT-1, #1114)
 # Boot scope exclusion: gpu_ternary/dot SPEC-09 BOOT-01 excludes kernels (GT-1, #1114)
 # Boot scope exclusion: gpu_ternary/dot_fuel SPEC-09 BOOT-01 excludes kernels (GT-1, #1114)
+# Boot scope exclusion: gpu_ternary/gt2_fwht SPEC-09 BOOT-01 excludes kernels (GT2-2)
+# Boot scope exclusion: gpu_ternary/gt2_gtdot SPEC-09 BOOT-01 excludes kernels (GT2-3)
+# Boot scope exclusion: gpu_ternary/gt2_mma SPEC-09 BOOT-01 excludes kernels (GT2-2)
+# Boot scope exclusion: gpu_ternary/gt2_moe SPEC-09 BOOT-01 excludes kernels (GT2-4)
+# Boot scope exclusion: gpu_ternary/gt2_pt5x2 SPEC-09 BOOT-01 excludes kernels (GT2-1)
+# Boot scope exclusion: gpu_ternary/gt2_pt5x2_out SPEC-09 BOOT-01 excludes kernels (GT2-1)
+# Boot scope exclusion: gpu_ternary/gt2_router SPEC-09 BOOT-01 excludes kernels (GT2-4)
+# Boot scope exclusion: gpu_ternary/gt2_t2_bitwise SPEC-09 BOOT-01 excludes kernels (GT2-1)
+# Boot scope exclusion: gpu_ternary/gt2_t2_faults SPEC-09 BOOT-01 excludes kernels (GT2-1)
+# Boot scope exclusion: gpu_ternary/gt2_t2_literal SPEC-09 BOOT-01 excludes kernels (GT2-1)
+# Boot scope exclusion: gpu_ternary/gt2_t2_values SPEC-09 BOOT-01 excludes kernels (GT2-1)
 # Boot scope exclusion: gpu_ternary/gt_digit_rule4 SPEC-09 BOOT-01 excludes kernels (GT-3, #1116)
 # Boot scope exclusion: gpu_ternary/gt_digits SPEC-09 BOOT-01 excludes kernels (GT-3, #1116)
 # Boot scope exclusion: gpu_ternary/gt_dot_bounds SPEC-09 BOOT-01 excludes kernels (GT-4, #1117)
@@ -819,6 +830,15 @@
 # Boot scope exclusion: view/equal_fuel SPEC-09 BOOT-01 excludes byte strings and the LS-145 built-ins (`equal`); I/O services lane (OQ-307 A); B1 under T2
 # Boot scope exclusion: view/equal_fuel_fault SPEC-09 BOOT-01 excludes byte strings and the LS-145 built-ins (`equal`); I/O services lane (OQ-307 A); B1 under T2
 # Boot scope exclusion: view/equal_values SPEC-09 BOOT-01 excludes byte strings and the LS-145 built-ins (`equal`); I/O services lane (OQ-307 A); B1 under T2
+# Boot scope exclusion: view/fwht64 SPEC-09 BOOT-01 excludes array slices and the LS-145 built-ins (`fwht64`) (GT2-5)
+# Boot scope exclusion: view/fwht64_arguments_c2022 SPEC-09 BOOT-01 excludes the LS-145 built-ins (`fill`, `fwht64`, `fwht64_scale`) (GT2-5)
+# Boot scope exclusion: view/fwht64_blocks_c2012 SPEC-09 BOOT-01 excludes the LS-145 built-ins (`fill`, `fwht64`, `fwht64_scale`) (GT2-5)
+# Boot scope exclusion: view/fwht64_element_c2001 SPEC-09 BOOT-01 excludes the LS-145 built-ins (`fill`, `fwht64`, `fwht64_scale`) (GT2-5)
+# Boot scope exclusion: view/fwht64_lengths_c2012 SPEC-09 BOOT-01 excludes the LS-145 built-ins (`fill`, `fwht64`, `fwht64_scale`) (GT2-5)
+# Boot scope exclusion: view/fwht64_mode_c3007 SPEC-09 BOOT-01 excludes the LS-145 built-ins (`fill`, `fwht64`, `fwht64_scale`) (GT2-5)
+# Boot scope exclusion: view/fwht64_overlap_c5010 SPEC-09 BOOT-01 excludes array slices and the LS-145 built-ins (`fwht64`) (GT2-5)
+# Boot scope exclusion: view/fwht64_readonly_c2067 SPEC-09 BOOT-01 excludes the LS-145 built-ins (`fill`, `fwht64`, `fwht64_scale`) (GT2-5)
+# Boot scope exclusion: view/fwht64_shift_c2001 SPEC-09 BOOT-01 excludes the LS-145 built-ins (`fill`, `fwht64`, `fwht64_scale`) (GT2-5)
 # Boot scope exclusion: view/negative_extent_runtime SPEC-09 BOOT-01 excludes run-time local extents; held I-2 (box 09, R0)
 # Boot scope exclusion: view/nested_array_field_inner_fault SPEC-09 BOOT-01; declaration excludes module-level variables
 # Boot scope exclusion: view/nested_array_field_order SPEC-09 BOOT-01; declaration excludes module-level variables

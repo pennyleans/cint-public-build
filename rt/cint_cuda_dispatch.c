@@ -323,7 +323,11 @@ static const cint_cuda_kernel *entry_of(gpu_state *g, const char *const *ptx, co
     return &e->kernel;
 }
 
+#if defined(CINT_GPU_METAL)
+#include "cint_metal_fold.h"
+#else
 #include "cint_cuda_fold.h"
+#endif
 #include "cint_cuda_trace.h"
 #include "cint_cuda_mma.h"
 
@@ -361,8 +365,11 @@ static bool view_bytes(const cint_cuda_arg *arg, uintptr_t *lo, uintptr_t *hi)
         else high += reach;
     }
     if (arg->elem == 0u) {
-        *lo = (uintptr_t)v->base + (uintptr_t)low / arg->value;
-        *hi = (uintptr_t)v->base + (uintptr_t)high / arg->value + 1u;
+        /* 10: PT5x2, a PT5 view whose hi plane lies P = stride[3] slots on (SPEC-05 TR-P52-3). */
+        uint64_t group = arg->value == 10u ? 5u : arg->value;
+        if (arg->value == 10u) high += v->stride[3];
+        *lo = (uintptr_t)v->base + (uintptr_t)low / group;
+        *hi = (uintptr_t)v->base + (uintptr_t)high / group + 1u;
     } else {
         *lo = (uintptr_t)v->base + (uintptr_t)low * arg->elem;
         *hi = (uintptr_t)v->base + ((uintptr_t)high + 1u) * arg->elem;
@@ -614,7 +621,8 @@ bool cint_cuda_dispatch_plan(cint_ctx *ctx, cint_site site, const char *const *m
     memset(run, 0, sizeof *run);
     if (nargs > CINT_CUDA_MAX_PARAMS || (nargs != 0u && args == NULL)) return resource(ctx, site);
     for (j = 0u; j < nargs; j++)
-        if (args[j].view != NULL && args[j].elem == 0u && args[j].value != 4u && args[j].value != 5u)
+        if (args[j].view != NULL && args[j].elem == 0u && args[j].value != 4u && args[j].value != 5u &&
+            args[j].value != 10u)
             return resource(ctx, site);
     if (n < 0 || reductions < 0 || reductions > (int64_t)MAX_REDUCTIONS ||
         extra > CINT_CUDA_MAX_PARAMS || nargs > CINT_CUDA_MAX_PARAMS - extra ||

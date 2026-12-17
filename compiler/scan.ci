@@ -212,6 +212,10 @@ export const I32 IDC_AT = 24;
 export const I32 IDC_U128 = 25;
 export const I32 IDC_U256 = 26;
 export const I32 IDC_U512 = 27;
+// The 2-trit scalar of unit GT2 (SPEC-05 3.2a).
+export const I32 IDC_T2 = 28;
+// Unit GT2's two-plane packed type (SPEC-05 5.2a).
+export const I32 IDC_PT5X2 = 29;
 export const I32 IDC_RESERVED_BIT = 256;
 
 // Keeps contextual token classes for parsing; elsewhere these names are ordinary.
@@ -852,8 +856,10 @@ export I32 ident_class[n](in U8[n] src, I64 s, I64 blen) {
     else if (spells(src, s, blen, "Str")) { cls = IDC_STR; }
     else if (spells(src, s, blen, "T1")) { cls = IDC_T1; }
     else if (spells(src, s, blen, "T27")) { cls = IDC_T27; }
+    else if (spells(src, s, blen, "T2")) { cls = IDC_T2; }
     else if (spells(src, s, blen, "PT5")) { cls = IDC_PT5; }
     else if (spells(src, s, blen, "PT4")) { cls = IDC_PT4; }
+    else if (spells(src, s, blen, "PT5x2")) { cls = IDC_PT5X2; }
     else if (spells(src, s, blen, "Arena")) { cls = IDC_ARENA; }
     else if (spells(src, s, blen, "Pool")) { cls = IDC_POOL; }
     else if (spells(src, s, blen, "Handle")) { cls = IDC_HANDLE; }

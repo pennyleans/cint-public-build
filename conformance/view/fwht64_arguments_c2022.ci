@@ -1,0 +1,13 @@
+// case: view/fwht64_arguments_c2022
+// clause: SPEC-05 TR-GT2-5 (fwht64_scale takes three or four arguments)
+// subset: cint-core-1 (built-in fwht64 and fwht64_scale)
+// entry: run; args: none
+// spec outcome: compile error C2022 at 11:5, the call
+
+export I64 run() {
+    I32[64] a;
+    I32[64] b;
+    fill(b, 1);
+    fwht64_scale(a, b);
+    return a[0] as I64;
+}

@@ -170,6 +170,11 @@ CASES = [
      value_text(1, "T27 -3812798742493", head=BASIC7)),
     ("t27_max_v7", "basic", ["--entry", "id_t27", "--args", "T27", "3812798742493", "--format", "7"],
      value_text(1, "T27 3812798742493", head=BASIC7)),
+    # T2 in format 7 (CONF-11 rule 16; SPEC-05 TR-T2-5): -4 and 4 are carriers.
+    ("t2_min_v7", "basic", ["--entry", "id_t2", "--args", "T2", "-4", "--format", "7"],
+     value_text(1, "T2 -4", head=BASIC7)),
+    ("t2_max_v7", "basic", ["--entry", "id_t2", "--args", "T2", "4", "--format", "7"],
+     value_text(1, "T2 4", head=BASIC7)),
     ("names", "basic", ["--entry", "f", "--case", "control/named-case", "--clause", "SPEC-09 CONF-11",
                         "--source", "anchor"],
      value_text(1, "I64 42", head="case control/named-case\nclause SPEC-09 CONF-11\nsource anchor\n")),
@@ -240,6 +245,9 @@ REFUSALS = [
     # TR27-10 (SPEC-05 12.2, TR-VAL-2): a T27 carrier outside -M..M is refused before the call.
     ("t27_above_m", "basic", ["--entry", "id_t27", "--args", "T27", "3812798742494"]),
     ("t27_below_m", "basic", ["--entry", "id_t27", "--args", "T27", "-3812798742494"]),
+    # TR-T2-5 (TR-VAL-2): a T2 carrier outside -4..4 is refused before the call.
+    ("t2_above", "basic", ["--entry", "id_t2", "--args", "T2", "5"]),
+    ("t2_below", "basic", ["--entry", "id_t2", "--args", "T2", "-5"]),
 ]
 
 # (name, module or None for a missing file, arguments, exit status): nothing on stdout.
@@ -264,6 +272,7 @@ ERRORS = [
     ("result_outside_type", "basic", ["--entry", "bad_ret"], 4),
     ("t27_result_outside", "basic", ["--entry", "bad_t27", "--format", "7"], 4),
     ("t27_below_format_7", "basic", ["--entry", "id_t27", "--args", "T27", "1", "--format", "5"], 4),
+    ("t2_below_format_7", "basic", ["--entry", "id_t2", "--args", "T2", "1", "--format", "5"], 4),
     # A kernel fault is written in format 4 only, as cint_ref writes it (CONF-11 rule 13).
     ("kernel_fault_v1", "kernel", ["--entry", "hot", "--args", "I64", "2"], 4),
     ("kernel_fault_v2", "kernel", ["--entry", "hot", "--args", "I64", "2", "--format", "2"], 4),

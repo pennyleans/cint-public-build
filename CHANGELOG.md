@@ -2,6 +2,33 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), with one section added: **Compiler coverage**, the conformance counts for the release and the cases that moved from unsupported to compared. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, a minor version may break anything.
 
+## [0.3.3] - 2026-12-17
+
+cint 0.3.3 is an experimental pre-release. Version 0.2.20 stays marked as Latest. The published specifications still describe 0.3.0. The [GPU ternary conformance suite](conformance/gpu_ternary/) and [GT2 seam and spectral examples](examples/gt2/README.md) cover the experimental semantics in this build.
+
+### Added
+
+- Two-trit scalar `T2` (`[-4, 4]`, checked, wrapping, and saturating arithmetic and integer conversions) and packed 9-level view `PT5x2` (low `PT5` plane and high `PT5` plane at 3.20 bits per element, `tdot` evaluated as `3 * hi + lo`) across `cpu-c17`, `cpu-sir-interp`, `gpu-cuda`, and `gpu-metal`.
+- Group-scaled ternary built-ins `gtdot(R, w, ls, x)` (exact group-of-32 scaled ternary dot) and `gtdot32(w, x, j)` (single unscaled `I32` group sum starting from any trit slot, including mid-byte boundaries).
+- Rank-3 `[E, M, K]` expert banks for `PT4`, `PT5`, and `PT5x2` with single-kernel routed gather-projection reading routes on device and reporting `E_BOUNDS` canonically at the least work-item for any out-of-range route ID.
+- Exact integer 64-point Walsh-Hadamard built-ins `fwht64` and `fwht64_scale` on the host and inside GPU kernels (`.local` butterfly passes in PTX and `cm_fwht` in MSL), illustrated by `examples/gt2/spectral.ci`.
+- `gpu-cuda` `sm_80` 128-by-128 CTA `mma.sync` Tensor Core tiles for `PT5` and `PT5x2` (`rt/cint_cuda_mma.h`, staging the 243-entry base-3 digit table in `.shared` memory), and `sm_61` `dp4a.s32.s32` lowering for group-scaled ternary dots.
+- Apple Metal executor `gpu-metal` (`compiler/back_metal.ci` lowering SIR to MSL 3.1, `rt/cint_metal.c`, and `rt/cint_metal_bridge.m` with shared-memory `newBufferWithBytesNoCopy` and a 64-bit device fault word on Apple9 GPUs and later).
+- C host registration (`rt/cint_packed.c`) for caller-owned `PT4` and `PT5` rows and `export` kernels taking packed `in` parameters (`examples/gt2/seam.ci`).
+
+### Changed
+
+- `cint --version` reports 0.3.3.
+
+### Current limits
+
+- `PT5` and `PT5x2` Tensor Core tile throughput has not been benchmarked yet; specialized multi-expert fused GEMV, ragged prefill tiles, and Metal `simd_sum`, threadgroup digit-table, and tiled-GEMM speed paths are not included in 0.3.3.
+- `PT5x2` host registration, packed kernel `out` parameters, and Python host borrowing of `export` kernels with packed parameters are outside 0.3.3.
+
+### Compiler coverage
+
+Conformance receipts match across `cpu-c17` (plain and ASan/UBSan), `cpu-sir-interp`, `gpu-cuda` (`sm_52`, `sm_61`, `sm_80`, and physical NVIDIA GeForce RTX 4090 `cc 8.9` across 93 programs and 18 launch schedules under `compute-sanitizer` memcheck, racecheck, synccheck, initcheck, and leak-check with zero errors and zero leaked bytes), and `gpu-metal` on Apple M4 (Apple9) across all six launch schedules.
+
 ## [0.3.2] - 2026-12-16
 
 cint 0.3.2 is an experimental pre-release. Version 0.2.20 stays marked as Latest. The published specifications still describe 0.3.0. The [GPU ternary conformance suite](conformance/gpu_ternary/) and [packed row tests](conformance/ternary/packed/README.md) cover the experimental semantics in this build.

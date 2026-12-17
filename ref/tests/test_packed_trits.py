@@ -122,8 +122,18 @@ class PackedExpressions(unittest.TestCase):
             r = evaluate(f"PT{g}[7] w; I64 p = 7; return w[p] as I32;")
             self.assertEqual((r.record.code, r.record.operation), ("E_BOUNDS", f"index.checked.pt{g}"))
 
+    def test_banks_of_rank_three(self):
+        # SPEC-05 TR-GT2-8: each row of a bank starts on a byte boundary; a bad index faults.
+        for g in (4, 5):
+            r = evaluate(f"PT{g}[2, 3, 7] w; w[1, 2, 6] = -1; w[0, 0, 0] = 1; "
+                         f"return (w[1, 2, 6] as I32) * 10 + (w[1, 2, 5] as I32) + (w[0, 0, 0] as I32);")
+            self.assertEqual(r.value, Value("I32", -9), r)
+            r = evaluate(f"PT{g}[2, 3, 7] w; I64 e = 2; return w[e, 0, 0] as I32;")
+            self.assertEqual((r.record.code, r.record.operation), ("E_BOUNDS", f"index.checked.pt{g}"))
+            self.assertEqual(r.record.operands, (Value("I64", 0), Value("I64", 2)))
+
     def test_unsupported_forms_are_refused(self):
-        for body in ("PT4[2, 2, 2] w; return 0;", "PT4[4] w; return len(w[1..]) as I32;",
+        for body in ("PT4[2, 2, 2, 2] w; return 0;", "PT4[4] w; return len(w[1..]) as I32;",
                      "PT5[5] w; return len(w[.. by 2]) as I32;", "PT4[4] w; fill(w, 1); return 0;",
                      "PT4[4] w; I16[4] x; return tdot(I32, w, x);",
                      "PT4[4] w; I8[4] x; return tdot(I16, w, x) as I32;"):

@@ -83,6 +83,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 TESTS = ROOT / "compiler" / "tests"
 GOLDEN = TESTS / "golden"
 CONF = ROOT / "conformance"
+GT2 = ROOT / "examples" / "gt2"   # the GT2 seam that Datum-GT calls (examples/gt2/README.md)
 REF = ROOT / "ref"
 REQUIRES = ["compiler/main.ci", "compiler/check.ci", "compiler/resolve.ci", "compiler/lowering.ci",
             "compiler/verify.ci", "compiler/back_c.ci", "compiler/tests/golden_host.c", "compiler/tests/golden/add.ci",
@@ -134,6 +135,8 @@ PROGRAMS = [
     ("fill_reshape", TESTS, "fill_reshape.ci", None),
     ("wide_unsigned", TESTS, "wide_unsigned.ci", None),
     ("externs", GOLDEN, "externs.ci", ("externs.c", "externs.sir", "externs.program.c")),
+    ("packed_rows", TESTS, "packed_rows.ci", None),
+    ("gt2_seam", GT2, "seam.ci", None),
 ]
 
 # The CONF-11 format of a program's calls or script, when not 1: a fault raised by a kernel
@@ -151,7 +154,7 @@ DEPENDENCIES = {"public_records": ["record_lib.ci", "record_mid.ci"],
                 "shaped_fields": ["shaped_field_lib.ci"],
                 "wide_transitive": ["wide_transitive_lib.ci", "wide_transitive_mid.ci"]}
 PUBLIC_HOSTS = ("public_views", "public_records", "nested_public", "record_arrays", "zero_fields", "zero_records",
-                "shaped_fields", "externs")
+                "shaped_fields", "externs", "packed_rows", "gt2_seam")
 
 # Compile errors that check.ci reports through main.compile: a frozen case under
 # conformance/, and the detail[0..1] it must carry (None when not compared).

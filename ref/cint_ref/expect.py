@@ -121,7 +121,7 @@ def _check_format(e: Expect):
             raise ValueError("`%s %s`: a value of this type is written in format 5 or later (CONF-11 rule 14)" % late)
         late = _format7_line(e.lines)
         if late:
-            raise ValueError("`%s %s`: a T1 or T27 value is written in format 7 (CONF-11 rule 16)" % late)
+            raise ValueError("`%s %s`: a T1, T2 or T27 value is written in format 7 (CONF-11 rule 16)" % late)
         if e.get("outcome") == "error":
             raise ValueError("an error outcome appears only in a file of format 3 or later (CONF-11 rule 12)")
         return
@@ -138,7 +138,7 @@ def _check_format(e: Expect):
     if e.format < 7:
         late = _format7_line(e.lines)
         if late:
-            raise ValueError("`%s %s`: a T1 or T27 value is written in format 7 (CONF-11 rule 16)" % late)
+            raise ValueError("`%s %s`: a T1, T2 or T27 value is written in format 7 (CONF-11 rule 16)" % late)
     if e.get("outcome") == "fault":
         depth = e.get("fault.stack-depth")
         if e.get("fault.source-map") != "self" or depth is None or not depth.isdigit() \
@@ -189,11 +189,11 @@ def _format5_line(lines):
 
 
 # CONF-11 rule 16 (unit TS): the ternary value types of format 7.
-_FORMAT7_TYPE = re.compile(r"(?:^|\s)T(?:1|27)\s")
+_FORMAT7_TYPE = re.compile(r"(?:^|\s)T(?:1|2|27)\s")
 
 
 def _format7_line(lines):
-    """The first (key, value) that holds a T1 or T27 value, or None."""
+    """The first (key, value) that holds a T1, T2 or T27 value, or None."""
     for k, v in lines:
         if (k in ("return", "state.global") or k.startswith(("fault.", "diagnostic.fault."))) \
                 and _FORMAT7_TYPE.search(v):
@@ -243,8 +243,8 @@ def from_outcome(o, case: str, clause: str | None = None, source: str | None = N
                          "CONF-11 rule 14), not %d" % (late + (fmt,)))
     late = _format7_line(e.lines) if fmt < 7 else None
     if late:
-        # CONF-11 rule 16 (unit TS): T1 and T27 values are written in format 7.
-        raise ValueError("`%s %s`: T1 and T27 values are written in .expect format 7 (SPEC-09 CONF-11 rule 16), "
+        # CONF-11 rule 16 (units TS and GT2): T1, T2 and T27 values are written in format 7.
+        raise ValueError("`%s %s`: T1, T2 and T27 values are written in .expect format 7 (SPEC-09 CONF-11 rule 16), "
                          "not %d" % (late + (fmt,)))
     return e
 

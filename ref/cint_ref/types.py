@@ -51,7 +51,7 @@ class IntType:
 
 @dataclass(frozen=True)
 class TernaryType:
-    """`T1` or `T27` (SPEC-05 3.1, 3.2): the integers [-R(n), R(n)] of `n` balanced trits.
+    """`T1`, `T27` or `T2` (SPEC-05 3.1, 3.2, 3.2a): the integers [-R(n), R(n)] of `n` balanced trits.
 
     Its interface is IntType's: `min`, `max`, `contains`, `wrap` and `sat` act on values,
     so the operator families and conversions of SPEC-01 section 4 apply unchanged with
@@ -99,8 +99,10 @@ _ALL += [IntType("U%d" % w, False, w) for w in (8, 16, 32, 64)]
 _ALL += [IntType("U%d" % w, False, w) for w in (128, 256, 512)]
 # SPEC-05 3.1 and 3.2 (unit TS, rulings OQ-471 to OQ-475): the ternary scalars.
 _ALL += [TernaryType("T1", 1, 8), TernaryType("T27", 27, 64)]
+# SPEC-05 3.2a (unit GT2): the 2-trit scalar of the DF_GT2_XS weights, an I8 carrier.
+_ALL += [TernaryType("T2", 2, 8)]
 INT_TYPES = {t.name: t for t in _ALL}
-TERNARY_NAMES = ("T1", "T27")
+TERNARY_NAMES = ("T1", "T27", "T2")
 
 # Types of the scalar surface that conformance programs use (I8..I64, U8..U64).
 SCALAR_INT_NAMES = ("I8", "I16", "I32", "I64", "U8", "U16", "U32", "U64")
@@ -123,7 +125,7 @@ def is_int_type(name) -> bool:
 
 
 def is_ternary(name) -> bool:
-    """`T1` or `T27` (SPEC-05 section 3)."""
+    """`T1`, `T27` or `T2` (SPEC-05 section 3)."""
     return isinstance(name, str) and name in TERNARY_NAMES
 
 

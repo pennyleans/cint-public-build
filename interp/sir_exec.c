@@ -211,7 +211,7 @@ static const char *const SLICE[SC_COUNT] = {"", "slice.checked.bool", "slice.che
 static unsigned width(int sc)
 {
     static const unsigned w[SC_COUNT] = {0, 1, 8, 16, 32, 64, 8, 16, 32, 64, 128, 256, 512, 1024, 128, 256, 512};
-    return sc_is_q(sc) ? sc_qwidth(sc) : sc_is_t(sc) ? (sc == SC_T1 ? 8u : 64u) : w[sc];   /* a ternary carrier's */
+    return sc_is_q(sc) ? sc_qwidth(sc) : sc_is_t(sc) ? (sc == SC_T27 ? 64u : 8u) : w[sc];   /* a ternary carrier's */
 }
 
 /* The storage integer of a fixed-point scalar (box 15), I8 to I64, or I128 (OQ-292); another
@@ -226,16 +226,16 @@ static int storage(int sc)
  * bits (rt/cint_fixed.h), as compiled C passes them (back_c.ci, tag_name). */
 static uint32_t tag_of(int sc)
 {
-    if (sc_is_pt(sc)) return sc == SC_PT4 ? CINT_TAG_PT4 : CINT_TAG_PT5;
-    return sc_is_q(sc) ? CINT_QT(TAGS[storage(sc)], sc_qfrac(sc)) : sc_is_t(sc) ? (sc == SC_T1 ? CINT_TAG_T1 : CINT_TAG_T27)
-                                                                   : TAGS[sc];
+    if (sc_is_pt(sc)) return sc == SC_PT4 ? CINT_TAG_PT4 : sc == SC_PT5 ? CINT_TAG_PT5 : CINT_TAG_PT5X2;
+    if (sc_is_t(sc)) return sc == SC_T1 ? CINT_TAG_T1 : sc == SC_T2 ? CINT_TAG_T2 : CINT_TAG_T27;
+    return sc_is_q(sc) ? CINT_QT(TAGS[storage(sc)], sc_qfrac(sc)) : TAGS[sc];
 }
 
 /* The tag a print statement passes for scalar sc: a ternary value prints as its carrier, as compiled
  * C prints it (back_c.ci; SPEC-05 TR-FMT-1). */
 static uint32_t print_tag(int sc)
 {
-    return sc_is_t(sc) ? (sc == SC_T1 ? CINT_TAG_I8 : CINT_TAG_I64) : tag_of(sc);
+    return sc_is_t(sc) ? (sc == SC_T27 ? CINT_TAG_I64 : CINT_TAG_I8) : tag_of(sc);
 }
 
 /* The operation `<pre>.<t>` (index.checked, slice.checked) of element scalar sc, a fixed-point one's
@@ -243,11 +243,11 @@ static uint32_t print_tag(int sc)
 static const char *check_name(char *buf, const char *const *pre, int sc)
 {
     if (sc_is_pt(sc)) {
-        snprintf(buf, 32, "%.14spt%u", pre[SC_BOOL], sc_group(sc));
+        snprintf(buf, 32, "%.14spt%u%s", pre[SC_BOOL], sc_group(sc), sc == SC_PT5X2 ? "x2" : "");
         return buf;
     }
-    if (sc_is_t(sc)) {   /* T1 and T27 (unit TS) */
-        snprintf(buf, 32, "%.14s%s", pre[SC_BOOL], sc == SC_T1 ? "t1" : "t27");
+    if (sc_is_t(sc)) {   /* T1 and T27 (unit TS), T2 (unit GT2) */
+        snprintf(buf, 32, "%.14s%s", pre[SC_BOOL], sc == SC_T1 ? "t1" : sc == SC_T2 ? "t2" : "t27");
         return buf;
     }
     if (!sc_is_q(sc)) return pre[sc];
@@ -372,6 +372,7 @@ EX_TYPES(EX_ARITH, 0)
             EX_TYPES_IN(EX_FROM, D)                                                             \
             EX_FROM(D, SC_T1, t1, int8_t, S)                                                    \
             EX_FROM(D, SC_T27, t27, int64_t, S)                                                 \
+            EX_FROM(D, SC_T2, t2, int8_t, S)                                                    \
         default:                                                                               \
             r = (CD)(v != 0u ? 1 : 0); /* from Bool, as compiled C writes it */                \
         }                                                                                      \
@@ -463,7 +464,7 @@ static int arith(cint_ctx *ctx, cint_site s, const si_node *n, const uint64_t *v
 {
     int sc = n->op == OP_BUILTIN ? n->t2 : n->t1;
     /* muldiv uses the result's carrier but passes the actual tag as aux. */
-    if (sc_is_t(sc)) sc = sc == SC_T1 ? SC_I8 : SC_I64;
+    if (sc_is_t(sc)) sc = sc == SC_T27 ? SC_I64 : SC_I8;
     switch (sc) {
     case SC_I8: return arith_i8(ctx, s, n, v, k, out);
     case SC_I16: return arith_i16(ctx, s, n, v, k, out);
@@ -499,10 +500,10 @@ static int conv(cint_ctx *ctx, cint_site s, const si_node *n, uint64_t v, uint64
 static uint64_t result_form(cint_ctx *ctx, cint_site s, const si_node *n, const uint64_t *v, cint_count k,
                             uint64_t *out)
 {
-    if (n->op == OP_AS && sc_is_t(n->t2)) {   /* into T1 or T27: their range, as compiled C tests it */
+    if (n->op == OP_AS && sc_is_t(n->t2)) {   /* into T1, T2 or T27: their range, as compiled C tests it */
         (void)conv(ctx, s, n, v[0], out);
         return cint_t_within(is_signed(n->t1) ? CINT_T_MAG_S(cint_rt_sext(v[0], 64u)) : v[0],
-                             n->t2 == SC_T1 ? 1u : (uint64_t)CINT_T27_MAX) ? 0u : CINT_ARITH_NARROW;
+                             CINT_T_RANGE(tag_of(n->t2))) ? 0u : CINT_ARITH_NARROW;
     }
     if (n->op == OP_AS) {
         (void)conv(ctx, s, n, v[0], out);
@@ -565,9 +566,10 @@ static int compare(const si_node *n, uint64_t a, uint64_t b)
     }
 EX_TARITH(t1, int8_t)
 EX_TARITH(t27, int64_t)
+EX_TARITH(t2, int8_t)
 
-/* as.checked, as.wrap and as.sat into T1 or T27, from I8 to U64 or the other ternary type. */
-#define EX_TCONV(D, CD, OTHER, OSC, OCT)                                                       \
+/* as.checked, as.wrap and as.sat into T1, T27 or T2, from I8 to U64 or another ternary type. */
+#define EX_TCONV(D, CD, OTHER, OSC, OCT, OTHER2, OSC2, OCT2)                                   \
     static int tconv_##D(cint_ctx *ctx, cint_site s, int from, int wrap, uint64_t v, uint64_t *out) \
     {                                                                                          \
         CD r = 0;                                                                              \
@@ -575,17 +577,20 @@ EX_TARITH(t27, int64_t)
         switch (from) {                                                                        \
             EX_TYPES_IN(EX_FROM, D)                                                             \
             EX_FROM(D, OSC, OTHER, OCT, S)                                                      \
+            EX_FROM(D, OSC2, OTHER2, OCT2, S)                                                   \
         default: return -1;                                                                    \
         }                                                                                      \
         *out = EX_OUT_S(r);                                                                    \
         return ok;                                                                             \
     }
-EX_TCONV(t1, int8_t, t27, SC_T27, int64_t)
-EX_TCONV(t27, int64_t, t1, SC_T1, int8_t)
+EX_TCONV(t1, int8_t, t27, SC_T27, int64_t, t2, SC_T2, int8_t)
+EX_TCONV(t27, int64_t, t1, SC_T1, int8_t, t2, SC_T2, int8_t)
+EX_TCONV(t2, int8_t, t1, SC_T1, int8_t, t27, SC_T27, int64_t)
 
 static int tconv(cint_ctx *ctx, cint_site s, const si_node *n, uint64_t v, uint64_t *out)
 {
     int wrap = n->form == FM_RESULT ? FM_WRAP : n->form;   /* as.result wraps */
+    if (n->t2 == SC_T2) return tconv_t2(ctx, s, n->t1, wrap, v, out);
     return n->t2 == SC_T1 ? tconv_t1(ctx, s, n->t1, wrap, v, out) : tconv_t27(ctx, s, n->t1, wrap, v, out);
 }
 
@@ -618,6 +623,7 @@ EX_TDIGIT(u16, uint16_t, U, EX_NOREM)
 EX_TDIGIT(u32, uint32_t, U, EX_NOREM)
 EX_TDIGIT(u64, uint64_t, U, EX_NOREM)
 EX_TDIGIT(t27, int64_t, S, EX_REM)
+EX_TDIGIT(t2, int8_t, S, EX_REM)
 
 static int tdigit(cint_ctx *ctx, cint_site s, const si_node *n, uint64_t a, cint_count k, uint64_t *out)
 {
@@ -631,6 +637,7 @@ static int tdigit(cint_ctx *ctx, cint_site s, const si_node *n, uint64_t a, cint
     case SC_U32: return tdigit_u32(ctx, s, n->sub, a, k, out);
     case SC_U64: return tdigit_u64(ctx, s, n->sub, a, k, out);
     case SC_T27: return tdigit_t27(ctx, s, n->sub, a, k, out);
+    case SC_T2: return tdigit_t2(ctx, s, n->sub, a, k, out);
     default: return -1;
     }
 }
@@ -1257,7 +1264,8 @@ static int call(cint_sir_image *x, cint_ctx *ctx, ex_frame *fr, const si_node *n
             ex_ref *a = &cfr->par[p];
             *a = place(x, fr, o++);
             for (int64_t k = cp->ty.rank > 1u ? 4 : 1; cp->ty.kind == TK_VIEW && k < 4; k++) {
-                a->shape[k] = a->stride[k] = 0;   /* a view of rank 1: its base, origin, extent and stride */
+                a->shape[k] = 0;   /* a view of rank 1: its base, origin, extent and stride; a PT5x2 row its P */
+                a->stride[k] = k == 3 && cp->ty.scalar == SC_PT5X2 ? a->stride[k] : 0;
                 a->rank = 1;
             }
         }
@@ -1397,7 +1405,7 @@ static int view_op(cint_sir_image *x, cint_ctx *ctx, ex_frame *fr, const si_node
                            &a->stride[d]);
         if (st && sc_is_pt(n->t1)) {
             cint_vdesc packed = vdesc(a, 1u);
-            st = cint_pt_view(ctx, s, sc_group(n->t1), &packed);
+            st = n->t1 == SC_PT5X2 ? cint_pt52_view(ctx, s, &packed) : cint_pt_view(ctx, s, sc_group(n->t1), &packed);
         }
         break;
     }
@@ -1457,6 +1465,18 @@ static int view_op(cint_sir_image *x, cint_ctx *ctx, ex_frame *fr, const si_node
         st = cint_rt_copy_view(ctx, s, &dv, &sv, (size_t)n->value * sizeof(uint64_t));
         break;
     }
+    case OP_FWHT: {   /* fwht64 and fwht64_scale (SPEC-05 TR-GT2-4, TR-GT2-5): each element a sign-extended cell */
+        cint_vdesc ov = vdesc(a, 1u), iv;
+        b = place(x, fr, o + 1);
+        iv = vdesc(&b, 1u);
+        v[0] = n->mode != 0u ? vget(fr, o + 2) : 0u;
+        view_step(x, fr, n, s, v, n->mode != 0u ? 1u : 0u, NULL);
+        if (!inside(a) || !inside(&b))
+            return cint_index_check(ctx, s, ICHECK[0], a->origin, a->span);
+        st = cint_fwht64(ctx, s, n->t1 == SC_I32 ? CINT_TAG_I32 : CINT_TAG_I64, sizeof(uint64_t), &ov, &iv,
+                         cint_rt_sext(v[0], 64u), n->mode);
+        break;
+    }
     case OP_VRESHAPE: {   /* the place's base and origin, row-major with the extents (box 15) */
         int64_t e = 1;
         b = place(x, fr, o + 1);
@@ -1471,6 +1491,37 @@ static int view_op(cint_sir_image *x, cint_ctx *ctx, ex_frame *fr, const si_node
         break;
     }
     case OP_REDUCE: {
+        if (n->sub == REDUCE_GTDOT || n->sub == REDUCE_GTDOT32) {
+            /* gtdot and gtdot32 (SPEC-05 TR-GT2-1, TR-GT2-2): packed trit offsets in wv, the low I8
+             * byte of each cell in the others; gtdot32's group index is its third operand */
+            ex_ref c;
+            cint_vdesc wv = vdesc(a, 1u), lv, xv;
+            b = place(x, fr, o + 1);
+            c = n->sub == REDUCE_GTDOT ? place(x, fr, o + 2) : b;
+            if (!inside(a) || !inside(&b) || !inside(&c))
+                return cint_index_check(ctx, s, ICHECK[0], a->origin, a->span);
+            lv = vdesc(&b, sizeof(uint64_t));
+            xv = vdesc(&c, sizeof(uint64_t));
+            if (n->sub == REDUCE_GTDOT32) {
+                int32_t total = 0;
+                st = n->t1 == SC_PT5X2 ? cint_gtdot32_52(ctx, s, &wv, &xv, (int64_t)vget(fr, o + 2), &total)
+                                       : cint_gtdot32(ctx, s, sc_group(n->t1), &wv, &xv, (int64_t)vget(fr, o + 2), &total);
+                r = EX_OUT_S(total);
+            } else if (n->t2 == SC_I64) {
+                int64_t total = 0;
+                st = n->t1 == SC_PT5X2 ? cint_gtdot52_i64(ctx, s, &wv, &lv, &xv, &total)
+                                       : cint_gtdot_i64(ctx, s, sc_group(n->t1), &wv, &lv, &xv, &total);
+                r = EX_OUT_S(total);
+            } else {
+                int32_t total = 0;
+                st = n->t1 == SC_PT5X2 ? cint_gtdot52_i32(ctx, s, &wv, &lv, &xv, &total)
+                                       : cint_gtdot_i32(ctx, s, sc_group(n->t1), &wv, &lv, &xv, &total);
+                r = EX_OUT_S(total);
+            }
+            view_step(x, fr, n, s, v, 0, st ? &r : NULL);
+            fr->t[n->dst] = r;
+            break;
+        }
         /* each element is the low bytes of its cell (IM-146), so offsets count in cells; a wide one
          * is its limbs, so they count in elements (box 15) */
         int eq = n->sub == REDUCE_EQUAL, packed = n->sub == REDUCE_TDOT;
@@ -1484,11 +1535,13 @@ static int view_op(cint_sir_image *x, cint_ctx *ctx, ex_frame *fr, const si_node
             return cint_index_check(ctx, s, ICHECK[0], a->origin, a->span);
         if (packed && n->t2 == SC_I64) {
             int64_t total = 0;
-            st = cint_tdot_i64(ctx, s, sc_group(n->t1), &xv, &yv, &total);
+            st = n->t1 == SC_PT5X2 ? cint_tdot52_i64(ctx, s, &xv, &yv, &total)
+                                   : cint_tdot_i64(ctx, s, sc_group(n->t1), &xv, &yv, &total);
             r = EX_OUT_S(total);
         } else if (packed) {   /* tdot: packed trit offsets in xv, the low I8 byte of each cell in yv */
             int32_t total = 0;
-            st = cint_tdot_i32(ctx, s, sc_group(n->t1), &xv, &yv, &total);
+            st = n->t1 == SC_PT5X2 ? cint_tdot52_i32(ctx, s, &xv, &yv, &total)
+                                   : cint_tdot_i32(ctx, s, sc_group(n->t1), &xv, &yv, &total);
             r = EX_OUT_S(total);
         } else if (eq) {   /* equal (ruling OQ-307 A): a Bool */
             bool same = false;
@@ -1545,10 +1598,11 @@ static int view_op(cint_sir_image *x, cint_ctx *ctx, ex_frame *fr, const si_node
         }
         if (sc_is_pt(n->t1)) {
             cint_vdesc row = vdesc(a, 1u);
-            if (!cint_rt_pt_alloc(ctx, s, &row, e, sc_group(n->t1), true)) return 0;
-            a->stride[0] = row.stride[0];
+            if (n->t1 == SC_PT5X2 ? !cint_rt_pt52_alloc(ctx, s, &row, e)
+                                  : !cint_rt_pt_alloc(ctx, s, &row, e, sc_group(n->t1), true)) return 0;
+            for (int k = 0; k < 4; k++) a->stride[k] = row.stride[k];
             a->origin = 0;
-            if (row.rank == 2) e = row.shape[0] * row.stride[0];
+            if (row.rank >= 2) e = row.shape[0] * row.stride[0];
             p = row.base;
         } else {
             st = cint_rt_scratch(ctx, s, e, (size_t)n->value * sizeof(uint64_t), &p);
@@ -1834,7 +1888,7 @@ static int kernel_op(cint_sir_image *x, cint_ctx *ctx, ex_frame *fr, const si_no
             d->stride[k] = g.stride[k];
             d->span *= k < g.rank ? g.shape[k] : 1;   /* the elements cint_rt_scratch counted */
         }
-        if (sc_is_pt(elem) && g.rank == 2) d->span = g.shape[0] * g.stride[0];
+        if (sc_is_pt(elem) && g.rank >= 2) d->span = g.shape[0] * g.stride[0];
         break;
     }
     case OP_KACC:
@@ -2209,7 +2263,8 @@ static int tnode(cint_sir_image *x, cint_ctx *ctx, ex_frame *fr, const si_node *
     } else if (bi) {
         st = tdigit(ctx, s, n, v[0], kc, &r);
     } else {
-        st = n->t1 == SC_T1 ? tarith_t1(ctx, s, n, v, &r) : tarith_t27(ctx, s, n, v, &r);
+        st = n->t1 == SC_T1 ? tarith_t1(ctx, s, n, v, &r) : n->t1 == SC_T2 ? tarith_t2(ctx, s, n, v, &r)
+                                                                          : tarith_t27(ctx, s, n, v, &r);
     }
     if (!n->wide) fr->t[n->dst] = r;
     if (x->trace != NULL) {
@@ -2430,7 +2485,10 @@ static int run_body(cint_sir_image *x, cint_ctx *ctx, ex_frame *fr, uint64_t *re
             if (sc_is_pt(n->t2)) {
                 unsigned group = sc_group(n->t2);
                 if (n->op == OP_ILOAD) {
-                    fr->t[n->dst] = EX_OUT_S(cint_pt_get(a.base, group, k));
+                    fr->t[n->dst] = EX_OUT_S(n->t2 == SC_PT5X2 ? cint_pt52_get(a.base, a.stride[3], k)
+                                                               : cint_pt_get(a.base, group, k));
+                } else if (n->t2 == SC_PT5X2) {
+                    cint_pt52_set(a.base, a.stride[3], k, (int8_t)cint_rt_sext(vget(fr, o + 2), 8u));
                 } else {
                     cint_pt_set(a.base, group, k, (int8_t)cint_rt_sext(vget(fr, o + 2), 8u));
                 }

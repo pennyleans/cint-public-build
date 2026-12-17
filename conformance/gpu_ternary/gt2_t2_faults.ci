@@ -1,0 +1,102 @@
+// case: gpu_ternary/gt2_t2_faults
+// clause: SPEC-05 TR-T2-2 to TR-T2-6, TR-DIG-6, SPEC-02 F-6
+// subset: cint-core-1 (GT kernels; unit GT2)
+// entry: add_over, sub_over, mul_over, div_zero, rem_zero, narrow_i64, narrow_t27, narrow_t1, narrow_u8, shl3_over, trit_pos, rescale3_pos; args: none
+// T2 overflow and every other T2 fault. Item 0 succeeds, item 1 fails at the named
+// operation, and item 2 divides by zero, so each fault is the least item's.
+
+kernel fail[n](in I64 op, in I64 x, in I64 k, out I64[n] y) over [i: n] {
+    I64 v = 0;
+    if (i == 1) {
+        switch (op) {
+            case 0: v = ((x as T2) + (k as T2)) as I64;
+            case 1: v = ((x as T2) - (k as T2)) as I64;
+            case 2: v = ((x as T2) * (k as T2)) as I64;
+            case 3: v = ((x as T2) / (k as T2)) as I64;
+            case 4: v = ((x as T2) % (k as T2)) as I64;
+            case 5: v = (x as T2) as I64;
+            case 6: v = ((x as T27) as T2) as I64;
+            case 7: v = ((x as T2) as T1) as I64;
+            case 8: v = ((x as T2) as U8) as I64;
+            case 9: v = (shl3(x as T2, k)) as I64;
+            case 10: v = (trit(x as T2, k)) as I64;
+            case 11: v = (rescale3(x as T2, k)) as I64;
+            default: v = -1;
+        }
+    } else if (i > 1) {
+        v = 1 / (i - 2);
+    }
+    y[i] = v;
+}
+
+export I64 add_over() {
+    I64[3] y;
+    fail(0, 4, 1, y);
+    return 0;
+}
+
+export I64 sub_over() {
+    I64[3] y;
+    fail(1, -4, 1, y);
+    return 0;
+}
+
+export I64 mul_over() {
+    I64[3] y;
+    fail(2, 2, 3, y);
+    return 0;
+}
+
+export I64 div_zero() {
+    I64[3] y;
+    fail(3, 4, 0, y);
+    return 0;
+}
+
+export I64 rem_zero() {
+    I64[3] y;
+    fail(4, -3, 0, y);
+    return 0;
+}
+
+export I64 narrow_i64() {
+    I64[3] y;
+    fail(5, 7, 0, y);
+    return 0;
+}
+
+export I64 narrow_t27() {
+    I64[3] y;
+    fail(6, -3812798742493, 0, y);
+    return 0;
+}
+
+export I64 narrow_t1() {
+    I64[3] y;
+    fail(7, -2, 0, y);
+    return 0;
+}
+
+export I64 narrow_u8() {
+    I64[3] y;
+    fail(8, -1, 0, y);
+    return 0;
+}
+
+export I64 shl3_over() {
+    I64[3] y;
+    fail(9, 2, 1, y);
+    return 0;
+}
+
+export I64 trit_pos() {
+    I64[3] y;
+    fail(10, 4, 2, y);
+    return 0;
+}
+
+export I64 rescale3_pos() {
+    I64[3] y;
+    fail(11, -4, 3, y);
+    return 0;
+}

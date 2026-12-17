@@ -1,0 +1,16 @@
+// case: gpu_ternary/gt2_t2_bitwise
+// clause: SPEC-05 TR-T2-2, X-10
+// subset: cint-core-1 (GT kernels; unit GT2)
+// entry: run; args: none
+// A shift is not defined on T2: shl3 is its digit shift.
+
+kernel check[n](in T2[n] a, out T2[n] b) over [i: n] {
+    b[i] = a[i] << 1;
+}
+
+export I64 run() {
+    T2[1] a = [1];
+    T2[1] b;
+    check(a, b);
+    return b[0] as I64;
+}

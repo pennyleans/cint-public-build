@@ -1,0 +1,16 @@
+// case: gpu_ternary/gt2_pt5x2_out
+// clause: SPEC-05 TR-P52-6
+// subset: cint-core-1 (GT2 kernels)
+// entry: run; args: none
+// A PT5x2 kernel parameter is `in` in this revision: an `out` one is C9102.
+
+kernel spread[n](in T2[n] a, out PT5x2[n] w) over [i: n] {
+    w[i] = a[i];
+}
+
+export I64 run() {
+    T2[2] a = [1, -4];
+    PT5x2[2] w;
+    spread(a, w);
+    return 0;
+}

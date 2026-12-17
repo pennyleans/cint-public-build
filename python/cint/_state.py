@@ -20,7 +20,7 @@ import hashlib
 import threading
 
 from . import _abi, _record
-from ._elem import SIGNED_TAGS, TAG_BOOL, TAG_FIXED, TAG_T1, TAG_T27, UNSIGNED_TAGS
+from ._elem import SIGNED_TAGS, TAG_BOOL, TAG_FIXED, TAG_T1, TAG_T2, TAG_T27, UNSIGNED_TAGS
 from ._errors import CINT_OK, CINT_RESOURCE
 
 ABI_STATE = 0x00030003    # ABI 3.3: cint_recording_event carries a host call's response (RT-OQ-70)
@@ -29,7 +29,7 @@ RECORD_MODES = {"full": 0, "digest": 1}              # CINT_RECORD_FULL, CINT_RE
 DEPTH_FROM_CONFIG = 0                                # CINT_DEPTH_FROM_CONFIG (rt/cint_rt.h)
 EVENT_ENTRY, EVENT_RESTORE = 1, 6                   # CINT_EVENT_ENTRY, CINT_EVENT_RESTORE
 OWNERS = {1: "borrowed", 2: "bridge"}                # CINT_OWNER_*
-_TAG_NAMES = {TAG_BOOL: "Bool", TAG_T1: "T1", TAG_T27: "T27", TAG_FIXED: "fixed point",
+_TAG_NAMES = {TAG_BOOL: "Bool", TAG_T1: "T1", TAG_T27: "T27", TAG_T2: "T2", TAG_FIXED: "fixed point",
               **{tag: "I%d" % bits for bits, tag in SIGNED_TAGS.items()},
               **{tag: "U%d" % bits for bits, tag in UNSIGNED_TAGS.items()}}
 

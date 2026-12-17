@@ -116,13 +116,13 @@ class Fault(Exception):
         kernel form of format 4 (CONF-11 rule 13, box 09 ruling R9), so it
         raises ValueError in formats 1 and 2. Format 5 writes the lines of
         format 4 and adds the values of `U128` to `U512` and of fixed point (rule 14);
-        format 7 adds the values of `T1` and `T27` (rule 16), which no earlier format
+        format 7 adds the values of `T1`, `T2` and `T27` (rule 16), which no earlier format
         writes."""
         from ._record import render_value
         if fmt not in (1, 2, 4, 5, 7):
             raise ValueError("an .expect file is format 1, 2, 4, 5 or 7, not %r" % (fmt,))
-        if fmt < 7 and {"T1", "T27"} & ({*self.operand_types} | {self.limit_type}):
-            raise ValueError("a T1 or T27 value is written in format 7 (CONF-11 rule 16)")
+        if fmt < 7 and {"T1", "T27", "T2"} & ({*self.operand_types} | {self.limit_type}):
+            raise ValueError("a T1, T2 or T27 value is written in format 7 (CONF-11 rule 16)")
         if self.kernel is not None and fmt < 4:
             raise ValueError("a fault raised by a kernel dispatch is written in format 4 (CONF-11 rule 13)")
         lines = ["fault.code " + self.code, "fault.operation " + self.operation]

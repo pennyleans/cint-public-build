@@ -1,0 +1,144 @@
+// A 64-channel integer Walsh-Hadamard spectral filter (unit GT2, GT2-5; SPEC-05 9.5c).
+//
+// Each frame of 64 channels goes to the Walsh domain with fwht64, keeps the coefficients of
+// the lowest `keep` sequencies (sign changes per row of H_64), and comes back with
+// fwht64_scale at shift 6, which divides by 64 and rounds once. Every step is exact or rounds
+// once, so the output is the same on every executor.
+
+// The sequency of row p of H_64: how many times its sign changes along q = 0 .. 63.
+I64 sequency(I64 p) {
+    I64 changes = 0;
+    for q in 1..64 {
+        if ((popcount_parity(p & q)) != (popcount_parity(p & (q - 1)))) {
+            changes += 1;
+        }
+    }
+    return changes;
+}
+
+// 1 when x has an odd number of set bits, else 0.
+I64 popcount_parity(I64 x) {
+    I64 v = x;
+    I64 odd = 0;
+    while (v != 0) {
+        odd = odd ^ (v & 1);
+        v = v >> 1;
+    }
+    return odd;
+}
+
+// y = the frames of x with only the `keep` lowest sequencies; `spec` is scratch.
+void lowpass(inout I32[_] y, inout I32[_] spec, in I32[_] x, I64 keep) {
+    fwht64(spec, x);
+    for i in 0..len(spec) {
+        if (sequency(i % 64) >= keep) {
+            spec[i] = 0;
+        }
+    }
+    fwht64_scale(y, spec, 6);
+}
+
+// Two frames: a slow ramp, and a square wave of period 16 with a fast ripple on top.
+void signal(inout I32[_] x) {
+    for c in 0..64 {
+        x[c] = (c * 8 - 252) as I32;
+        I64 square = 100;
+        if ((c / 8) % 2 == 1) {
+            square = -100;
+        }
+        I64 ripple = 7;
+        if (c % 2 == 1) {
+            ripple = -7;
+        }
+        x[64 + c] = (square + ripple) as I32;
+    }
+}
+
+void main() {
+    I32[128] x;
+    I32[128] y;
+    I32[128] spec;
+    signal(x);
+    lowpass(y, spec, x, 16);
+    "ramp in   {x[0]} {x[1]} {x[2]} {x[3]} {x[60]} {x[61]} {x[62]} {x[63]}\n";
+    "ramp out  {y[0]} {y[1]} {y[2]} {y[3]} {y[60]} {y[61]} {y[62]} {y[63]}\n";
+    "square in  {x[64]} {x[65]} {x[66]} {x[67]} {x[72]} {x[73]}\n";
+    "square out {y[64]} {y[65]} {y[66]} {y[67]} {y[72]} {y[73]}\n";
+}
+
+void check_all_sequencies_give_the_signal_back() {
+    I32[128] x;
+    I32[128] y;
+    I32[128] spec;
+    signal(x);
+    lowpass(y, spec, x, 64);
+    assert(equal(x, y));
+}
+
+void check_a_constant_frame_is_coefficient_zero() {
+    I32[64] x;
+    I32[64] spec;
+    fill(x, 5);
+    fwht64(spec, x);
+    assert(spec[0] == 320);
+    for i in 1..64 {
+        assert(spec[i] == 0);
+    }
+}
+
+void check_energy_is_64_times_the_signal() {
+    I32[128] x;
+    I32[128] spec;
+    signal(x);
+    fwht64(spec, x);
+    I64 ex = 0;
+    I64 es = 0;
+    for i in 0..128 {
+        ex += (x[i] as I64) * (x[i] as I64);
+        es += (spec[i] as I64) * (spec[i] as I64);
+    }
+    assert(es == 64 * ex);
+}
+
+void check_sequencies_cover_0_to_63_once() {
+    I64[64] seen;
+    for p in 0..64 {
+        seen[sequency(p)] += 1;
+    }
+    for s in 0..64 {
+        assert(seen[s] == 1);
+    }
+}
+
+void check_the_ripple_is_removed() {
+    I32[128] x;
+    I32[128] y;
+    I32[128] spec;
+    signal(x);
+    lowpass(y, spec, x, 16);
+    for c in 64..128 {
+        I32 square = 100;
+        if (((c - 64) / 8) % 2 == 1) {
+            square = -100;
+        }
+        assert(y[c] == square);
+    }
+}
+
+void check_16_sequencies_average_each_run_of_4() {
+    I32[128] x;
+    I32[128] y;
+    I32[128] spec;
+    signal(x);
+    lowpass(y, spec, x, 16);
+    for c in 0..64 {
+        assert(y[c] as I64 == 32 * (c / 4) - 240);
+    }
+}
+
+test "all sequencies give the signal back" { check_all_sequencies_give_the_signal_back(); }
+test "a constant frame is coefficient zero" { check_a_constant_frame_is_coefficient_zero(); }
+test "energy is 64 times the signal" { check_energy_is_64_times_the_signal(); }
+test "sequencies cover 0 to 63 once" { check_sequencies_cover_0_to_63_once(); }
+test "the ripple is removed" { check_the_ripple_is_removed(); }
+test "16 sequencies average each run of 4" { check_16_sequencies_average_each_run_of_4(); }

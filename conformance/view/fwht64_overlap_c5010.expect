@@ -1,0 +1,7 @@
+case view/fwht64_overlap_c5010
+clause SPEC-05 TR-GT2-6; SPEC-04 LS-70 (output and input that overlap in part, known statically)
+format 2
+source compile-error
+outcome compile-error
+diagnostic.code C5010
+diagnostic.position view/fwht64_overlap_c5010.ci:9:23

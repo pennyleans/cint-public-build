@@ -377,7 +377,9 @@ class Forms(unittest.TestCase):
                  S.Signature(0, [], S.ErrorUnion(e, S.ErrorUnion(e, "I64"))),
                  S.Signature(0, [], S.Tuple([S.ErrorUnion(e), "I64"])),
                  S.Signature(0, [("in", S.Struct("m.S", [S.Field("t", S.Tuple(["I8", "I8"]))]))]),
-                 S.Signature(0, [("in", "Str")]), S.Signature(0, [("in", "PT5")])]  # forms of A-25
+                 S.Signature(0, [("in", "Str")]), S.Signature(0, [("in", "PT5")]),  # forms of A-25
+                 S.Signature(1, [("out", S.Array("PT5", [S.symbol(0)]))]),       # packed: `in` only
+                 S.Signature(0, [("in", S.Struct("m.P", [S.Field("w", S.Array("PT4", [S.literal(4)]))]))])]
         for sig in cases:
             with self.subTest(sig=sig), self.assertRaises(ValueError):
                 S.encode(sig)
@@ -387,6 +389,22 @@ class Forms(unittest.TestCase):
         self.assertEqual(data, body("02000000", "73", name("m.E"), "22 00 01000000", name("a"),
                                     "71", name("m.S"), "00 01000000", name("v"), "00 31 13 1000",
                                     "00000000 00000000", "74 00000000 76 02000000 71 01000000 42"))
+
+
+class PackedRows(unittest.TestCase):
+    """SPEC-03 A-20 edition 24: an `in` array of a kernel whose element is PT5 or PT4 has the
+    element tag 43 or 44 (SPEC-05 TR-HOST-1); an exported function's has no carrier (A-25)."""
+
+    def test_model(self):
+        data = S.encode(S.Signature(1, [("in", S.Array("PT5", [S.symbol(0), S.literal(256)]))]))
+        self.assertEqual(data, body("00000000", "01000000 01000000", "00 52 43 02",
+                                    "01 00000000 0000000000000000", "01 ffffffff 0001000000000000", "00"))
+
+    def test_kernel_from_source(self):
+        src = "export kernel rows[m, k](in PT4[m, k] a, in I8[k] x, out I32[m] y) over [i: m] {\n" \
+              "    y[i] = tdot(I32, a[i, ..], x);\n}\n"
+        data = exports(src)["rows"].signature
+        self.assertEqual(data[33:49], bytes.fromhex("00000000 02000000 03000000 00 52 44 02".replace(" ", "")))
 
 
 class Programs(unittest.TestCase):

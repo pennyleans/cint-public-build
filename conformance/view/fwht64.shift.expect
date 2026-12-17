@@ -1,0 +1,18 @@
+case view/fwht64.shift
+clause SPEC-05 TR-GT2-4, TR-GT2-5, TR-GT2-6, TR-FUEL-1
+format 2
+source reference
+outcome fault
+stdout-bytes 0
+fuel-consumed 2
+fault.code E_SHIFT
+fault.operation fwht64_scale.checked.i32.floor
+fault.operand I64 64
+fault.exact none
+fault.limit I64 63
+fault.position view/fwht64.ci:21:5
+fault.revision self
+fault.source-map self
+fault.address none
+fault.stack-depth 1
+fault.stack view/fwht64.ci:138:5

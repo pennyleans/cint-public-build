@@ -70,7 +70,7 @@
 #include "cint_rt_internal.h"
 #include "cint_state.h"
 #include "cint_state_internal.h"
-#include "cint_ternary.h"  /* T1 and T27 carriers (SPEC-05 TR-VAL-2) */
+#include "cint_ternary.h"  /* T1, T2 and T27 carriers (SPEC-05 TR-VAL-2) */
 
 #include <stdlib.h>
 #include <string.h>
@@ -126,7 +126,7 @@ static bool pattern_ok(uint64_t bits, uint32_t tag)
         return bits <= 1u;
     }
     if (!cint_rt_carrier_ok(tag, bits)) {
-        return false;  /* a T1 or T27 pattern outside its range (SPEC-05 TR-VAL-2) */
+        return false;  /* a T1, T2 or T27 pattern outside its range (SPEC-05 TR-VAL-2) */
     }
     if (w >= 64u) {
         return true;

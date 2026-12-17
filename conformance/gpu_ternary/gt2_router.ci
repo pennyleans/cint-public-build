@@ -1,0 +1,130 @@
+// case: gpu_ternary/gt2_router
+// clause: SPEC-05 TR-GT2-8, TR-GT2-1, TR-GT2-2, TR-DOT-1, SPEC-02 K-9
+// subset: cint-core-1 (GT2 kernels)
+// entry: run; args: none
+// A 256-bank sparse router, general compute without a model: each of 24 signals is scored
+// against 256 ternary bank keys, routed to its two best banks on the device, and projected
+// through the matrices of only those banks. The routes never leave the device between the
+// two dispatches; ties go to the lower bank.
+
+kernel route[e, k, t](in PT5[e, k] keys, in I8[t, k] x, out I32[t, 2] ids, out I32[t, 2] score)
+        over [i: t] {
+    I32 b0 = -1;
+    I32 b1 = -1;
+    I32 s0 = 0;
+    I32 s1 = 0;
+    for b in 0..e {
+        I32 s = tdot(I32, keys[b, ..], x[i, ..]);
+        if (b0 < 0 || s > s0) {
+            b1 = b0;
+            s1 = s0;
+            b0 = b as I32;
+            s0 = s;
+        } else if (b1 < 0 || s > s1) {
+            b1 = b as I32;
+            s1 = s;
+        }
+    }
+    for c in 0..2 {
+        I32 pb = b0;
+        I32 ps = s0;
+        if (c == 1) {
+            pb = b1;
+            ps = s1;
+        }
+        ids[i, c] = pb;
+        score[i, c] = ps;
+    }
+}
+
+kernel project[e, m, k, t, g](in PT5[e, m, k] w, in I32[t, 2] ids, in I8[t, k] x, out I32[t, 2, m, g] y)
+        over [i: t, h: 2, q: m, j: g] {
+    y[i, h, q, j] = gtdot32(w[ids[i, h] as I64, q, ..], x[i, ..], j);
+}
+
+U32 mix(I64 seed, I64 slot) {
+    U32 h = ((seed *% 2654435761) + (slot *% 40503) + 12345) as% U32;
+    h = h ^ (h >> 16);
+    h = h *% 0x7feb352d;
+    h = h ^ (h >> 15);
+    h = h *% 0x846ca68b;
+    h = h ^ (h >> 16);
+    return h;
+}
+
+I64 pick(I64 seed, I64 slot, I64 n) {
+    return (mix(seed, slot) % (n as U32)) as I64;
+}
+
+// The plain sum of one route: every element read through the bank.
+I64 project_loop(in PT5[_, _, _] w, I64 b, I64 q, in I8[_] x, I64 j) {
+    I64 s = 0;
+    for c in 32 * j..32 * j + 32 {
+        s += (w[b, q, c] as I64) * (x[c] as I64);
+    }
+    return s;
+}
+
+I64 key_loop(in PT5[_, _] keys, I64 b, in I8[_] x) {
+    I64 s = 0;
+    for c in 0..len(x) {
+        s += (keys[b, c] as I64) * (x[c] as I64);
+    }
+    return s;
+}
+
+// Signals are sparse: each holds a copy of one bank's key, scaled, plus a little noise, so
+// most route to that bank first.
+export I64 run() {
+    PT5[256, 64] keys;
+    PT5[256, 4, 64] w;
+    for b in 0..256 {
+        for c in 0..64 {
+            keys[b, c] = (pick(1, b * 64 + c, 3) - 1) as T1;
+            for q in 0..4 {
+                w[b, q, c] = (pick(2, (b * 4 + q) * 64 + c, 3) - 1) as T1;
+            }
+        }
+    }
+    I8[24, 64] x;
+    I64[24] home;
+    for i in 0..24 {
+        home[i] = pick(3, i, 256);
+        for c in 0..64 {
+            I64 v = 5 * (keys[home[i], c] as I64) + pick(4, i * 64 + c, 5) - 2;
+            x[i, c] = v as I8;
+        }
+    }
+    I32[24, 2] ids;
+    I32[24, 2] score;
+    I32[24, 2, 4, 2] y;
+    route(keys, x, ids, score);
+    project(w, ids, x, y);
+    I64 bad = 0;
+    I64 at_home = 0;
+    I64 total = 0;
+    for i in 0..24 {
+        // The two routes are the two best scores, the lower bank first on a tie.
+        I64 b0 = ids[i, 0] as I64;
+        I64 b1 = ids[i, 1] as I64;
+        if (b0 == b1 || (score[i, 0] as I64) != key_loop(keys, b0, x[i, ..]) ||
+                (score[i, 1] as I64) != key_loop(keys, b1, x[i, ..])) { bad += 1; }
+        for b in 0..256 {
+            I64 s = key_loop(keys, b, x[i, ..]);
+            if (s > (score[i, 0] as I64) || (s == (score[i, 0] as I64) && b < b0)) { bad += 1; }
+            if (b != b0 && (s > (score[i, 1] as I64) || (s == (score[i, 1] as I64) && b < b1))) { bad += 1; }
+        }
+        if (b0 == home[i]) { at_home += 1; }
+        for h in 0..2 {
+            for q in 0..4 {
+                for j in 0..2 {
+                    if ((y[i, h, q, j] as I64) != project_loop(w, ids[i, h] as I64, q, x[i, ..], j)) { bad += 1; }
+                    total += (y[i, h, q, j] as I64) * (h + 1);
+                }
+            }
+        }
+    }
+    "routes {ids[0, 0]} {ids[0, 1]} {ids[23, 0]} {ids[23, 1]} scores {score[0, 0]} {score[0, 1]}\n";
+    "home {at_home} of 24, bad {bad}\n";
+    return total;
+}

@@ -1,0 +1,13 @@
+// case: view/fwht64_lengths_c2012
+// clause: SPEC-05 TR-GT2-6 (lengths known statically that differ)
+// subset: cint-core-1 (built-in fwht64 and fwht64_scale)
+// entry: run; args: none
+// spec outcome: compile error C2012 at 11:15, the input
+
+export I64 run() {
+    I32[64] a;
+    I32[128] b;
+    fill(b, 1);
+    fwht64(a, b);
+    return a[0] as I64;
+}

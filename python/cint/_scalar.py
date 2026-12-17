@@ -42,7 +42,7 @@ def _range(e: Elem, value: int, what: str) -> int:
 
 
 def _narrow(e: Elem, value: int, bound: int, what: str):
-    operation = {"t1": "decode.checked.t1", "t27": "decode.checked.t27"}.get(e.kind)
+    operation = {"t1": "decode.checked.t1", "t27": "decode.checked.t27", "t2": "decode.checked.t2"}.get(e.kind)
     raise Refused("%s: %d is outside %s (%d to %d)" % (what, value, e, e.lo, e.hi), code="E_NARROW",
                   operation=operation, operands=(value,), operand_types=("Z",), exact=value, limit=bound,
                   limit_type=e.name)

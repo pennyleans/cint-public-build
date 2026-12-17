@@ -362,7 +362,7 @@ typedef struct cint_type {
     uint16_t frac_bits;  /* fixed point: f; otherwise 0 */
     uint16_t reserved1;  /* 0 */
     uint32_t record_id;  /* record: layout table index; otherwise 0 */
-    uint32_t reserved2;  /* 0 */
+    uint32_t trits;      /* PT5, PT4: the registered row length k (SPEC-05 5.7); otherwise 0 */
 } cint_type;
 CINT_RT_STATIC_ASSERT(sizeof(cint_type) == 16 && offsetof(cint_type, record_id) == 8, "cint_type");
 
@@ -1148,12 +1148,12 @@ CINT_RT_FOLD int64_t cint_rt_asr(int64_t x, unsigned k)
 
 CINT_RT_FOLD unsigned cint_rt_tag_width(uint32_t tag)
 {
-    return (tag & 0xf0u) == 0x40u ? (tag == 0x41u ? 8u : 64u) : 8u << ((tag & 0x0fu) - 1u);  /* T1, T27: a carrier's */
+    return (tag & 0xf0u) == 0x40u ? (tag == 0x41u || tag == 0x45u ? 8u : 64u) : 8u << ((tag & 0x0fu) - 1u); /* a carrier */
 }
 
 CINT_RT_FOLD bool cint_rt_tag_signed(uint32_t tag)
 {
-    return (tag & 0xf0u) == 0x10u || (tag & 0xf0u) == 0x40u;  /* I8 to I1024; T1 and T27, whose carriers are signed */
+    return (tag & 0xf0u) == 0x10u || (tag & 0xf0u) == 0x40u;  /* I8 to I1024; ternary carriers are signed */
 }
 
 /* True when the integer with pattern `bits` (signed when src_signed) lies in

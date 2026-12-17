@@ -1,0 +1,7 @@
+case view/fwht64_blocks_c2012
+clause SPEC-05 TR-GT2-6 (a length known statically that is not a multiple of 64)
+format 2
+source compile-error
+outcome compile-error
+diagnostic.code C2012
+diagnostic.position view/fwht64_blocks_c2012.ci:11:5

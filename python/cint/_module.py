@@ -10,7 +10,7 @@ call `ctx.<export>(...)` forms its arguments (`_args`), registers the memory
 of each array argument once per context (P-20), and calls the export's `cx`
 wrapper (A-12) with the carriers of A-13 and BX10-26:
 
-- an `I8` to `U64` scalar by value, `Bool` as `uint8_t`, `T1` as `int8_t`,
+- an `I8` to `U64` scalar by value, `Bool` as `uint8_t`, `T1` and `T2` as `int8_t`,
   `T27` as `int64_t`, `Q<i>.<f>` as its storage integer, and `I128` to
   `I1024` as a pointer to their 64-bit limbs, least significant first;
 - an array as a `cint_view` by value, and a kernel's scalar `out` as a

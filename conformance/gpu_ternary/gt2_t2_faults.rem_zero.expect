@@ -1,0 +1,21 @@
+case gpu_ternary/gt2_t2_faults.rem_zero
+clause SPEC-05 TR-T2-2 to TR-T2-6, TR-DIG-6, SPEC-02 F-6
+format 7
+source reference
+outcome fault
+stdout-bytes 0
+fuel-consumed 4
+fault.code E_DIV_ZERO
+fault.operation rem.checked.t2
+fault.operand T2 -3
+fault.operand T2 0
+fault.exact none
+fault.limit none
+fault.position gpu_ternary/gt2_t2_faults.ci:16:36
+fault.revision self
+fault.source-map self
+fault.phase work-item
+fault.kernel gpu_ternary.gt2_t2_faults.fail
+fault.address 0 1 2
+fault.stack-depth 1
+fault.stack gpu_ternary/gt2_t2_faults.ci:58:5

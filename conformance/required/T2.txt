@@ -2950,6 +2950,50 @@ gpu_ternary/dot cintc compared
 gpu_ternary/dot_fuel cint-seed outside_subset
 # Reference: gpu_ternary/dot_fuel cintc SPEC-09 CONF-14.1; SPEC-02 12.10, 12.11; frozen from cint_ref (GT-1)
 gpu_ternary/dot_fuel cintc compared
+# Reference: gpu_ternary/gt2_fwht cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT2-2)
+gpu_ternary/gt2_fwht cint-seed outside_subset
+# Reference: gpu_ternary/gt2_fwht cintc SPEC-09 CONF-14.1; SPEC-05 TR-GT2-4, TR-GT2-5, TR-GT2-6; frozen from cint_ref (GT2-2)
+gpu_ternary/gt2_fwht cintc compared
+# Reference: gpu_ternary/gt2_gtdot cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT2-3)
+gpu_ternary/gt2_gtdot cint-seed outside_subset
+# Reference: gpu_ternary/gt2_gtdot cintc SPEC-09 CONF-14.1; SPEC-05 TR-GT2-1, TR-GT2-2, TR-GT2-3, TR-FUEL-1; frozen from cint_ref (GT2-3)
+gpu_ternary/gt2_gtdot cintc compared
+# Reference: gpu_ternary/gt2_mma cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT2-2)
+gpu_ternary/gt2_mma cint-seed outside_subset
+# Reference: gpu_ternary/gt2_mma cintc SPEC-09 CONF-14.1; SPEC-05 TR-GT2-7, TR-P52-4, TR-GT-5; frozen from cint_ref (GT2-2)
+gpu_ternary/gt2_mma cintc compared
+# Reference: gpu_ternary/gt2_moe cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT2-4)
+gpu_ternary/gt2_moe cint-seed outside_subset
+# Reference: gpu_ternary/gt2_moe cintc SPEC-09 CONF-14.1; SPEC-05 TR-GT2-8, TR-GT2-1, TR-GT2-2, TR-DOT-1, TR-P52-1, SPEC-02 F-8; frozen from cint_ref (GT2-4)
+gpu_ternary/gt2_moe cintc compared
+# Reference: gpu_ternary/gt2_pt5x2 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT2-1)
+gpu_ternary/gt2_pt5x2 cint-seed outside_subset
+# Reference: gpu_ternary/gt2_pt5x2 cintc SPEC-09 CONF-14.1; SPEC-05 TR-P52-1 to TR-P52-6, TR-DOT-1, TR-DOT-2, TR-GT2-1 to TR-GT2-3; frozen from cint_ref (GT2-1)
+gpu_ternary/gt2_pt5x2 cintc compared
+# Reference: gpu_ternary/gt2_pt5x2_out cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT2-1)
+gpu_ternary/gt2_pt5x2_out cint-seed outside_subset
+# Reference: gpu_ternary/gt2_pt5x2_out cintc SPEC-09 CONF-14.1; SPEC-05 TR-P52-6; frozen from cint_ref (GT2-1)
+gpu_ternary/gt2_pt5x2_out cintc compared
+# Reference: gpu_ternary/gt2_router cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT2-4)
+gpu_ternary/gt2_router cint-seed outside_subset
+# Reference: gpu_ternary/gt2_router cintc SPEC-09 CONF-14.1; SPEC-05 TR-GT2-8, TR-GT2-1, TR-GT2-2, TR-DOT-1, SPEC-02 K-9; frozen from cint_ref (GT2-4)
+gpu_ternary/gt2_router cintc compared
+# Reference: gpu_ternary/gt2_t2_bitwise cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT2-1)
+gpu_ternary/gt2_t2_bitwise cint-seed outside_subset
+# Reference: gpu_ternary/gt2_t2_bitwise cintc SPEC-09 CONF-14.1; SPEC-05 TR-T2-2, X-10; frozen from cint_ref (GT2-1)
+gpu_ternary/gt2_t2_bitwise cintc compared
+# Reference: gpu_ternary/gt2_t2_faults cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT2-1)
+gpu_ternary/gt2_t2_faults cint-seed outside_subset
+# Reference: gpu_ternary/gt2_t2_faults cintc SPEC-09 CONF-14.1; SPEC-05 TR-T2-2 to TR-T2-6, TR-DIG-6; frozen from cint_ref (GT2-1)
+gpu_ternary/gt2_t2_faults cintc compared
+# Reference: gpu_ternary/gt2_t2_literal cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; balanced-ternary literal outside cint-boot-1 (GT2-1)
+gpu_ternary/gt2_t2_literal cint-seed outside_subset
+# Reference: gpu_ternary/gt2_t2_literal cintc SPEC-09 CONF-14.1; SPEC-05 TR-T2-6, TR-LIT-1, SPEC-01 IM-23; frozen from cint_ref (GT2-1)
+gpu_ternary/gt2_t2_literal cintc compared
+# Reference: gpu_ternary/gt2_t2_values cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; balanced-ternary literal outside cint-boot-1 (GT2-1)
+gpu_ternary/gt2_t2_values cint-seed outside_subset
+# Reference: gpu_ternary/gt2_t2_values cintc SPEC-09 CONF-14.1; SPEC-05 TR-T2-1 to TR-T2-6, TR-GT-1; frozen from cint_ref (GT2-1)
+gpu_ternary/gt2_t2_values cintc compared
 # Reference: gpu_ternary/gt_digit_rule4 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; kernel declaration outside cint-boot-1 (GT-3)
 gpu_ternary/gt_digit_rule4 cint-seed outside_subset
 # Reference: gpu_ternary/gt_digit_rule4 cintc SPEC-09 CONF-14.1; SPEC-05 TR-DIG-0, SPEC-01 IM-21; frozen from cint_ref (GT-3)
@@ -5006,6 +5050,42 @@ view/equal_values cintc compared
 view/extent_zero cint-seed compared
 # Reference: view/extent_zero cintc SPEC-09 CONF-14.1; SPEC-04 LS-68 (`I64[0]` is valid; any index faults E_BOUNDS); SPEC-01 IM-186
 view/extent_zero cintc compared
+# Reference: view/fwht64 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; measured C9100 at 25:15 (an array slice); frozen from cint_ref (GT2-5)
+view/fwht64 cint-seed outside_subset
+# Reference: view/fwht64 cintc SPEC-09 CONF-14.1; SPEC-05 TR-GT2-4, TR-GT2-5, TR-GT2-6, TR-FUEL-1; frozen from cint_ref (GT2-5)
+view/fwht64 cintc compared
+# Reference: view/fwht64_arguments_c2022 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; measured C9100 at 10:5 (the built-in `fill` (no built-in function)); frozen from cint_ref (GT2-5)
+view/fwht64_arguments_c2022 cint-seed outside_subset
+# Reference: view/fwht64_arguments_c2022 cintc SPEC-09 CONF-14.1; SPEC-05 TR-GT2-5 (fwht64_scale takes three or four arguments); frozen from cint_ref (GT2-5)
+view/fwht64_arguments_c2022 cintc compared
+# Reference: view/fwht64_blocks_c2012 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; measured C9100 at 10:5 (the built-in `fill` (no built-in function)); frozen from cint_ref (GT2-5)
+view/fwht64_blocks_c2012 cint-seed outside_subset
+# Reference: view/fwht64_blocks_c2012 cintc SPEC-09 CONF-14.1; SPEC-05 TR-GT2-6 (a length known statically that is not a multiple of 64); frozen from cint_ref (GT2-5)
+view/fwht64_blocks_c2012 cintc compared
+# Reference: view/fwht64_element_c2001 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; measured C9100 at 10:5 (the built-in `fill` (no built-in function)); frozen from cint_ref (GT2-5)
+view/fwht64_element_c2001 cint-seed outside_subset
+# Reference: view/fwht64_element_c2001 cintc SPEC-09 CONF-14.1; SPEC-05 TR-GT2-4 (the input of the output's element type); frozen from cint_ref (GT2-5)
+view/fwht64_element_c2001 cintc compared
+# Reference: view/fwht64_lengths_c2012 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; measured C9100 at 10:5 (the built-in `fill` (no built-in function)); frozen from cint_ref (GT2-5)
+view/fwht64_lengths_c2012 cint-seed outside_subset
+# Reference: view/fwht64_lengths_c2012 cintc SPEC-09 CONF-14.1; SPEC-05 TR-GT2-6 (lengths known statically that differ); frozen from cint_ref (GT2-5)
+view/fwht64_lengths_c2012 cintc compared
+# Reference: view/fwht64_mode_c3007 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; measured C9100 at 10:5 (the built-in `fill` (no built-in function)); frozen from cint_ref (GT2-5)
+view/fwht64_mode_c3007 cint-seed outside_subset
+# Reference: view/fwht64_mode_c3007 cintc SPEC-09 CONF-14.1; SPEC-05 TR-GT2-5 (the mode is a rounding mode of SPEC-01 4.5); frozen from cint_ref (GT2-5)
+view/fwht64_mode_c3007 cintc compared
+# Reference: view/fwht64_overlap_c5010 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; measured C9100 at 9:16 (an array slice); frozen from cint_ref (GT2-5)
+view/fwht64_overlap_c5010 cint-seed outside_subset
+# Reference: view/fwht64_overlap_c5010 cintc SPEC-09 CONF-14.1; SPEC-05 TR-GT2-6; SPEC-04 LS-70 (output and input that overlap in part, known statically); frozen from cint_ref (GT2-5)
+view/fwht64_overlap_c5010 cintc compared
+# Reference: view/fwht64_readonly_c2067 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; measured C9100 at 10:5 (the built-in `fill` (no built-in function)); frozen from cint_ref (GT2-5)
+view/fwht64_readonly_c2067 cint-seed outside_subset
+# Reference: view/fwht64_readonly_c2067 cintc SPEC-09 CONF-14.1; SPEC-05 TR-GT2-4 (the output is a writable place); frozen from cint_ref (GT2-5)
+view/fwht64_readonly_c2067 cintc compared
+# Reference: view/fwht64_shift_c2001 cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5; measured C9100 at 10:5 (the built-in `fill` (no built-in function)); frozen from cint_ref (GT2-5)
+view/fwht64_shift_c2001 cint-seed outside_subset
+# Reference: view/fwht64_shift_c2001 cintc SPEC-09 CONF-14.1; SPEC-05 TR-GT2-5 (the shift is an I64); frozen from cint_ref (GT2-5)
+view/fwht64_shift_c2001 cintc compared
 # Reference: view/index_checked_before_value cint-seed SPEC-09 CONF-14.1; SPEC-04 LS-139 (the place's index is evaluated and checked before the value)
 view/index_checked_before_value cint-seed compared
 # Reference: view/index_checked_before_value cintc SPEC-09 CONF-14.1; SPEC-04 LS-139 (the place's index is evaluated and checked before the value)

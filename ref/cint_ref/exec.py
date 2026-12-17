@@ -159,6 +159,10 @@ class ArrayVal:
     def packed(cls, elem, shape):
         """Allocate each row with its own zero padding (TR-VIEW-4)."""
         strides = views.storage_strides(elem, shape)
+        if elem == "PT5x2":
+            plane = views.plane_slots(shape[-1])
+            buf = views.PackedPairs(views.count(shape[:-1]) * 2 * plane, plane)
+            return cls(elem, buf, 0, shape, strides, True)
         buf = views.PackedTrits(elem, shape[0] * strides[0])
         return cls(elem, buf, 0, shape, strides, True)
 
@@ -825,6 +829,10 @@ class Machine:
             return result
         if kind == "reduce":
             return self.reduction(e)
+        if kind == "hadamard":
+            return self.hadamard(e)
+        if kind == "group_dot":
+            return self.group_dot(e)
         if kind == "equal":
             return self.equal(e)
         if kind == "shape":
@@ -1190,6 +1198,85 @@ class Machine:
         form = {"fold_checked": e.op, "sum_wrap": "wrap", "sum_sat": "sat"}.get(e.callee, "checked")
         r = red.op(e.rname, form, e.elem, items, init=init, target=e.target if e.callee == "sum" else None)
         return self.check(r, e.pos)
+
+    def group_dot(self, e):
+        """`gtdot(R, w, ls, x)` and `gtdot32(w, x, j)` (SPEC-05 TR-GT2-1 to TR-GT2-3): the
+        arguments left to right, then the length checks, then (for `gtdot32`) the group index,
+        before any element is read. No fuel (TR-FUEL-1). `gtdot` checks its exact sum in R
+        once; a group sum of `gtdot32` lies within 32 * 128 of 0 and cannot overflow I32."""
+        vals = [self.eval(x) for x in e.values]
+        for v in vals:
+            if isinstance(v, ArrayVal) and v.lease is not None:
+                self.check_lease(v, e.pos)
+        w = vals[0]
+        x = vals[2] if e.callee == "gtdot" else vals[1]
+        operation = e.callee + ".checked." + elem_ident(w.elem) + ".i8"
+        n, nx = w.shape[0], x.shape[0]
+        if n != nx:
+            self.fault(Fault("E_SHAPE", operation, (Value("I64", 0), Value("I64", nx)), None, Value("I64", n)), e.pos)
+
+        def group(g):
+            return sum(w.buf[w.origin + i * w.strides[0]] * x.buf[x.origin + i * x.strides[0]]
+                       for i in range(32 * g, 32 * g + 32))
+
+        if e.callee == "gtdot32":
+            j = vals[2]
+            if not 0 <= j < n // 32:
+                self.fault(Fault("E_BOUNDS", operation, (Value("I64", j),), None, Value("I64", n // 32)), e.pos)
+            total = group(j)
+        else:
+            ls = vals[1]
+            ng = ls.shape[0]
+            if n != 32 * ng:
+                self.fault(Fault("E_SHAPE", operation, (Value("I64", 1), Value("I64", ng)), None, Value("I64", n)),
+                           e.pos)
+            total = sum(ls.buf[ls.origin + g * ls.strides[0]] * group(g) for g in range(ng))
+            t = int_type(e.target)
+            if not t.contains(total):
+                self.fault(Fault("E_OVERFLOW", operation, (Value("I64", n),), total,
+                                 Value(e.target, t.max if total > t.max else t.min)), e.pos)
+        self.step()
+        return total
+
+    def hadamard(self, e):
+        """`fwht64(out, in)` and `fwht64_scale(out, in, shift, mode)` (SPEC-05 TR-GT2-4 to
+        TR-GT2-6): the arguments left to right, the leases, then the checks in order (lengths
+        equal, a whole number of blocks, the shift, the storage), then every result, and only
+        then the writes. Element p of block b is the exact sum over q of (-1)^popcount(p & q)
+        * in[64b + q], divided by 2^shift and rounded once by the mode for `fwht64_scale`,
+        and checked against the element type; the least position out of range faults
+        `E_OVERFLOW` and nothing is written. No fuel, as `copy`."""
+        dst, src = self.eval(e.values[0]), self.eval(e.values[1])
+        shift = self.eval(e.values[2]) if e.callee == "fwht64_scale" else None
+        for v in (dst, src):
+            if v.lease is not None:
+                self.check_lease(v, e.pos)
+        operation = e.callee + ".checked." + e.elem.lower() + ("." + e.mode if shift is not None else "")
+        n, ns = dst.shape[0], src.shape[0]
+        if ns != n:
+            self.fault(Fault("E_SHAPE", operation, (Value("I64", 0), Value("I64", ns)), None, Value("I64", n)), e.pos)
+        if n % 64 != 0:
+            self.fault(Fault("E_SHAPE", operation, (Value("I64", 1), Value("I64", n % 64)), None, Value("I64", 0)),
+                       e.pos)
+        if shift is not None and not 0 <= shift <= 63:
+            self.fault(Fault("E_SHIFT", operation, (Value("I64", shift),), None, Value("I64", 63)), e.pos)
+        if dst.buf is src.buf and views.classify(dst.key(), src.key()) not in ("identical", "disjoint"):
+            self.fault(Fault("E_ALIAS", e.callee + ".alias", ()), e.pos)
+        x = list(src.values())
+        out = []
+        for b in range(0, n, 64):
+            for p in range(64):
+                v = sum(-x[b + q] if bin(p & q).count("1") & 1 else x[b + q] for q in range(64))
+                out.append(v if shift is None else arith.round_div(v, 1 << shift, e.mode))
+        t = int_type(e.elem)
+        for p, v in enumerate(out):
+            if not t.contains(v):
+                operands = (Value("I64", p),) if shift is None else (Value("I64", p), Value("I64", shift))
+                self.fault(Fault("E_OVERFLOW", operation, operands, v, Value(e.elem, t.max if v > t.max else t.min)),
+                           e.pos)
+        for off, v in zip(dst.offsets(), out):
+            dst.buf[off] = v
+        return None
 
     # -- kernels (SPEC-02) ----------------------------------------------------------------
     def shape_expr(self, key, sizes, pos):

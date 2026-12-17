@@ -74,6 +74,7 @@
 // with their depth.
 
 import back_ptx;
+import back_metal;
 import limits;
 import scan;
 import emit;
@@ -214,8 +215,10 @@ void ty_name[b](inout emit.Writer[_] w, inout U8[b] dst, I32 ty) {
         case lowering.T_U512: w_str(w, dst, "U512");
         case lowering.T_T1: w_str(w, dst, "T1");
         case lowering.T_T27: w_str(w, dst, "T27");
+        case lowering.T_T2: w_str(w, dst, "T2");
         case lowering.T_PT4: w_str(w, dst, "PT4");
         case lowering.T_PT5: w_str(w, dst, "PT5");
+        case lowering.T_PT5X2: w_str(w, dst, "PT5x2");
         case lowering.T_BOOL: w_str(w, dst, "Bool");
         case lowering.T_HANDLE: w_str(w, dst, "Handle");
         case lowering.T_GRANTS: w_str(w, dst, "Grants");
@@ -249,8 +252,10 @@ export void ty_suffix[b](inout emit.Writer[_] w, inout U8[b] dst, I32 ty) {
         case lowering.T_U512: w_str(w, dst, "u512");
         case lowering.T_T1: w_str(w, dst, "t1");
         case lowering.T_T27: w_str(w, dst, "t27");
+        case lowering.T_T2: w_str(w, dst, "t2");
         case lowering.T_PT4: w_str(w, dst, "pt4");
         case lowering.T_PT5: w_str(w, dst, "pt5");
+        case lowering.T_PT5X2: w_str(w, dst, "pt5x2");
         case lowering.T_BOOL: w_str(w, dst, "bool");
         case lowering.T_HANDLE: w_str(w, dst, "handle");
         case lowering.T_GRANTS: w_str(w, dst, "grants");
@@ -315,8 +320,10 @@ void tag_name[b](inout emit.Writer[_] w, inout U8[b] dst, I32 ty) {
         case lowering.T_U512: w_str(w, dst, "U512");
         case lowering.T_T1: w_str(w, dst, "T1");
         case lowering.T_T27: w_str(w, dst, "T27");
+        case lowering.T_T2: w_str(w, dst, "T2");
         case lowering.T_PT4: w_str(w, dst, "PT4");
         case lowering.T_PT5: w_str(w, dst, "PT5");
+        case lowering.T_PT5X2: w_str(w, dst, "PT5X2");
         case lowering.T_HANDLE: w_str(w, dst, "HANDLE");
         case lowering.T_GRANTS: w_str(w, dst, "I64");   // the grant set handle
         default: w_str(w, dst, "BOOL");
@@ -864,6 +871,18 @@ export void op_name[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[
             w_str(w, dst, "slice.checked.");
             ty_suffix(w, dst, ty);
         case lowering.SO_VCOPY: w_str(w, dst, "copy.shape");
+        case lowering.SO_FWHT:
+            // `fwht64.checked.i32`, `fwht64_scale.checked.i32.half_even` (SPEC-05 TR-GT2-4, TR-GT2-5).
+            if (sir[i].f == 0) {
+                w_str(w, dst, "fwht64.checked.");
+            } else {
+                w_str(w, dst, "fwht64_scale.checked.");
+            }
+            ty_suffix(w, dst, ty);
+            if (sir[i].f != 0) {
+                emit.w_byte(w, dst, '.');
+                fold.render_mode(w, dst, sir[i].f as I64);
+            }
         case lowering.SO_VFILL: w_str(w, dst, "fill");
         case lowering.SO_CALIAS: w_str(w, dst, "bind.alias");
         case lowering.SO_VALLOC: w_str(w, dst, "decl.shape");
@@ -1695,7 +1714,7 @@ void sir_func[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, i
             case lowering.SO_VBEGIN, lowering.SO_VPICK, lowering.SO_VSLICE, lowering.SO_VEND, lowering.SO_VTRANS,
                     lowering.SO_VREV, lowering.SO_EOFF, lowering.SO_VCOPY, lowering.SO_REDUCE, lowering.SO_VEXT,
                     lowering.SO_CALIAS, lowering.SO_VDIM, lowering.SO_VALLOC, lowering.SO_AINIT, lowering.SO_VFILL,
-                    lowering.SO_VRESHAPE:
+                    lowering.SO_VRESHAPE, lowering.SO_FWHT:
                 sir_view_node(w, dst, text, toks, sir, funcs, slots, pbytes, o, fn, i);
             case lowering.SO_KCALL, lowering.SO_KENTRY, lowering.SO_KSHAPE, lowering.SO_KWHERE, lowering.SO_KALIAS,
                     lowering.SO_KFUEL, lowering.SO_KSTAGE, lowering.SO_KACC, lowering.SO_KPUSH, lowering.SO_KITEM,
@@ -2059,7 +2078,8 @@ export Bool array_node(I32 k) {
         case lowering.SO_ICHECK, lowering.SO_SHAPE, lowering.SO_COPY_SHAPE, lowering.SO_ACOPY, lowering.SO_EREF,
                 lowering.SO_ELOAD, lowering.SO_ESTORE, lowering.SO_VBEGIN, lowering.SO_VPICK, lowering.SO_VSLICE,
                 lowering.SO_EOFF, lowering.SO_VCOPY, lowering.SO_REDUCE, lowering.SO_VEXT, lowering.SO_CALIAS,
-                lowering.SO_AINIT, lowering.SO_ARG, lowering.SO_KSTAGE, lowering.SO_VFILL, lowering.SO_VRESHAPE:
+                lowering.SO_AINIT, lowering.SO_ARG, lowering.SO_KSTAGE, lowering.SO_VFILL, lowering.SO_VRESHAPE,
+                lowering.SO_FWHT:
             return true;
         default:
             return false;
@@ -3314,11 +3334,21 @@ void c_index_close[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] te
 void c_pt_access[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in scan.Token[t] toks,
         in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs, in lowering.SirSlot[_] slots, I64 fn, I64 i, Bool store) {
     I64 k = sir[i].a as I64;
-    if (store) { w_str(w, dst, "cint_pt_set("); }
-    else { w_str(w, dst, "cint_pt_get("); }
+    Bool pair = lowering.array_elem(slots[k].ty) == lowering.T_PT5X2;
+    w_str(w, dst, "cint_pt");
+    if (pair) { w_str(w, dst, "52"); }
+    if (store) { w_str(w, dst, "_set("); }
+    else { w_str(w, dst, "_get("); }
     c_slot(w, dst, text, toks, funcs, slots, fn, k);
     if (nview(slots, k)) { w_str(w, dst, ".base"); }
-    c_unsigned(w, dst, lowering.group_size(lowering.array_elem(slots[k].ty)));
+    if (pair) {
+        // A PT5x2 view's plane offset P (rt/cint_gt2.h; SPEC-05 TR-P52-3).
+        w_str(w, dst, ", ");
+        c_slot(w, dst, text, toks, funcs, slots, fn, k);
+        w_str(w, dst, ".stride[3]");
+    } else {
+        c_unsigned(w, dst, lowering.group_size(lowering.array_elem(slots[k].ty)));
+    }
     w_str(w, dst, ", ");
     if (slots[k].kind == lowering.SK_VIEW) {
         w_str(w, dst, "o_");
@@ -3630,10 +3660,12 @@ void reduce_name[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] 
         case 8: w_str(w, dst, "count.");
         case 10: w_str(w, dst, "equal.");
         case 11: w_str(w, dst, "tdot.checked.");
+        case 12: w_str(w, dst, "gtdot.checked.");
+        case 13: w_str(w, dst, "gtdot32.checked.");
         default: w_str(w, dst, "dot.checked.");
     }
     ty_suffix(w, dst, sir[i].val as I32);
-    if (op == 11) { w_str(w, dst, ".i8"); }
+    if (op >= 11 && op <= 13) { w_str(w, dst, ".i8"); }
     if (op == 1 || op == 9) {
         emit.w_byte(w, dst, '.');
         ty_suffix(w, dst, sir[i].ty);
@@ -3829,7 +3861,13 @@ void c_view_node[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text
             w_str(w, dst, ", &");
             c_vfield(w, dst, text, toks, funcs, slots, fn, a, "stride", dim);
             fault_tail(w, dst, o);
-            if (lowering.group_size(ty) > 1) {
+            if (ty == lowering.T_PT5X2) {
+                w_str(w, dst, "    if (!cint_pt52_view(ctx, ");
+                c_site(w, dst, o, sir[i].site as I64);
+                w_str(w, dst, ", &");
+                c_slot(w, dst, text, toks, funcs, slots, fn, a);
+                fault_tail(w, dst, o);
+            } else if (lowering.group_size(ty) > 1) {
                 w_str(w, dst, "    if (!cint_pt_view(ctx, ");
                 c_site(w, dst, o, sir[i].site as I64);
                 c_unsigned(w, dst, lowering.group_size(ty));
@@ -4029,13 +4067,66 @@ void c_view_node[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text
             c_type(w, dst, ty);
             emit.w_byte(w, dst, ')');
             fault_tail(w, dst, o);
+        case lowering.SO_FWHT:
+            // fwht64 and fwht64_scale (SPEC-05 TR-GT2-4, TR-GT2-5; rt/cint_gt2.h): mode 0 is fwht64.
+            w_str(w, dst, "    if (!cint_fwht64(ctx, ");
+            c_site(w, dst, o, sir[i].site as I64);
+            w_str(w, dst, ", ");
+            tag_name(w, dst, ty);
+            w_str(w, dst, ", sizeof(");
+            c_type(w, dst, ty);
+            w_str(w, dst, "), ");
+            c_desc_ref(w, dst, text, toks, funcs, slots, fn, a);
+            w_str(w, dst, ", ");
+            c_desc_ref(w, dst, text, toks, funcs, slots, fn, bb);
+            w_str(w, dst, ", ");
+            if (d == 0) {
+                emit.w_byte(w, dst, '0');
+            } else {
+                c_operand(w, dst, text, toks, sir, funcs, slots, fn, sir[i].c as I64);
+            }
+            c_unsigned(w, dst, d);
+            fault_tail(w, dst, o);
         case lowering.SO_REDUCE:
+            if ((d & 15) == 12 || (d & 15) == 13) {
+                // gtdot and gtdot32 (SPEC-05 TR-GT2-1, TR-GT2-2; rt/cint_gt2.h).
+                // A PT5x2 row takes cint_gtdot52_<r> and cint_gtdot32_52, without a group.
+                Bool pair = sir[i].val as I32 == lowering.T_PT5X2;
+                w_str(w, dst, "    if (!cint_gtdot");
+                if ((d & 15) == 12) {
+                    if (pair) { w_str(w, dst, "52"); }
+                    emit.w_byte(w, dst, '_');
+                    ty_suffix(w, dst, ty);
+                } else {
+                    w_str(w, dst, "32");
+                    if (pair) { w_str(w, dst, "_52"); }
+                }
+                w_str(w, dst, "(ctx, ");
+                c_site(w, dst, o, sir[i].site as I64);
+                if (!pair) { c_unsigned(w, dst, lowering.group_size(sir[i].val as I32)); }
+                w_str(w, dst, ", ");
+                c_desc_ref(w, dst, text, toks, funcs, slots, fn, a);
+                w_str(w, dst, ", ");
+                c_desc_ref(w, dst, text, toks, funcs, slots, fn, bb);
+                w_str(w, dst, ", ");
+                if ((d & 15) == 12) {
+                    c_desc_ref(w, dst, text, toks, funcs, slots, fn, sir[i].c as I64);
+                } else {
+                    c_operand(w, dst, text, toks, sir, funcs, slots, fn, sir[i].c as I64);
+                }
+                c_out(w, dst, sir, i);
+                fault_tail(w, dst, o);
+                return;
+            }
             if ((d & 15) == 11) {
-                w_str(w, dst, "    if (!cint_tdot_");
+                Bool pair = sir[i].val as I32 == lowering.T_PT5X2;
+                w_str(w, dst, "    if (!cint_tdot");
+                if (pair) { w_str(w, dst, "52"); }
+                emit.w_byte(w, dst, '_');
                 ty_suffix(w, dst, ty);
                 w_str(w, dst, "(ctx, ");
                 c_site(w, dst, o, sir[i].site as I64);
-                c_unsigned(w, dst, lowering.group_size(sir[i].val as I32));
+                if (!pair) { c_unsigned(w, dst, lowering.group_size(sir[i].val as I32)); }
                 w_str(w, dst, ", ");
                 c_desc_ref(w, dst, text, toks, funcs, slots, fn, a);
                 w_str(w, dst, ", ");
@@ -4203,14 +4294,18 @@ void c_view_node[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text
                 gd -= 1;
             }
             if (lowering.group_size(ty) > 1) {
-                w_str(w, dst, "    if (!cint_rt_pt_alloc(ctx, ");
+                w_str(w, dst, "    if (!cint_rt_pt");
+                if (ty == lowering.T_PT5X2) { w_str(w, dst, "52"); }
+                w_str(w, dst, "_alloc(ctx, ");
                 c_site(w, dst, o, sir[i].site as I64);
                 w_str(w, dst, ", &");
                 c_slot(w, dst, text, toks, funcs, slots, fn, a);
                 w_str(w, dst, ", e");
                 emit.w_i64(w, dst, j);
-                c_unsigned(w, dst, lowering.group_size(ty));
-                w_str(w, dst, ", true");
+                if (ty != lowering.T_PT5X2) {
+                    c_unsigned(w, dst, lowering.group_size(ty));
+                    w_str(w, dst, ", true");
+                }
                 fault_tail(w, dst, o);
                 return;
             } else {
@@ -4249,7 +4344,7 @@ void sir_view_node[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] te
     switch (k) {
         case lowering.SO_VBEGIN: w_str(w, dst, "view.begin ");
         case lowering.SO_VPICK: w_str(w, dst, "view.pick ");
-        case lowering.SO_VSLICE:
+        case lowering.SO_VSLICE, lowering.SO_FWHT:
             op_name(w, dst, sir, i);
             emit.w_byte(w, dst, ' ');
         case lowering.SO_VEND: w_str(w, dst, "view.end ");
@@ -4310,14 +4405,20 @@ void sir_view_node[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] te
         w_str(w, dst, ", %s");
         emit.w_i64(w, dst, sir[i].val - o[0].first);
     }
-    if (k == lowering.SO_REDUCE && sir[i].f == 11 && sir[i].ty == lowering.T_I64) {
+    if (k == lowering.SO_REDUCE && sir[i].f == 12) {
+        // gtdot's x (SPEC-05 TR-GT2-1): `gtdot.checked.pt5.i8 $w, $ls, $x`.
+        w_str(w, dst, ", ");
+        sir_slot(w, dst, text, toks, funcs, slots, fn, sir[i].c as I64);
+    }
+    if (k == lowering.SO_REDUCE && (sir[i].f == 11 || sir[i].f == 12) && sir[i].ty == lowering.T_I64) {
         w_str(w, dst, ", I64");
     }
-    if (k == lowering.SO_REDUCE && (sir[i].c as I64) != lowering.NO_OPERAND) {
+    if (k == lowering.SO_REDUCE && sir[i].f != 12 && (sir[i].c as I64) != lowering.NO_OPERAND) {
         w_str(w, dst, ", ");
         sir_operand(w, dst, text, toks, sir, funcs, slots, fn, sir[i].c as I64);
     }
-    if (k == lowering.SO_EOFF && sir[i].c >= 0) {
+    if ((k == lowering.SO_EOFF && sir[i].c >= 0) || (k == lowering.SO_FWHT && sir[i].f != 0)) {
+        // fwht64_scale's shift: `fwht64_scale.checked.i32.half_even $out, $in, %t4`.
         w_str(w, dst, ", ");
         sir_operand(w, dst, text, toks, sir, funcs, slots, fn, sir[i].c as I64);
     }
@@ -4327,7 +4428,8 @@ void sir_view_node[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] te
             w_str(w, dst, ", ");
             emit.w_i64(w, dst, (sir[i].val >> (16 * q)) & 65535);
         }
-    } else if (k != lowering.SO_VCOPY && k != lowering.SO_REDUCE && k != lowering.SO_VTRANS && k != lowering.SO_VFILL) {
+    } else if (k != lowering.SO_VCOPY && k != lowering.SO_REDUCE && k != lowering.SO_VTRANS && k != lowering.SO_VFILL &&
+            k != lowering.SO_FWHT) {
         w_str(w, dst, ", ");
         emit.w_i64(w, dst, sir[i].f as I64);
     }
@@ -7029,6 +7131,8 @@ void c_node[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in 
                 c_operand(w, dst, text, toks, sir, funcs, slots, fn, sir[a].a as I64);
                 if (sir[a].ty == lowering.T_T1) {
                     w_str(w, dst, "), 1u) ? 0u : 4u);");
+                } else if (sir[a].ty == lowering.T_T2) {
+                    w_str(w, dst, "), 4u) ? 0u : 4u);");
                 } else {
                     w_str(w, dst, "), (uint64_t)CINT_T27_MAX) ? 0u : 4u);");
                 }
@@ -7251,7 +7355,7 @@ void c_node[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in 
         case lowering.SO_VBEGIN, lowering.SO_VPICK, lowering.SO_VSLICE, lowering.SO_VEND, lowering.SO_VTRANS,
                 lowering.SO_VREV, lowering.SO_EOFF, lowering.SO_VCOPY, lowering.SO_REDUCE, lowering.SO_VEXT,
                 lowering.SO_CALIAS, lowering.SO_VDIM, lowering.SO_VALLOC, lowering.SO_AINIT, lowering.SO_VFILL,
-                lowering.SO_VRESHAPE:
+                lowering.SO_VRESHAPE, lowering.SO_FWHT:
             c_view_node(w, dst, text, toks, sir, funcs, slots, o, i);
         case lowering.SO_KCALL, lowering.SO_KENTRY, lowering.SO_KSHAPE, lowering.SO_KWHERE, lowering.SO_KALIAS,
                 lowering.SO_KFUEL, lowering.SO_KSTAGE, lowering.SO_KACC, lowering.SO_KPUSH, lowering.SO_KITEM,
@@ -7882,7 +7986,10 @@ void c_gpu_items[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text
                     emit.w_byte(w, dst, '&');
                     c_slot(w, dst, text, toks, funcs, slots, fn, gpu_stage(sir, funcs, fn, ki, k));
                     I32 elem = lowering.array_elem(slots[k].ty);
-                    if (lowering.group_size(elem) > 1) {
+                    if (elem == lowering.T_PT5X2) {
+                        // Two PT5 planes, P = stride[3] slots apart (SPEC-05 TR-P52-3).
+                        w_str(w, dst, ", 0u, 10u");
+                    } else if (lowering.group_size(elem) > 1) {
                         w_str(w, dst, ", 0u");
                         c_unsigned(w, dst, lowering.group_size(elem));
                     } else {
@@ -7928,6 +8035,15 @@ void c_gpu_items[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text
         w_str(w, dst, "        int64_t kgi;");
         nl(w, dst);
     }
+    // gpu-metal: the module's MSL, no projection plan (rt/cint_metal.c runs no mma).
+    w_str(w, dst, "#if defined(CINT_GPU_METAL)");
+    nl(w, dst);
+    w_str(w, dst, "        if (!cint_cuda_dispatch_gt(ctx, ks, cg");
+    comp_path(w, dst, pbytes, o);
+    w_str(w, dst, "_msl,");
+    nl(w, dst);
+    w_str(w, dst, "#else");
+    nl(w, dst);
     I64 sites = back_ptx.projections(sir, funcs, slots, fn, ki, ke);
     if (sites > 0) {
         projection_plan(w, dst, sir, funcs, slots, fn, ki, ke, sites);
@@ -7949,7 +8065,11 @@ void c_gpu_items[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text
     }
     w_str(w, dst, "cg");
     comp_path(w, dst, pbytes, o);
-    w_str(w, dst, "_ptx, \"cint_k_");
+    w_str(w, dst, "_ptx,");
+    nl(w, dst);
+    w_str(w, dst, "#endif");
+    nl(w, dst);
+    w_str(w, dst, "            \"cint_k_");
     tok_text(w, dst, text, toks, funcs[fn].name as I64);
     w_str(w, dst, "\", ");
     c_slot(w, dst, text, toks, funcs, slots, fn, nk);
@@ -11522,13 +11642,21 @@ void public_extent_dim[b](inout emit.Writer[_] w, inout U8[b] dst, in U8[_] text
 }
 
 // The descriptor of view parameter p of rank 2 to 4 for the body (rt/cint_rt.h section 14):
-// the bound origin element, origin 0, and the argument's extents and strides.
+// the bound origin element, origin 0, and the argument's extents and strides. A PT5 or PT4 view
+// binds to its registration's base and keeps its origin in slots (rt/cint_packed.c).
 void public_vdesc[b](inout emit.Writer[_] w, inout U8[b] dst, in U8[_] text, in scan.Token[_] toks,
         in lowering.SirSlot[_] slots, I64 first, I64 p) {
     I64 rk = lowering.slot_rank(slots, p);
+    I32 et = public_elem(slots, p);
     w_str(w, dst, "(cint_vdesc){{");
     public_ptr(w, dst, slots, first, p);
-    w_str(w, dst, ", INT64_C(0), INT64_C(");
+    if (et == lowering.T_PT5 || et == lowering.T_PT4) {
+        w_str(w, dst, ", ");
+        public_name(w, dst, text, toks, slots, p, 'p');
+        w_str(w, dst, ".origin, INT64_C(");
+    } else {
+        w_str(w, dst, ", INT64_C(0), INT64_C(");
+    }
     emit.w_i64(w, dst, rk);
     w_str(w, dst, "), {{");
     for d in 0..4 {
@@ -12398,6 +12526,16 @@ Bool uses_wide(in lowering.Sir[_] sir, in lowering.SirSlot[_] slots, in lowering
     return false;
 }
 
+// Whether the module calls fwht64 or fwht64_scale (SPEC-05 TR-GT2-4, TR-GT2-5).
+Bool uses_fwht(in lowering.Sir[_] sir, in lowering.LState[_] ls) {
+    for i in 0..ls[0].nsir {
+        if ((sir[i].op & lowering.OP_MASK) == lowering.SO_FWHT) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Whether a record of the program's declaration table has a field of a wide type (box 15
 // unit 4c): the root's catalog (c_catalog) writes every record of the program, those of
 // modules it reaches only through another's imports included, so it needs rt/cint_wide.h.
@@ -12418,32 +12556,48 @@ void head_gpu[b](inout emit.Writer[_] w, inout U8[b] dst, in U8[_] text, in scan
         if (o[0].gpu == 1) {
             w_str(w, dst, "#include \"cint_cuda.h\"");
         } else {
-            // BACK-05: the build fails with E_UNSUPPORTED, naming what back_ptx refused.
-            I64 fn = why[3];
-            w_str(w, dst, "#error \"gpu-cuda: E_UNSUPPORTED: kernel ");
-            dotted(w, dst, pbytes, o);
-            emit.w_byte(w, dst, '.');
-            tok_text(w, dst, text, toks, funcs[fn].name as I64);
-            w_str(w, dst, " needs capability ");
-            back_ptx.cap_name(w, dst, why[0]);
-            w_str(w, dst, ", node ");
-            emit.w_i64(w, dst, why[1] - (funcs[fn].first as I64));
-            if (why[2] > 0) {
-                w_str(w, dst, ", site ");
-                emit.w_i64(w, dst, why[2]);
-            }
-            if (why[4] > 0) {
-                w_str(w, dst, ", at ");
-                emit.w_i64(w, dst, why[4]);
-                emit.w_byte(w, dst, ':');
-                emit.w_i64(w, dst, why[5]);
-            }
-            w_str(w, dst, " (SPEC-09 BACK-05)\"");
+            // BACK-05: the build fails with E_UNSUPPORTED, naming what back_ptx refused and
+            // the backend of the build (gpu-metal builds define CINT_GPU_METAL as well).
+            w_str(w, dst, "#if defined(CINT_GPU_METAL)");
+            nl(w, dst);
+            gpu_refusal(w, dst, text, toks, funcs, pbytes, o, why, "gpu-metal");
+            w_str(w, dst, "#else");
+            nl(w, dst);
+            gpu_refusal(w, dst, text, toks, funcs, pbytes, o, why, "gpu-cuda");
+            w_str(w, dst, "#endif");
         }
         nl(w, dst);
         w_str(w, dst, "#endif");
         nl(w, dst);
     }
+}
+
+// The `#error` line of a refused kernel (BACK-05) for backend name.
+void gpu_refusal[b, n](inout emit.Writer[_] w, inout U8[b] dst, in U8[_] text, in scan.Token[_] toks,
+        in lowering.SirFunc[_] funcs, in U8[_] pbytes, in Out[_] o, in I64[_] why, in U8[n] name) {
+    I64 fn = why[3];
+    w_str(w, dst, "#error \"");
+    w_str(w, dst, name);
+    w_str(w, dst, ": E_UNSUPPORTED: kernel ");
+    dotted(w, dst, pbytes, o);
+    emit.w_byte(w, dst, '.');
+    tok_text(w, dst, text, toks, funcs[fn].name as I64);
+    w_str(w, dst, " needs capability ");
+    back_ptx.cap_name(w, dst, why[0]);
+    w_str(w, dst, ", node ");
+    emit.w_i64(w, dst, why[1] - (funcs[fn].first as I64));
+    if (why[2] > 0) {
+        w_str(w, dst, ", site ");
+        emit.w_i64(w, dst, why[2]);
+    }
+    if (why[4] > 0) {
+        w_str(w, dst, ", at ");
+        emit.w_i64(w, dst, why[4]);
+        emit.w_byte(w, dst, ':');
+        emit.w_i64(w, dst, why[5]);
+    }
+    w_str(w, dst, " (SPEC-09 BACK-05)\"");
+    nl(w, dst);
 }
 
 // Whether the module's C carries a device path (above): 0 when it defines no kernel that
@@ -12466,11 +12620,29 @@ I64 gpu_mode(in scan.Token[_] toks, in lowering.Sir[_] sir, in lowering.SirFunc[
     return 2;
 }
 
-// The module's PTX (gpu-cuda): cg<P>_ptx, one string literal per line, then an empty one.
+// The module's device code, one string literal per line, then an empty one: its MSL,
+// cg<P>_msl, for gpu-metal (back_metal), else its PTX, cg<P>_ptx and the tier variants, for
+// gpu-cuda.
 void c_ptx[b](inout emit.Writer[_] w, inout U8[b] dst, in U8[_] text, in scan.Token[_] toks, in lowering.Sir[_] sir,
         in lowering.SirFunc[_] funcs, in lowering.SirSlot[_] slots, in lowering.LState[_] ls, in U8[_] pbytes,
         in Out[_] o) {
     w_str(w, dst, "#if defined(CINT_GPU_CUDA)");
+    nl(w, dst);
+    w_str(w, dst, "#if defined(CINT_GPU_METAL)");
+    nl(w, dst);
+    w_str(w, dst, "static const char *const cg");
+    comp_path(w, dst, pbytes, o);
+    w_str(w, dst, "_msl[] = {{");
+    nl(w, dst);
+    w_str(w, dst, "    \"");
+    emit.w_lines(w, 1);
+    back_metal.write_msl(w, dst, text, toks, sir, funcs, slots, ls, "cint_k_");
+    emit.w_lines(w, 0);
+    w_str(w, dst, "\",");
+    nl(w, dst);
+    w_str(w, dst, "}};");
+    nl(w, dst);
+    w_str(w, dst, "#else");
     nl(w, dst);
     // Keep scalar entries separate so the stand-in executes the real
     // lower path without having to parse cooperative instructions.
@@ -12505,6 +12677,8 @@ void c_ptx[b](inout emit.Writer[_] w, inout U8[b] dst, in U8[_] text, in scan.To
     }
     w_str(w, dst, "#endif");
     nl(w, dst);
+    w_str(w, dst, "#endif");
+    nl(w, dst);
 }
 
 // The number of observer entries of the module: its scalar exports (CONF-13).
@@ -12532,6 +12706,11 @@ export void write_c[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] t
     if (par_any(sir, funcs, slots, ls, o)) {
         // Thread-parallel dispatch (OQ-504), only in a module with a range hook (par_item).
         w_str(w, dst, "#include \"cint_par.h\"");
+        nl(w, dst);
+    }
+    if (uses_fwht(sir, ls)) {
+        // fwht64 and fwht64_scale (unit GT2), only in a module that calls one (rt/cint_gt2.h).
+        w_str(w, dst, "#include \"cint_gt2.h\"");
         nl(w, dst);
     }
     nl(w, dst);

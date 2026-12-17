@@ -1,0 +1,9 @@
+case gpu_ternary/gt2_pt5x2.fits
+clause SPEC-05 TR-P52-1 to TR-P52-6, TR-DOT-1, TR-DOT-2, TR-GT2-1 to TR-GT2-3
+format 7
+source reference
+outcome value
+stdout-bytes 26
+stdout-sha256 6bf032afe00979eb736380337d73bd97273cc6f64e87258492873283a7c50182
+return I32 2145386496
+fuel-consumed 33794

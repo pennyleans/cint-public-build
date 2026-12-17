@@ -1,0 +1,9 @@
+// SPEC-05 5.7, TR-HOST-1, TR-VIEW-1 to TR-VIEW-4: PT4 and PT5 rows that a host registers and
+// binds to exported kernels (rt/cint_packed.c). packed_rows_host.c calls both.
+export kernel rows4[m, k, n](in PT4[m, k] a, in I8[n, k] x, out I32[m, n] y) over [i: m, j: n] {
+    y[i, j] = tdot(I32, a[i, ..], x[j, ..]);
+}
+
+export kernel trits5[n](in PT5[n] b, out T1[n] t) over [i: n] {
+    t[i] = b[i];
+}

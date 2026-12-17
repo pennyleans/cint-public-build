@@ -1,0 +1,181 @@
+// case: view/fwht64
+// clause: SPEC-05 TR-GT2-4, TR-GT2-5, TR-GT2-6, TR-FUEL-1
+// subset: cint-core-1 (array slices, built-in fwht64 and fwht64_scale)
+// entry: run, shape, blocks, shift, alias, overflow, scale_overflow, wide; args: none
+
+U32 mix(I64 seed, I64 slot) {
+    U32 h = ((seed *% 2654435761) + (slot *% 40503) + 12345) as% U32;
+    h = h ^ (h >> 16);
+    h = h *% 0x7feb352d;
+    h = h ^ (h >> 15);
+    h = h *% 0x846ca68b;
+    h = h ^ (h >> 16);
+    return h;
+}
+
+void transform(inout I32[_] dst, in I32[_] src) {
+    fwht64(dst, src);
+}
+
+void scaled(inout I32[_] dst, in I32[_] src, I64 k) {
+    fwht64_scale(dst, src, k, floor);
+}
+
+void overlap(inout I32[_] x, I64 j) {
+    fwht64(x[j..j + 64], x[0..64]);
+}
+
+// Every mode at x0 / 8: the output is x0 at each position, so r[63] shows the rounding.
+void ties(I32 x0) {
+    I32[64] t;
+    I32[64] r;
+    fill(t, 0);
+    t[0] = x0;
+    fwht64_scale(r, t, 3, floor);
+    I32 a = r[63];
+    fwht64_scale(r, t, 3, ceil);
+    I32 b = r[63];
+    fwht64_scale(r, t, 3, trunc);
+    I32 c = r[63];
+    fwht64_scale(r, t, 3, away);
+    I32 d = r[63];
+    fwht64_scale(r, t, 3, half_even);
+    I32 e = r[63];
+    fwht64_scale(r, t, 3, half_away);
+    I32 f = r[63];
+    fwht64_scale(r, t, 3, half_trunc);
+    I32 g = r[63];
+    fwht64_scale(r, t, 3, half_up);
+    I32 h = r[63];
+    fwht64_scale(r, t, 3, half_down);
+    I32 k = r[63];
+    "{x0}/8: {a} {b} {c} {d} {e} {f} {g} {h} {k}\n";
+}
+
+// Two blocks of mixed I32: the transform twice is 64 times the row, so the scaled second pass
+// gives the row back; the in-place form equals the copying one; a block whose sums pass I32
+// but whose halves fit; an I64 block past 2^56 (the wide path); and the ties of every mode.
+export I64 run() {
+    I32[128] x;
+    I32[128] y;
+    I32[128] z;
+    for q in 0..128 {
+        x[q] = (((mix(1, q) % 2001) as I64) - 1000) as I32;
+    }
+    fwht64(y, x);
+    fwht64_scale(z, y, 6, half_even);
+    I64 back = 0;
+    for q in 0..128 {
+        if (z[q] == x[q]) {
+            back += 1;
+        }
+    }
+    copy(z, x);
+    fwht64(z, z);
+    I64 same = 0;
+    for q in 0..128 {
+        if (z[q] == y[q]) {
+            same += 1;
+        }
+    }
+    "y0={y[0]} y1={y[1]} y63={y[63]} y64={y[64]} back={back} same={same}\n";
+    I32[64] big;
+    I32[64] half;
+    fill(big, 67108863);
+    fwht64_scale(half, big, 1, half_even);
+    "half0={half[0]} half1={half[1]}\n";
+    I64[64] u;
+    I64[64] v;
+    for q in 0..64 {
+        I64 m = 288230376151711744 + (mix(2, q) as I64);
+        if (q % 3 == 0) {
+            m = -m;
+        }
+        u[q] = m;
+    }
+    fwht64_scale(v, u, 3, half_even);
+    "v0={v[0]} v1={v[1]} v63={v[63]}\n";
+    ties(4);
+    ties(-4);
+    ties(12);
+    ties(-12);
+    I64 total = 0;
+    for q in 0..128 {
+        total += (y[q] as I64) * (q + 1);
+    }
+    for q in 0..64 {
+        total = total +% v[q];
+    }
+    return total;
+}
+
+// Rows of 64 and 128: E_SHAPE, dimension 0, the input's length, limit the output's.
+export I64 shape() {
+    I32[64] a;
+    I32[128] b;
+    fill(a, 0);
+    fill(b, 0);
+    transform(a, b);
+    return 0;
+}
+
+// Rows of 96: E_SHAPE, dimension 1, the 32 past the last whole block, limit 0.
+export I64 blocks() {
+    I32[96] a;
+    I32[96] b;
+    fill(a, 0);
+    fill(b, 0);
+    transform(a, b);
+    return 0;
+}
+
+// A shift of 64: E_SHIFT, limit 63.
+export I64 shift() {
+    I32[64] a;
+    I32[64] b;
+    fill(a, 0);
+    fill(b, 0);
+    scaled(a, b, 64);
+    return 0;
+}
+
+// Output x[32..96] and input x[0..64] overlap in part: E_ALIAS before any write.
+export I64 alias() {
+    I32[128] x;
+    fill(x, 0);
+    overlap(x, 32);
+    return 0;
+}
+
+// Block 0 alternates +-2^26, so its sum at position 1 is 2^32; block 1 is constant, so its
+// position 64 is 2^32 too. The least position, 1, faults.
+export I64 overflow() {
+    I32[128] a;
+    I32[128] b;
+    for q in 0..128 {
+        b[q] = 67108864;
+        if (q < 64 && q % 2 == 1) {
+            b[q] = -67108864;
+        }
+    }
+    fwht64(a, b);
+    return 0;
+}
+
+// 64 times 2^25 is 2^31 at position 0, with no division at shift 0.
+export I64 scale_overflow() {
+    I32[64] a;
+    I32[64] b;
+    fill(b, 33554432);
+    fwht64_scale(a, b, 0, half_even);
+    return 0;
+}
+
+// 64 times the largest I64: the exact sum, past 2^64, in the record.
+export I64 wide() {
+    I64[64] a;
+    I64[64] b;
+    fill(b, 9223372036854775807);
+    fwht64(a, b);
+    return 0;
+}

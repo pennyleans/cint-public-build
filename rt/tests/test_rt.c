@@ -2001,7 +2001,7 @@ static void test_logical_buffers(void)
         case 7: bytes = 8; extent = INT64_MAX; base = g_words; break;
         case 8: type.reserved0 = 1u; break;
         case 9: type.reserved1 = 1u; break;
-        case 10: type.reserved2 = 1u; break;
+        case 10: type.trits = 1u; break;
         case 11: type.storage = CINT_TAG_I64; break;
         case 12: type.frac_bits = 1u; break;
         case 13: type.code = 0xffffu; break;
@@ -2059,7 +2059,7 @@ static void test_logical_buffers(void)
         case 1: v.generation++; reason = CINT_REFUSAL_GENERATION; break;
         case 2: v.type.record_id++; break;
         case 3: v.type.record_id++; want = v.type; break;
-        case 4: v.type.reserved2 = 1u; break;
+        case 4: v.type.trits = 1u; break;
         case 5: v.reserved[5] = 1u; break;
         case 6: v.rank = 2u; reason = CINT_REFUSAL_RANK; break;
         case 7: v.stride[0] = 0; reason = CINT_REFUSAL_STRIDE; break;

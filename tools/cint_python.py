@@ -259,7 +259,7 @@ def identity_of() -> dict:
                                                          rt / "cint_host.c", rt / "cint_fs.c", rt / "cint_console.c", rt / "cint_wl.c", *sorted((rt / "wl").glob("*.[ch]")), rt / "cint_program.c", rt / "cint_qbe.c", rt / "cint_qbe_wide.c", rt / "cint_qbe_fixed.c", rt / "cint_mem.c", rt / "cint_mem.h",
                                                          rt / "cint_wide.c", rt / "cint_wide.h",
                                                          rt / "cint_fixed.c", rt / "cint_fixed.h",
-                                                         rt / "cint_ternary.c", rt / "cint_ternary.h",
+                                                         rt / "cint_ternary.c", rt / "cint_ternary.h", rt / "cint_gt2.c", rt / "cint_gt2.h", rt / "cint_packed.c",
                                                          rt / "cint_simd.h"]),
             "bridge_sha256": cc.files_digest([rt / "cint_bridge.c", rt / "cint_bridge.h",
                                               rt / "cint_bridge_internal.h", rt / "cint_build.c"]),

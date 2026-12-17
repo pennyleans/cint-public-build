@@ -78,7 +78,7 @@ _MAX_SIGNATURE = 1 << 24
 class CintType(ctypes.Structure):
     _fields_ = [("code", ctypes.c_uint16), ("storage", ctypes.c_uint8), ("reserved0", ctypes.c_uint8),
                 ("frac_bits", ctypes.c_uint16), ("reserved1", ctypes.c_uint16), ("record_id", ctypes.c_uint32),
-                ("reserved2", ctypes.c_uint32)]
+                ("trits", ctypes.c_uint32)]
 
 
 class CintCudaPublication(ctypes.Structure):

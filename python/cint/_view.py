@@ -111,7 +111,7 @@ def check_elem(mapped: Elem, want: Elem | None, refusal=BorrowRefused) -> Elem:
         return mapped
     if want.kind == "fixed" and mapped.kind == "int" and want.storage == mapped.tag:
         return want
-    if (want.kind, mapped.name) in (("t1", "I8"), ("t27", "I64")):
+    if (want.kind, mapped.name) in (("t1", "I8"), ("t27", "I64"), ("t2", "I8")):
         return want
     if mapped.kind == "bool":
         raise refusal("elem=%r over Bool data: booleans are borrowed only as Bool, never as integers "
@@ -175,11 +175,11 @@ def _contiguous(shape: tuple, strides: tuple, order: str) -> bool:
 
 
 def _values(e: Elem, raws: list, refusal=BorrowRefused, shape: tuple = ()):
-    """Check the stored values of `T1`, `T27`, and `Bool` elements, which bytes
+    """Check the stored values of `T1`, `T27`, `T2`, and `Bool` elements, which bytes
     from outside the type system may violate (SPEC-05 TR-VAL-2, TR-VAL-3;
     SPEC-03 A-13). Refuses naming the first invalid element in row-major order
     and the number of invalid elements."""
-    if e.kind not in ("t1", "t27", "bool"):
+    if e.kind not in ("t1", "t27", "t2", "bool"):
         return
     bad = [i for i, r in enumerate(raws) if not e.lo <= r <= e.hi]
     if not bad:
@@ -191,8 +191,8 @@ def _values(e: Elem, raws: list, refusal=BorrowRefused, shape: tuple = ()):
         raise refusal("element %s holds the byte %d; a Bool element is 0 or 1 (SPEC-03 A-13); %d invalid "
                       "element%s" % (index, raw, len(bad), "s" if len(bad) > 1 else ""), code="E_NARROW",
                       operands=(raw,), operand_types=("U8",), index=index, count=len(bad))
-    carrier = "I8" if e.kind == "t1" else "I64"
-    byte = (" (byte %02x)" % (raw & 0xFF)) if e.kind == "t1" else ""
+    carrier = "I64" if e.kind == "t27" else "I8"
+    byte = (" (byte %02x)" % (raw & 0xFF)) if e.kind != "t27" else ""
     raise refusal("element %s holds %d%s, not a %s value; %d invalid element%s"
                   % (index, raw, byte, e, len(bad), "s" if len(bad) > 1 else ""), code="E_NARROW",
                   operation="decode.checked.%s" % e.token, operands=(raw if e.kind == "t27" else raw & 0xFF,),
@@ -562,7 +562,7 @@ def _finish(e: Elem, shape: tuple, strides: tuple, address: int, writable: bool,
                             % (layout, "row-major" if layout == "C" else "column-major"))
     view = View._make(elem=e, shape=tuple(shape), strides=tuple(strides), address=address, writable=writable,
                       publish=publish, protocol=protocol, **kept)
-    if e.kind in ("t1", "t27"):
+    if e.kind in ("t1", "t27", "t2"):
         try:
             view._check_values()
         except BorrowRefused:

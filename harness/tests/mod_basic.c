@@ -13,6 +13,7 @@
  *   8  export I64 mix(I8 a, U16 b, I32 c, U64 d) { return a + (b as I64) + c; }
  *   9  export U64 id_u64(U64 x) { return x; }
  *  10  export T27 id_t27(T27 x) { return x; }
+ *  11  export T2 id_t2(T2 x) { return x; }
  *
  * and module 1, harness/lib.ci, which the harness reaches from a case list:
  *
@@ -23,6 +24,7 @@
  * type, so that the harness's checks of the contract are exercised.
  */
 #include "cint_rt.h"
+#include "cint_ternary.h"  /* the T1, T2 and T27 tags (SPEC-05) */
 
 #define FIXTURE_EXPORT CINT_RT_EXPORT
 
@@ -291,8 +293,23 @@ static cint_status entry_bad_t27(cint_ctx *ctx, int64_t fuel, int64_t depth, con
     return cint_rt_entry_end(ctx);
 }
 
+/* A T2 entry (SPEC-05 TR-T2-5): the harness refuses an argument outside -4..4 before the call
+ * (TR-VAL-2), and writes the value in format 7 only (CONF-11 rule 16). */
+static const uint32_t sig_id_t2[3] = {CINT_TAG_T2, 1u, CINT_TAG_T2};
+static cint_status entry_id_t2(cint_ctx *ctx, int64_t fuel, int64_t depth, const uint64_t *args,
+                               uint64_t *result)
+{
+    uint64_t x = args[0];
+    cint_status st = cint_rt_entry_begin(ctx, site(1u), fuel, depth);
+    if (st != CINT_OK) {
+        return st;
+    }
+    *result = x;
+    return cint_rt_entry_end(ctx);
+}
+
 /* Module order, then declaration order (X-2). */
-static const cint_observer_entry entries[14] = {
+static const cint_observer_entry entries[15] = {
     {0u, 1u, "f", sig_f, entry_f},
     {0u, 3u, "add", sig_add, entry_add},
     {0u, 4u, "neg8", sig_neg8, entry_neg8},
@@ -306,7 +323,8 @@ static const cint_observer_entry entries[14] = {
     {0u, 7u, "bad_ret", sig_bad_ret, entry_bad_ret},
     {0u, 6u, "id_t27", sig_id_t27, entry_id_t27},
     {0u, 7u, "bad_t27", sig_bad_t27, entry_bad_t27},
+    {0u, 5u, "id_t2", sig_id_t2, entry_id_t2},
     {1u, 5u, "twice", sig_twice, entry_twice},
 };
-FIXTURE_EXPORT const cint_observer cint_observer_desc = {14u, 0u, &program, entries};
+FIXTURE_EXPORT const cint_observer cint_observer_desc = {15u, 0u, &program, entries};
 FIXTURE_EXPORT const uint32_t cint_program_abi = CINT_ABI_VERSION;

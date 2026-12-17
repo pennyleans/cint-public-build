@@ -111,6 +111,24 @@
 # Calls in kernel bodies (2026-12-11, OQ-502): the 6 kernel/call_ programs are refused on
 # cpu-qbe (capability entry) until back_qbe writes kernel copies; not measured here (no QBE
 # in the cloud container), read from back_qbe.fn_refusal, which admits no FN_KCOPY function.
+# Unit GT2, module GT2-3 (2026-12-17): gpu_ternary/gt2_gtdot is refused on cpu-qbe at its
+# first packed trit view (read from
+# `cint emit-qbe` with a stand-in QBE binary; QBE itself is not run in the cloud container).
+# 24 older gpu_ternary cases are refused by back_qbe the same way and have no cpu-qbe line yet.
+# Unit GT2, module GT2-5 (2026-12-17): view/fwht64 is refused on cpu-qbe at its first fwht64
+# node (SO_FWHT, capability node), read the same way; the eight compile-error cases of fwht64
+# stop in the front end, before any backend.
+# Unit GT2, module GT2-1 (2026-12-17): gpu_ternary/gt2_t2_values and gt2_t2_faults are refused
+# on cpu-qbe at their first T2 value (capability type, as for T1 and T27), read the same way.
+# gpu_ternary/gt2_pt5x2 is refused on cpu-qbe at its first packed view (capability type), read
+# the same way; gt2_pt5x2_out stops in the front end (C9102). GT2-2 (2026-12-17) writes both
+# cases' kernels in PTX, so neither has a gpu-cuda line.
+# Unit GT2, module GT2-4 (2026-12-17): gpu_ternary/gt2_moe and gt2_router are refused on cpu-qbe
+# at their first packed view (capability type), read the same way; their kernels are written in PTX.
+# Unit GT2, module GT2-2 step 2 (2026-12-17): gpu_ternary/gt2_mma is refused on cpu-qbe at its first
+# packed view (capability type), read the same way; its kernels are written in PTX.
+# gpu_ternary/gt2_fwht is refused on cpu-qbe at its first fwht64 node, in kernel `rows` (SO_FWHT,
+# capability node), read the same way; its kernels are written in PTX and MSL.
 anchors/div_euclid_checked_i64 cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability symbol a public cx name of the module is longer than the 79 bytes QBE reads, which BACK-18 never shortens
 anchors/div_round_checked_i64_away cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability symbol a public cx name of the module is longer than the 79 bytes QBE reads, which BACK-18 never shortens
 anchors/div_round_checked_i64_ceil cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability symbol a public cx name of the module is longer than the 79 bytes QBE reads, which BACK-18 never shortens
@@ -139,8 +157,19 @@ control/nest_for_256 cint-seed C9004 SEED-15 the seed compiles at most 49 nested
 control/nest_whiles_256 cint-seed C9004 SEED-15 the seed compiles at most 66 nested while loops
 control/nest_whiles_67 cint-seed C9004 SEED-15 the seed compiles at most 66 nested while loops
 fixed/kernel_mul_overflow cintc/gpu-cuda E_UNSUPPORTED BACK-05 capability fixed the cuda profile refuses fixed point until back_ptx emits its operations (box 15 ruling BX15-01, a later unit)
+fixed/kernel_mul_overflow cintc/gpu-metal E_UNSUPPORTED BACK-05 capability fixed gpu-metal applies the kernel check of gpu-cuda, so it refuses fixed point while back_ptx does (GT2-6, SPEC-09 BACK-20)
 fixed/kernel_scale_reduce cintc/gpu-cuda E_UNSUPPORTED BACK-05 capability fixed the cuda profile refuses fixed point until back_ptx emits its operations (box 15 ruling BX15-01, a later unit)
+fixed/kernel_scale_reduce cintc/gpu-metal E_UNSUPPORTED BACK-05 capability fixed gpu-metal applies the kernel check of gpu-cuda, so it refuses fixed point while back_ptx does (GT2-6, SPEC-09 BACK-20)
 fixed/kernel_scale_reduce_q80_48 cintc/gpu-cuda E_UNSUPPORTED BACK-05 capability fixed the cuda profile refuses fixed point until back_ptx emits its operations (box 15 ruling BX15-01, a later unit; OQ-294)
+fixed/kernel_scale_reduce_q80_48 cintc/gpu-metal E_UNSUPPORTED BACK-05 capability fixed gpu-metal applies the kernel check of gpu-cuda, so it refuses fixed point while back_ptx does (GT2-6, SPEC-09 BACK-20)
+gpu_ternary/gt2_fwht cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability node back_qbe writes no fwht64 or fwht64_scale node (SO_FWHT), in a kernel as elsewhere
+gpu_ternary/gt2_gtdot cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no packed trit view, and gtdot and gtdot32 (SO_REDUCE ops 12 and 13) are outside its reductions 1 to 10
+gpu_ternary/gt2_mma cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no packed trit view, PT5x2 included (SPEC-05 TR-P52-6)
+gpu_ternary/gt2_moe cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no packed trit view, so no bank of rank three either (SPEC-05 TR-GT2-8)
+gpu_ternary/gt2_pt5x2 cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no packed trit view, PT5x2 included (SPEC-05 TR-P52-6)
+gpu_ternary/gt2_router cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no packed trit view (SPEC-05 TR-GT2-8)
+gpu_ternary/gt2_t2_faults cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no T2 value (as T1 and T27, OQ-474 A)
+gpu_ternary/gt2_t2_values cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability type back_qbe writes no T2 value (as T1 and T27, OQ-474 A)
 kernel/call_depth_limit cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability entry back_qbe writes no kernel copy, so a module whose kernel calls a function is refused (OQ-502)
 kernel/call_export_helper cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability entry back_qbe writes no kernel copy, so a module whose kernel calls a function is refused (OQ-502)
 kernel/call_fault_in_callee cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability entry back_qbe writes no kernel copy, so a module whose kernel calls a function is refused (OQ-502)
@@ -148,7 +177,9 @@ kernel/call_fuel_in_callee cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability entry 
 kernel/call_helpers cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability entry back_qbe writes no kernel copy, so a module whose kernel calls a function is refused (OQ-502)
 kernel/call_long_helper cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability entry back_qbe writes no kernel copy, so a module whose kernel calls a function is refused (OQ-502)
 kernel/lane_q_half_sweep cintc/gpu-cuda E_UNSUPPORTED BACK-05 capability fixed the cuda profile refuses fixed point until back_ptx emits its operations (box 15 ruling BX15-01; S-1 U-1, OQ-338)
+kernel/lane_q_half_sweep cintc/gpu-metal E_UNSUPPORTED BACK-05 capability fixed gpu-metal applies the kernel check of gpu-cuda, so it refuses fixed point while back_ptx does (GT2-6, SPEC-09 BACK-20)
 kernel/lane_q_i16_halving cintc/gpu-cuda E_UNSUPPORTED BACK-05 capability builtin the cuda profile refuses the lane Q built-ins in a kernel until back_ptx emits them (S-1 U-1, OQ-338)
+kernel/lane_q_i16_halving cintc/gpu-metal E_UNSUPPORTED BACK-05 capability builtin gpu-metal applies the kernel check of gpu-cuda, so it refuses the lane Q built-ins while back_ptx does (GT2-6, SPEC-09 BACK-20)
 memory/frame_arena_counts_elements cint-seed C9003 EMIT-30 the seed admits a local array of at most 4,096 bytes
 memory/frame_arena_recursion_exhausts cint-seed C9003 EMIT-30 the seed admits a local array of at most 4,096 bytes
 memory/frame_arena_released_at_block_exit cint-seed C9003 EMIT-30 the seed admits a local array of at most 4,096 bytes
@@ -188,9 +219,15 @@ ternary/scalar_tr27_narrow_i32 cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability ty
 view/copy_shape_assignment cint-seed C9102 SEED-OQ-06 the seed refuses whole-array assignment
 view/copy_shape_empty_source cint-seed C9102 SEED-OQ-06 the seed refuses whole-array assignment
 view/copy_shape_zero_elements cint-seed C9102 SEED-OQ-06 the seed refuses whole-array assignment
+view/fwht64 cintc/cpu-qbe E_UNSUPPORTED BACK-18 capability node back_qbe writes no fwht64 or fwht64_scale node (SO_FWHT); cpu-c17 and cpu-sir-interp run them through rt/cint_gt2.c
 view/shape_mismatch_runtime cint-seed C9102 SEED-OQ-05 the seed checks the shapes of views passed between CINT functions at compile time only
 wide/kernel_add_overflow_u256 cintc/gpu-cuda E_UNSUPPORTED BACK-05 capability wide the cuda profile refuses U128 to U512 (box 15 ruling BX15-01)
+wide/kernel_add_overflow_u256 cintc/gpu-metal E_UNSUPPORTED BACK-05 capability wide gpu-metal applies the kernel check of gpu-cuda, so it refuses the wide integers while back_ptx does (GT2-6, SPEC-09 BACK-20)
 wide/kernel_alias_descriptors_i256 cintc/gpu-cuda E_UNSUPPORTED BACK-05 capability wide the cuda profile refuses I128 to I1024 (box 15 ruling BX15-01)
+wide/kernel_alias_descriptors_i256 cintc/gpu-metal E_UNSUPPORTED BACK-05 capability wide gpu-metal applies the kernel check of gpu-cuda, so it refuses the wide integers while back_ptx does (GT2-6, SPEC-09 BACK-20)
 wide/kernel_alias_descriptors_u128 cintc/gpu-cuda E_UNSUPPORTED BACK-05 capability wide the cuda profile refuses U128 to U512 (box 15 ruling BX15-01)
+wide/kernel_alias_descriptors_u128 cintc/gpu-metal E_UNSUPPORTED BACK-05 capability wide gpu-metal applies the kernel check of gpu-cuda, so it refuses the wide integers while back_ptx does (GT2-6, SPEC-09 BACK-20)
 wide/kernel_mul_overflow_i128 cintc/gpu-cuda E_UNSUPPORTED BACK-05 capability wide the cuda profile refuses I128 to I1024 (box 15 ruling BX15-01)
+wide/kernel_mul_overflow_i128 cintc/gpu-metal E_UNSUPPORTED BACK-05 capability wide gpu-metal applies the kernel check of gpu-cuda, so it refuses the wide integers while back_ptx does (GT2-6, SPEC-09 BACK-20)
 wide/kernel_reduce_sum_i512 cintc/gpu-cuda E_UNSUPPORTED BACK-05 capability wide the cuda profile refuses I128 to I1024 (box 15 ruling BX15-01)
+wide/kernel_reduce_sum_i512 cintc/gpu-metal E_UNSUPPORTED BACK-05 capability wide gpu-metal applies the kernel check of gpu-cuda, so it refuses the wide integers while back_ptx does (GT2-6, SPEC-09 BACK-20)

@@ -17,12 +17,26 @@ static size_t padded(size_t bytes)
     return bytes == 0u ? 8u : (bytes + 7u) & ~(size_t)7u;
 }
 
-/* Packed outputs currently come from rank-two locals, including slices
- * through private parameters. Each item writes one row in a separate
+/* Packed outputs come from rank-two locals or rank-three banks, including
+ * slices through private parameters. Each item writes one row in a separate
  * zero-filled stage. Prove the destination also selects exclusive bytes
- * before the dispatch charge. A view's length alone cannot identify padding. */
+ * before the dispatch charge. A view's length alone cannot identify padding.
+ * A bank is proved one matrix at a time (SPEC-05 TR-GT2-8). */
 static bool packed_rows(const cint_ctx *ctx, const cint_vdesc *v, unsigned group)
 {
+    if (v != NULL && v->rank == 3) {
+        cint_vdesc m = *v;
+        m.rank = 2;
+        m.shape[0] = v->shape[1];
+        m.shape[1] = v->shape[2];
+        m.stride[0] = v->stride[1];
+        m.stride[1] = v->stride[2];
+        for (int64_t a = 0; a < v->shape[0]; a++) {
+            m.origin = v->origin + a * v->stride[0];
+            if (!packed_rows(ctx, &m, group)) return false;
+        }
+        return v->shape[0] >= 0;
+    }
     if ((group != 4u && group != 5u) || v == NULL || v->rank != 2 || v->stride[1] != 1 ||
         v->origin % group != 0 || v->stride[0] % group != 0 || v->shape[0] < 0 || v->shape[1] < 0)
         return false;

@@ -1,0 +1,14 @@
+// case: view/fwht64_readonly_c2067
+// clause: SPEC-05 TR-GT2-4 (the output is a writable place)
+// subset: cint-core-1 (built-in fwht64 and fwht64_scale)
+// entry: run; args: none
+// spec outcome: compile error C2067 at 12:12, the output
+
+export I64 run() {
+    I32[64] a;
+    I32[64] b;
+    fill(b, 1);
+    in I32[_] v = a;
+    fwht64(v, b);
+    return a[0] as I64;
+}

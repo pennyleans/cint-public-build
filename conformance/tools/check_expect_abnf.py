@@ -7,7 +7,7 @@ SEG = r"[A-Za-z0-9_.-]+"; PATH = SEG + r"(?:/" + SEG + r")*"; TEXT = r"[!-~](?: 
 CNT = r"(?:0|[1-9][0-9]*)"; INT = "-?" + CNT; POSN = PATH + r":[1-9][0-9]*:[1-9][0-9]*"
 NAME = r"[A-Za-z_][A-Za-z0-9_]*"; MOD = NAME + r"(?:\." + NAME + r")*"   # CONF-12
 QT = r"Q[1-9][0-9]*\.%s" % CNT                                         # format 5: q-type (rule 14)
-IT = r"(?:I(?:8|16|32|64|128|256|512|1024)|U(?:8|16|32|64|128|256|512)|T(?:1|27))"  # U128 to U512: format 5; T1, T27: 7
+IT = r"(?:I(?:8|16|32|64|128|256|512|1024)|U(?:8|16|32|64|128|256|512)|T(?:1|27|2))"  # U128 to U512: format 5; T1, T2, T27: 7
 TV = r"(?:(?:%s|Z) %s|Bool (?:true|false)|%s raw %s)" % (IT, INT, QT, INT)
 REC = lambda p: (r"{p}code E_[A-Z_]+\n{p}operation [a-z0-9_.]+\n(?:{p}operand {tv}\n)*"
                  r"{p}exact (?:{i}|none)\n{p}limit (?:{tv}|none)\n").format(p=re.escape(p), tv=TV, i=INT)
@@ -34,7 +34,7 @@ REFUSED = r"source reference\noutcome refused\nrefused\.reason %s\n" % TEXT
 FILE = re.compile(r"case %s\nclause %s\n(?:format [23457]\n)?(?:%s|%s|%s)" % (PATH, TEXT, RUN, COMP, REFUSED))
 LATE5 = re.compile(r"^(?:return|state\.global|error\.tag|(?:diagnostic\.)?fault\.[a-z-]+) (?:.* )?(?:U(?:128|256|512)|%s) "
                    % QT, re.M)                                          # a type of format 5 (rule 14)
-LATE7 = re.compile(r"^(?:return|state\.global|(?:diagnostic\.)?fault\.[a-z-]+) (?:.* )?(?:T1|T27|PT[45]) ",
+LATE7 = re.compile(r"^(?:return|state\.global|(?:diagnostic\.)?fault\.[a-z-]+) (?:.* )?(?:T1|T2|T27|PT[45]) ",
                    re.M)                                                # a type of format 7 (rule 16)
 IM54 = re.compile(r"^(?:return|state\.global|(?:diagnostic\.)?fault\.[a-z-]+) (?:.* )?Q([0-9]+)\.([0-9]+) "
                   r"(?:raw (-?[0-9]+))?", re.M)                         # rule 14: i + f and the raw range of IM-54

@@ -1,0 +1,16 @@
+// case: gpu_ternary/gt2_t2_literal
+// clause: SPEC-05 TR-T2-6, TR-LIT-1, SPEC-01 IM-23
+// subset: cint-core-1 (GT kernels; unit GT2)
+// entry: run; args: none
+// 0tPPP is 13, outside T2's [-4, 4]: a compile error in T2 context.
+
+kernel check[n](in T2[n] a, out T2[n] b) over [i: n] {
+    b[i] = 0tPPP;
+}
+
+export I64 run() {
+    T2[1] a = [1];
+    T2[1] b;
+    check(a, b);
+    return b[0] as I64;
+}

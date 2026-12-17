@@ -151,7 +151,7 @@ static const char *form(uint32_t tag)
     switch (tag) {
     case 0x15: case 0x16: case 0x17: case 0x18: return "a wide integer";
     case 0x31: return "a fixed-point value";
-    case 0x41: case 0x42: return "a ternary value";
+    case 0x41: case 0x42: case 0x45: return "a ternary value";
     case 0x52: return "an array";
     case 0x71: return "a struct";
     case 0x72: return "an enum";

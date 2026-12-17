@@ -63,6 +63,10 @@ SIZE_ROWS = (
     ("cint_build.c", ("rt/cint_build.c",), 400, 600),
     ("cint_cuda.c", ("rt/cint_cuda.c",), 800, 1200),   # box 11 default BX11-08
     ("cint_cuda_dispatch.c", ("rt/cint_cuda_dispatch.c",), 500, 750),   # box 11 unit 4, Proposed
+    # SPEC-09 edition 73 (unit GT2, module GT2-6, BACK-20): the gpu-metal driver, its fold kernel and
+    # its Metal.framework bridge; Proposed.
+    ("cint_metal (rt/cint_metal.c, rt/cint_metal.h, rt/cint_metal_fold.h, rt/cint_metal_bridge.m)",
+     ("rt/cint_metal.c", "rt/cint_metal.h", "rt/cint_metal_fold.h", "rt/cint_metal_bridge.m"), 800, 1100),
     ("cint_state.c", ("rt/cint_state.c",), 2500, 4000),  # decisions 2026-10-06 on OQ-218, 2026-10-08 on OQ-235
     # Decision 2026-10-08 on OQ-240: recordings and replay, split from rt/cint_state.c.
     ("cint_rec.c", ("rt/cint_rec.c", "rt/cint_state_internal.h"), 1500, 2000),
@@ -88,6 +92,11 @@ SIZE_ROWS = (
     ("cint_fixed (rt/cint_fixed.c, rt/cint_fixed.h)", ("rt/cint_fixed.c", "rt/cint_fixed.h"), 1000, 1200),
     # SPEC-09 edition 61 (unit TS card TS-3, rt/OPEN.md RT-OQ-84): T1 and T27, included by rt/cint_rt.c; Proposed.
     ("cint_ternary (rt/cint_ternary.c, rt/cint_ternary.h)", ("rt/cint_ternary.c", "rt/cint_ternary.h"), 1000, 1300),
+    # SPEC-09 edition 70 (unit GT2, rt/OPEN.md RT-OQ-86): the group-scaled dots, included by rt/cint_rt.c; Proposed.
+    ("cint_gt2 (rt/cint_gt2.c, rt/cint_gt2.h)", ("rt/cint_gt2.c", "rt/cint_gt2.h"), 800, 1100),
+    # SPEC-09 edition 75 (unit GT2 host registration, rt/OPEN.md RT-OQ-93): PT5 and PT4 rows of a host,
+    # included by rt/cint_rt.c; Proposed.
+    ("cint_packed.c", ("rt/cint_packed.c",), 150, 200),
     # SPEC-09 edition 64 (OQ-504, rt/OPEN.md RT-OQ-85): kernel threads, included by rt/cint_rt.c; Proposed.
     ("cint_par (rt/cint_par.c, rt/cint_par.h)", ("rt/cint_par.c", "rt/cint_par.h"), 450, 600),
     ("cint_simd.h", ("rt/cint_simd.h",), 350, 500),

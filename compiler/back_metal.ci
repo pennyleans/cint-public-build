@@ -1,0 +1,1853 @@
+// compiler/back_metal.ci: the device code of the `gpu-metal` backend, Metal Shading Language
+// for the work-item bodies of a module's kernels (unit GT2, GT2-6; SPEC-02 B-17; SPEC-09
+// BACK-17).
+//
+// A `gpu-metal` build is the `gpu-cuda` build with this text in place of the PTX: the host
+// path, the staging, the fuel, the fault word and its replay are those of rt/cint_cuda.h,
+// which rt/cint_metal.c implements on Metal. back_ptx.check_ptx admits the kernels for both
+// backends, so this module writes every kernel and kernel copy that back_ptx writes, from the
+// same SIR nodes, with the same parameters in the same order (back_ptx.ci, its header):
+// write_msl writes one MSL 3.1 source, the helpers of msl_prelude, then a
+// `struct <prefix><name>_p` and a `kernel void <prefix><name>` per kernel, whose parameter
+// block is buffer(0) and whose work-item is i = p_base + thread_position_in_grid.
+//
+// Values. A temporary t<k> and a register s<j> hold the 64-bit canonical form of their type,
+// as back_ptx's do: sign-extended when signed, zero-extended otherwise, 0 or 1 for Bool. Every
+// operation with a fault or a narrow result is a prelude helper (cm_*), which returns true for
+// a fault. A device address is a ulong (MTLBuffer.gpuAddress), cast to a pointer where it is
+// read or written; a view descriptor is the 11 words of cint_vdesc, P.a<j>[h] for a parameter
+// and v<k>[h] for a view the item derives from one. A private array is the item's own array
+// la<j> of its element type.
+//
+// Control. A body is a pc machine, `for (;;) switch (pc)`, its labels and jumps those of
+// back_ptx.ptx_body; pc is volatile. Apple's GPU compiler rewrites a loop whose sum grows by
+// its own counter into a closed form in 65 bits that its backend cannot lower (the service
+// aborts; seen on macOS 27.0.1, M4); a volatile pc hides the induction from that rewrite.
+// FAULT records the item with atomic_min on the fault word and returns; STOP stores the charge
+// (B-16c). A kernel copy (OQ-502) is a function of its scalar parameters, the item, the fault
+// word, the depth left, the charge (a reference) and the allowance; its status st tells its
+// caller to return after a fault (1) or to stop (2).
+
+import emit;
+import fold;
+import lowering;
+import scan;
+import verify;
+import back_ptx;
+
+void w_str[b, n](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] s) {
+    emit.w_text(w, dst, s);
+}
+
+void nl[b](inout emit.Writer[_] w, inout U8[b] dst) {
+    emit.w_nl(w, dst);
+}
+
+void w_line[b, n](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] s) {
+    emit.w_text(w, dst, s);
+    emit.w_nl(w, dst);
+}
+
+void w_num[b](inout emit.Writer[_] w, inout U8[b] dst, I64 v) {
+    emit.w_i64(w, dst, v);
+}
+
+// v as an MSL `long` expression: decimal up to I32.MAX, else its bits in hex.
+void w_lit[b](inout emit.Writer[_] w, inout U8[b] dst, I64 v) {
+    if (v >= 0 && v <= 2147483647) {
+        w_num(w, dst, v);
+        return;
+    }
+    w_str(w, dst, "(long)0x");
+    emit.w_hex(w, dst, v as% U64, 16);
+    w_str(w, dst, "ul");
+}
+
+void w_bool[b](inout emit.Writer[_] w, inout U8[b] dst, Bool v) {
+    if (v) {
+        w_str(w, dst, "true");
+    } else {
+        w_str(w, dst, "false");
+    }
+}
+
+// `, <width>, <signed>` of type ty, the arguments of most helpers.
+void w_ws[b](inout emit.Writer[_] w, inout U8[b] dst, I32 ty) {
+    w_str(w, dst, ", ");
+    w_num(w, dst, back_ptx.width(ty));
+    w_str(w, dst, ", ");
+    w_bool(w, dst, lowering.is_signed(ty));
+}
+
+// The MSL type of an element of type ty (Bool: uchar).
+void w_ety[b](inout emit.Writer[_] w, inout U8[b] dst, I32 ty) {
+    if (!lowering.is_signed(ty)) {
+        emit.w_byte(w, dst, 'u');
+    }
+    switch (back_ptx.width(ty)) {
+        case 8: w_str(w, dst, "char");
+        case 16: w_str(w, dst, "short");
+        case 32: w_str(w, dst, "int");
+        default: w_str(w, dst, "long");
+    }
+}
+
+void w_tok[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in scan.Token[t] toks, I64 tk) {
+    emit.w_bytes(w, dst, text, lowering.name_at(toks, tk), lowering.name_len(toks, tk));
+}
+
+// Operand v: t<k> for node v's temporary, s<j> for register j.
+void w_op[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir, I64 v) {
+    if (v >= 0) {
+        emit.w_byte(w, dst, 't');
+        w_num(w, dst, sir[v].dst as I64);
+    } else {
+        emit.w_byte(w, dst, 's');
+        w_num(w, dst, -v - 1);
+    }
+}
+
+// `, <operand v>`.
+void w_arg[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir, I64 v) {
+    w_str(w, dst, ", ");
+    w_op(w, dst, sir, v);
+}
+
+// `    t<k> = `, node i's temporary assigned.
+void w_set[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir, I64 i) {
+    w_str(w, dst, "    t");
+    w_num(w, dst, sir[i].dst as I64);
+    w_str(w, dst, " = ");
+}
+
+// `, t<k>)) <FAULT>`: the result argument of a helper call and the fault that ends the line.
+void w_done[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir, I64 i, Bool cp) {
+    w_str(w, dst, ", t");
+    w_num(w, dst, sir[i].dst as I64);
+    w_str(w, dst, "))");
+    w_fault(w, dst, cp);
+}
+
+void w_reg[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.SirFunc[_] funcs, I64 fn, I64 k) {
+    emit.w_byte(w, dst, 's');
+    w_num(w, dst, back_ptx.reg_of(funcs, fn, k));
+}
+
+// The parameter block member of slot k: a<j> for parameter j, l<j> for local j.
+void w_param[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.SirFunc[_] funcs, I64 fn, I64 k) {
+    I64 p0 = funcs[fn].pslot0 as I64;
+    if (k < p0 + (funcs[fn].nparam as I64)) {
+        emit.w_byte(w, dst, 'a');
+        w_num(w, dst, k - p0);
+    } else {
+        emit.w_byte(w, dst, 'l');
+        w_num(w, dst, k - (funcs[fn].lslot0 as I64));
+    }
+}
+
+// Word h of view slot k's descriptor: v<k>[h] when the item derives it, else its parameter's.
+void w_d[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.SirFunc[_] funcs, I64 fn, I64 k, Bool inner, I64 h) {
+    if (inner) {
+        emit.w_byte(w, dst, 'v');
+        w_num(w, dst, k);
+    } else {
+        w_str(w, dst, "P.");
+        w_param(w, dst, funcs, fn, k);
+    }
+    emit.w_byte(w, dst, '[');
+    w_num(w, dst, h);
+    emit.w_byte(w, dst, ']');
+}
+
+// `(ulong)<word h of k>`.
+void w_du[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.SirFunc[_] funcs, I64 fn, I64 k, Bool inner, I64 h) {
+    w_str(w, dst, "(ulong)");
+    w_d(w, dst, funcs, fn, k, inner, h);
+}
+
+// `(ulong)<base of k> + (ulong)<origin of k>`: the byte address of an I8 row's first element.
+void w_row[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.SirFunc[_] funcs, I64 fn, I64 k, Bool inner) {
+    w_du(w, dst, funcs, fn, k, inner, 0);
+    w_str(w, dst, " + ");
+    w_du(w, dst, funcs, fn, k, inner, 1);
+}
+
+// The private array of slot k: la<j>.
+void w_local[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.SirFunc[_] funcs, I64 fn, I64 k) {
+    w_str(w, dst, "la");
+    w_num(w, dst, back_ptx.reg_of(funcs, fn, k));
+}
+
+// The pc of label `suffix` of node i: h loop head, e end, n next, f false arm, c case.
+I64 pc_of(in lowering.SirFunc[_] funcs, I64 fn, I64 i, U8 suffix) {
+    I64 code = 5;
+    if (suffix == 'h') { code = 1; }
+    if (suffix == 'e') { code = 2; }
+    if (suffix == 'n') { code = 3; }
+    if (suffix == 'f') { code = 4; }
+    return (i - (funcs[fn].first as I64)) * 8 + code;
+}
+
+void w_label[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.SirFunc[_] funcs, I64 fn, I64 i, U8 suffix) {
+    w_str(w, dst, "    case ");
+    w_num(w, dst, pc_of(funcs, fn, i, suffix));
+    w_line(w, dst, ":");
+}
+
+// ` { pc = <label>; continue; }` and the line's end.
+void w_go[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.SirFunc[_] funcs, I64 fn, I64 i, U8 suffix) {
+    w_str(w, dst, " {{ pc = ");
+    w_num(w, dst, pc_of(funcs, fn, i, suffix));
+    w_line(w, dst, "; continue; }}");
+}
+
+void w_jump[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.SirFunc[_] funcs, I64 fn, I64 i, U8 suffix) {
+    w_str(w, dst, "   ");
+    w_go(w, dst, funcs, fn, i, suffix);
+}
+
+// FAULT and STOP, each ending a line: in a kernel, or in a kernel copy (cp).
+void w_fault[b](inout emit.Writer[_] w, inout U8[b] dst, Bool cp) {
+    if (cp) {
+        w_line(w, dst, " {{ cm_fault(kf, ki); st = 1; return 0; }}");
+    } else {
+        w_line(w, dst, " {{ cm_fault(P.p_fault, ki); return; }}");
+    }
+}
+
+void w_stop[b](inout emit.Writer[_] w, inout U8[b] dst, Bool cp) {
+    if (cp) {
+        w_line(w, dst, " {{ st = 2; return 0; }}");
+    } else {
+        w_line(w, dst, " {{ cm_stop(ks, kc, rec); return; }}");
+    }
+}
+
+// add, sub, mul (any form), `/`, `%`, the shifts, and, or, xor, of I8 to U64 or Bool.
+void m_bin[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir, I64 i, Bool cp) {
+    I32 op = sir[i].c;
+    I32 ty = sir[i].ty;
+    I64 va = sir[i].a as I64;
+    I64 vb = sir[i].b as I64;
+    if (op >= lowering.B_AND) {
+        w_set(w, dst, sir, i);
+        w_op(w, dst, sir, va);
+        if (op == lowering.B_AND) { w_str(w, dst, " & "); }
+        if (op == lowering.B_OR) { w_str(w, dst, " | "); }
+        if (op == lowering.B_XOR) { w_str(w, dst, " ^ "); }
+        w_op(w, dst, sir, vb);
+        w_line(w, dst, ";");
+        return;
+    }
+    if (op == lowering.B_DIV || op == lowering.B_REM) {
+        w_str(w, dst, "    if (cm_div(");
+        w_bool(w, dst, op == lowering.B_DIV);
+    } else if (op == lowering.B_SHL || op == lowering.B_SHR) {
+        w_str(w, dst, "    if (cm_shift(");
+        w_bool(w, dst, op == lowering.B_SHL);
+        w_str(w, dst, ", ");
+        if (sir[i].f == 1) { w_str(w, dst, "1"); } else { w_str(w, dst, "0"); }
+    } else {
+        w_str(w, dst, "    if (cm_arith(");
+        w_num(w, dst, (op - lowering.B_ADD) as I64);
+        w_str(w, dst, ", ");
+        w_num(w, dst, sir[i].f as I64);
+    }
+    w_ws(w, dst, ty);
+    w_arg(w, dst, sir, va);
+    w_arg(w, dst, sir, vb);
+    w_done(w, dst, sir, i, cp);
+}
+
+// Unary `-` (checked, form 0, or wrapping), `~`, and `!` of a Bool.
+void m_un[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir, I64 i, Bool cp) {
+    I32 ty = sir[i].ty;
+    I64 va = sir[i].a as I64;
+    if (sir[i].c == lowering.U_LNOT) {
+        w_set(w, dst, sir, i);
+        w_op(w, dst, sir, va);
+        w_line(w, dst, " ^ 1;");
+        return;
+    }
+    if (sir[i].c == lowering.U_NOT) {
+        w_set(w, dst, sir, i);
+        w_str(w, dst, "cm_norm(~");
+        w_op(w, dst, sir, va);
+        w_ws(w, dst, ty);
+        w_line(w, dst, ");");
+        return;
+    }
+    w_str(w, dst, "    if (cm_neg(");
+    if (sir[i].f == 0) { w_str(w, dst, "0"); } else { w_str(w, dst, "1"); }
+    w_ws(w, dst, ty);
+    w_arg(w, dst, sir, va);
+    w_done(w, dst, sir, i, cp);
+}
+
+// The helper form of a conversion form c: 0 checked, 1 wrapping, 2 saturating.
+I64 as_form(I32 c) {
+    if (c == lowering.AS_SAT) { return 2; }
+    return c as I64;
+}
+
+// `as` between I8 to U64 and Bool (SPEC-01 4.3).
+void m_as[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir, I64 i, Bool cp) {
+    I32 from = sir[i].f;
+    w_str(w, dst, "    if (cm_as(");
+    w_num(w, dst, as_form(sir[i].c));
+    w_ws(w, dst, from);
+    w_str(w, dst, ", ");
+    w_bool(w, dst, from == lowering.T_BOOL);
+    w_ws(w, dst, sir[i].ty);
+    w_arg(w, dst, sir, sir[i].a as I64);
+    w_done(w, dst, sir, i, cp);
+}
+
+// `, <top>, <ntop>`: the largest magnitude of type ty, positive then negative, as ulong.
+void w_tops[b](inout emit.Writer[_] w, inout U8[b] dst, I32 ty) {
+    U64 top = fold.ty_max(ty as I64);
+    U64 ntop = top;
+    if (lowering.is_signed(ty) && !lowering.is_tern(ty)) {
+        ntop = 0 -% fold.ty_min(ty as I64);
+    }
+    w_str(w, dst, ", (ulong)");
+    w_lit(w, dst, top as% I64);
+    w_str(w, dst, ", (ulong)");
+    w_lit(w, dst, ntop as% I64);
+}
+
+// Ternary operations (SPEC-05 TR-GT-1, back_ptx.ptx_tern): T1, T2 and T27 arithmetic and
+// conversions, sign, and the digit builtins of any integer type.
+void m_tern[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir, I64 i, Bool cp) {
+    I32 op = sir[i].op & lowering.OP_MASK;
+    I32 ty = sir[i].ty;
+    I32 c = sir[i].c;
+    I64 f = sir[i].f as I64;
+    I64 va = sir[i].a as I64;
+    I64 vb = sir[i].b as I64;
+    I64 bound = fold.ty_max(ty as I64) as% I64;
+    if ((op == lowering.SO_BIN && (c == lowering.B_DIV || c == lowering.B_REM)) ||
+            (op == lowering.SO_AS && !lowering.is_tern(ty) && c == 0)) {
+        if (op == lowering.SO_BIN) {
+            m_bin(w, dst, sir, i, cp);
+        } else {
+            m_as(w, dst, sir, i, cp);
+        }
+        return;
+    }
+    if (op == lowering.SO_UN) {
+        w_set(w, dst, sir, i);
+        w_str(w, dst, "(long)(0 - (ulong)");
+        w_op(w, dst, sir, va);
+        w_line(w, dst, ");");
+        return;
+    }
+    if (op == lowering.SO_AS) {
+        w_set(w, dst, sir, i);
+        if (lowering.is_tern(ty)) {
+            w_op(w, dst, sir, va);
+            w_line(w, dst, ";");
+            w_str(w, dst, "    if (cm_trange(");
+            w_num(w, dst, as_form(c));
+            w_str(w, dst, ", ");
+            w_bool(w, dst, lowering.is_signed(f as I32));
+            w_str(w, dst, ", ");
+            w_lit(w, dst, bound);
+            w_done(w, dst, sir, i, cp);
+        } else if (c == lowering.AS_SAT) {
+            // Every ternary value fits I64: clamp to the target, signed.
+            I64 lo = fold.ty_min(ty as I64) as% I64;
+            w_op(w, dst, sir, va);
+            w_str(w, dst, " < ");
+            w_lit(w, dst, lo);
+            w_str(w, dst, " ? ");
+            w_lit(w, dst, lo);
+            w_str(w, dst, " : ");
+            w_op(w, dst, sir, va);
+            w_line(w, dst, ";");
+            if (back_ptx.width(ty) < 64) {
+                w_str(w, dst, "    if (t");
+                w_num(w, dst, sir[i].dst as I64);
+                w_str(w, dst, " > ");
+                w_lit(w, dst, bound);
+                w_str(w, dst, ") t");
+                w_num(w, dst, sir[i].dst as I64);
+                w_str(w, dst, " = ");
+                w_lit(w, dst, bound);
+                w_line(w, dst, ";");
+            }
+        } else {
+            w_str(w, dst, "cm_norm(");
+            w_op(w, dst, sir, va);
+            w_ws(w, dst, ty);
+            w_line(w, dst, ");");
+        }
+        return;
+    }
+    if (op == lowering.SO_BUILTIN) {
+        I32 src = lowering.builtin_opty(sir, i);
+        if (f == fold.BI_SIGN) {
+            w_set(w, dst, sir, i);
+            w_op(w, dst, sir, va);
+            w_str(w, dst, " == 0 ? 0 : ");
+            if (lowering.is_signed(src)) {
+                w_op(w, dst, sir, va);
+                w_str(w, dst, " < 0 ? -1 : ");
+            }
+            w_line(w, dst, "1;");
+            return;
+        }
+        // trit 0, shl3 1, rescale3 2, rescale3_rem 3, against the digits of src.
+        I64 top = fold.trit_cap(src as I64);
+        if (f == fold.BI_TRIT) { top -= 1; }
+        w_str(w, dst, "    if (cm_digit(");
+        w_num(w, dst, f - fold.BI_TRIT);
+        w_str(w, dst, ", ");
+        w_bool(w, dst, lowering.is_signed(src));
+        w_str(w, dst, ", ");
+        w_num(w, dst, top);
+        w_tops(w, dst, src);
+        w_arg(w, dst, sir, va);
+        w_arg(w, dst, sir, vb);
+        w_done(w, dst, sir, i, cp);
+        return;
+    }
+    if (c == lowering.B_MUL && ty != lowering.T_T1 && ty != lowering.T_T2) {
+        // The product of magnitudes, its sign from the operands' (T27).
+        w_str(w, dst, "    if (cm_tmul(");
+        w_num(w, dst, f);
+        w_str(w, dst, ", true");
+        w_tops(w, dst, ty);
+        w_str(w, dst, ", cm_mag(");
+        w_op(w, dst, sir, va);
+        w_str(w, dst, ", true), cm_mag(");
+        w_op(w, dst, sir, vb);
+        w_str(w, dst, ", true), (");
+        w_op(w, dst, sir, va);
+        w_str(w, dst, " ^ ");
+        w_op(w, dst, sir, vb);
+        w_str(w, dst, ") < 0");
+        w_done(w, dst, sir, i, cp);
+        return;
+    }
+    // T1 and T2 products, and every sum or difference: exact in 64 bits, then ranged (T1's
+    // product is always in range).
+    w_set(w, dst, sir, i);
+    w_str(w, dst, "(long)((ulong)");
+    w_op(w, dst, sir, va);
+    if (c == lowering.B_ADD) { w_str(w, dst, " + (ulong)"); }
+    if (c == lowering.B_SUB) { w_str(w, dst, " - (ulong)"); }
+    if (c == lowering.B_MUL) { w_str(w, dst, " * (ulong)"); }
+    w_op(w, dst, sir, vb);
+    w_line(w, dst, ");");
+    if (ty == lowering.T_T1 && c == lowering.B_MUL) { return; }
+    w_str(w, dst, "    if (cm_trange(");
+    w_num(w, dst, f);
+    w_str(w, dst, ", true, ");
+    w_lit(w, dst, bound);
+    w_done(w, dst, sir, i, cp);
+}
+
+// abs, uabs, min, max, clamp, rotl, rotr, muldiv, rand_u64 (back_ptx.ptx_builtin).
+void m_builtin[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir, I64 i, Bool cp) {
+    I64 id = sir[i].f as I64;
+    I32 ty = lowering.builtin_opty(sir, i);
+    Bool sg = lowering.is_signed(ty);
+    I64 va = sir[i].a as I64;
+    I64 vb = sir[i].b as I64;
+    I64 vc = sir[i].c as I64;
+    switch (id) {
+        case fold.BI_ABS, fold.BI_UABS:
+            w_str(w, dst, "    if (cm_abs(");
+            w_bool(w, dst, id == fold.BI_ABS && sg);
+            w_str(w, dst, ", ");
+            w_bool(w, dst, sg);
+            w_str(w, dst, ", ");
+            w_lit(w, dst, fold.ty_min(ty as I64) as% I64);
+            w_arg(w, dst, sir, va);
+            w_done(w, dst, sir, i, cp);
+        case fold.BI_MIN, fold.BI_MAX:
+            w_set(w, dst, sir, i);
+            w_str(w, dst, "cm_lt(");
+            w_op(w, dst, sir, va);
+            w_arg(w, dst, sir, vb);
+            w_str(w, dst, ", ");
+            w_bool(w, dst, sg);
+            w_str(w, dst, ") ? ");
+            if (id == fold.BI_MIN) {
+                w_op(w, dst, sir, va);
+                w_str(w, dst, " : ");
+                w_op(w, dst, sir, vb);
+            } else {
+                w_op(w, dst, sir, vb);
+                w_str(w, dst, " : ");
+                w_op(w, dst, sir, va);
+            }
+            w_line(w, dst, ";");
+        case fold.BI_CLAMP:
+            w_str(w, dst, "    if (cm_clamp(");
+            w_bool(w, dst, sg);
+            w_arg(w, dst, sir, va);
+            w_arg(w, dst, sir, vb);
+            w_arg(w, dst, sir, vc);
+            w_done(w, dst, sir, i, cp);
+        case fold.BI_ROTL, fold.BI_ROTR:
+            w_str(w, dst, "    if (cm_rot(");
+            w_bool(w, dst, id == fold.BI_ROTL);
+            w_ws(w, dst, sir[i].ty);
+            w_arg(w, dst, sir, va);
+            w_arg(w, dst, sir, vb);
+            w_done(w, dst, sir, i, cp);
+        case fold.BI_MULDIV:
+            I32 rty = sir[i].ty;
+            Bool rsg = lowering.is_signed(rty);
+            w_str(w, dst, "    if (cm_muldiv(");
+            w_num(w, dst, sir[i].val & 255);
+            w_str(w, dst, ", ");
+            w_bool(w, dst, sg);
+            w_str(w, dst, ", ");
+            w_bool(w, dst, back_ptx.width(ty) == 64);
+            w_str(w, dst, ", ");
+            w_bool(w, dst, rsg);
+            w_str(w, dst, ", ");
+            w_bool(w, dst, rsg || back_ptx.width(rty) < 64);
+            w_str(w, dst, ", (ulong)");
+            w_lit(w, dst, fold.ty_max(rty as I64) as% I64);
+            w_str(w, dst, ", ");
+            w_bool(w, dst, sg && rsg && !lowering.is_tern(rty));
+            w_arg(w, dst, sir, va);
+            w_arg(w, dst, sir, vb);
+            w_arg(w, dst, sir, vc);
+            w_done(w, dst, sir, i, cp);
+        case fold.BI_RAND_U64:
+            w_set(w, dst, sir, i);
+            w_str(w, dst, "cm_rand(");
+            w_op(w, dst, sir, va);
+            w_arg(w, dst, sir, vb);
+            w_arg(w, dst, sir, vc);
+            w_line(w, dst, ");");
+        default:
+            return;
+    }
+}
+
+// Dispatch once (back_ptx.ptx_switch): the first item that holds the value picks its case.
+void m_switch[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs,
+        I64 fn, I64 sw) {
+    I64 c = sir[sw].b as I64;
+    I64 dflt = -1;
+    Bool sg = lowering.is_signed(sir[sw].ty);
+    while (c >= 0) {
+        if ((sir[c].op & lowering.OP_MASK) == lowering.SO_DEFAULT) { dflt = c; }
+        I64 j = c + 1;
+        while ((sir[j].op & lowering.OP_MASK) == lowering.SO_ITEM) {
+            if (verify.whole_item(sir, sw, j)) {
+                w_jump(w, dst, funcs, fn, c, 'c');
+                return;
+            }
+            w_str(w, dst, "    if (");
+            if (sir[j].val == sir[j + 1].val) {
+                w_op(w, dst, sir, sir[sw].a as I64);
+                w_str(w, dst, " == ");
+                w_lit(w, dst, sir[j].val);
+            } else {
+                for h in 0..2 {
+                    if (h == 1) { w_str(w, dst, " && "); }
+                    w_str(w, dst, "!cm_lt(");
+                    if (h == 0) {
+                        w_op(w, dst, sir, sir[sw].a as I64);
+                        w_str(w, dst, ", ");
+                        w_lit(w, dst, sir[j].val);
+                    } else {
+                        w_lit(w, dst, sir[j + 1].val);
+                        w_str(w, dst, ", ");
+                        w_op(w, dst, sir, sir[sw].a as I64);
+                    }
+                    w_str(w, dst, ", ");
+                    w_bool(w, dst, sg);
+                    emit.w_byte(w, dst, ')');
+                }
+            }
+            emit.w_byte(w, dst, ')');
+            w_go(w, dst, funcs, fn, c, 'c');
+            j += 2;
+        }
+        c = sir[c].b as I64;
+    }
+    if (dflt >= 0) {
+        w_jump(w, dst, funcs, fn, dflt, 'c');
+    } else {
+        w_jump(w, dst, funcs, fn, sw, 'e');
+    }
+}
+
+// A slice of view a (SPEC-03 V-4; back_ptx.ptx_slice).
+void m_slice[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir, I64 i, Bool cp) {
+    I64 vb = sir[i].b as I64;
+    I64 vc = sir[i].c as I64;
+    w_str(w, dst, "    if (cm_slice(v");
+    w_num(w, dst, sir[i].a as I64);
+    w_str(w, dst, ", ");
+    w_num(w, dst, (sir[i].f as I64) % 8);
+    for h in 0..2 {
+        I64 v = vb;
+        if (h == 1) { v = vc; }
+        w_str(w, dst, ", ");
+        w_bool(w, dst, v != lowering.NO_OPERAND);
+        w_str(w, dst, ", ");
+        if (v != lowering.NO_OPERAND) {
+            w_op(w, dst, sir, v);
+        } else {
+            w_str(w, dst, "0");
+        }
+    }
+    w_str(w, dst, ", ");
+    w_lit(w, dst, sir[i].val);
+    w_str(w, dst, ", ");
+    w_bool(w, dst, ((sir[i].f as I64) & 256) != 0);
+    w_str(w, dst, "))");
+    w_fault(w, dst, cp);
+}
+
+// The view nodes (back_ptx.ptx_view): a derived view's descriptor v<k>, and an extent.
+void m_view[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs,
+        in lowering.SirSlot[_] slots, I64 fn, I64 ki, I64 ke, I64 i, Bool cp) {
+    I64 a = sir[i].a as I64;
+    I64 bb = sir[i].b as I64;
+    I64 d = sir[i].f as I64;
+    switch (sir[i].op & lowering.OP_MASK) {
+        case lowering.SO_VBEGIN:
+            if (slots[bb].kind == lowering.SK_ARRAY) { return; }
+            Bool src = back_ptx.inner_view(sir, slots, ki, ke, bb);
+            Bool pair = lowering.array_elem(slots[bb].ty) == lowering.T_PT5X2;
+            for h in 0..11 {
+                // stride[3] of a PT5x2 view is P (SPEC-05 TR-P52-3).
+                if (h == 2 || (h >= 3 && (h - 3) % 4 >= lowering.slot_rank(slots, bb) && !(pair && h == 10))) {
+                    continue;
+                }
+                w_str(w, dst, "    ");
+                w_d(w, dst, funcs, fn, a, true, h);
+                w_str(w, dst, " = ");
+                w_d(w, dst, funcs, fn, bb, src, h);
+                w_line(w, dst, ";");
+            }
+        case lowering.SO_VPICK:
+            // SO_ICHECK already validated this dimension.
+            w_str(w, dst, "    v");
+            w_num(w, dst, a);
+            w_str(w, dst, "[1] = (long)((ulong)");
+            w_op(w, dst, sir, bb);
+            w_str(w, dst, " * ");
+            w_du(w, dst, funcs, fn, a, true, 7 + d);
+            w_str(w, dst, " + ");
+            w_du(w, dst, funcs, fn, a, true, 1);
+            w_line(w, dst, ");");
+        case lowering.SO_VSLICE:
+            m_slice(w, dst, sir, i, cp);
+        case lowering.SO_VEND:
+            I64 q = 0;
+            for h in 0..lowering.slot_rank(slots, bb) {
+                if (((sir[i].val >> h) & 1) != 0) { continue; }
+                if (q != h) {
+                    for g in 0..2 {
+                        w_str(w, dst, "    ");
+                        w_d(w, dst, funcs, fn, a, true, 3 + 4 * g + q);
+                        w_str(w, dst, " = ");
+                        w_d(w, dst, funcs, fn, a, true, 3 + 4 * g + h);
+                        w_line(w, dst, ";");
+                    }
+                }
+                q += 1;
+            }
+            // Match cint_pt_view after all slice checks, even on empty inputs: whole bytes
+            // at the origin and every outer stride (TR-GT2-8), unit stride within a row.
+            I64 group = lowering.group_size(lowering.array_elem(slots[a].ty));
+            if (group > 1) {
+                for h in 0..q {
+                    I64 field = 1;
+                    if (h >= 1) { field = 7 + h - 1; }
+                    w_str(w, dst, "    if (");
+                    w_d(w, dst, funcs, fn, a, true, field);
+                    w_str(w, dst, " % ");
+                    w_num(w, dst, group);
+                    w_str(w, dst, " != 0)");
+                    w_fault(w, dst, cp);
+                }
+                w_str(w, dst, "    if (");
+                w_d(w, dst, funcs, fn, a, true, 7 + q - 1);
+                w_str(w, dst, " != 1)");
+                w_fault(w, dst, cp);
+            }
+        default:
+            Bool derived = back_ptx.inner_view(sir, slots, ki, ke, a);
+            w_set(w, dst, sir, i);
+            if (d >= 0) {
+                w_d(w, dst, funcs, fn, a, derived, 3 + d);
+            } else {
+                w_str(w, dst, "(long)(1ul");
+                for h in 0..lowering.slot_rank(slots, a) {
+                    w_str(w, dst, " * ");
+                    w_du(w, dst, funcs, fn, a, derived, 3 + h);
+                }
+                emit.w_byte(w, dst, ')');
+            }
+            w_line(w, dst, ";");
+    }
+}
+
+// `, <element type code>, ` and the packed row of view k from its origin: base, origin, P.
+void w_prow[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.SirFunc[_] funcs, I64 fn, I64 k, Bool inner,
+        I32 et) {
+    if (et == lowering.T_PT5X2) {
+        w_str(w, dst, "10, ");
+    } else {
+        w_num(w, dst, lowering.group_size(et));
+        w_str(w, dst, ", ");
+    }
+    w_du(w, dst, funcs, fn, k, inner, 0);
+    w_str(w, dst, ", ");
+    w_d(w, dst, funcs, fn, k, inner, 1);
+    w_str(w, dst, ", ");
+    if (et == lowering.T_PT5X2) {
+        w_d(w, dst, funcs, fn, k, inner, 10);
+    } else {
+        w_str(w, dst, "0");
+    }
+}
+
+// dot and tdot (TR-GT-3/4; back_ptx.ptx_dot): shapes equal, the I8 dot's fuel units, then the
+// exact sum and its fit.
+void m_dot[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs,
+        in lowering.SirSlot[_] slots, I64 fn, I64 ki, I64 ke, I64 i, Bool cp) {
+    I64 a = sir[i].a as I64;
+    I64 x = sir[i].b as I64;
+    Bool da = back_ptx.inner_view(sir, slots, ki, ke, a);
+    Bool dx = back_ptx.inner_view(sir, slots, ki, ke, x);
+    I32 et = sir[i].val as I32;
+    w_str(w, dst, "    if (");
+    w_du(w, dst, funcs, fn, a, da, 3);
+    w_str(w, dst, " != ");
+    w_du(w, dst, funcs, fn, x, dx, 3);
+    emit.w_byte(w, dst, ')');
+    w_fault(w, dst, cp);
+    if (lowering.group_size(et) == 1) {
+        w_str(w, dst, "    kc += (");
+        w_du(w, dst, funcs, fn, a, da, 3);
+        w_str(w, dst, " + 63) >> 6;");
+        nl(w, dst);
+        w_str(w, dst, "    if (kc > ka)");
+        w_stop(w, dst, cp);
+        w_str(w, dst, "    if (cm_dot8(");
+        w_row(w, dst, funcs, fn, a, da);
+        w_str(w, dst, ", ");
+        w_d(w, dst, funcs, fn, a, da, 7);
+    } else {
+        w_str(w, dst, "    if (cm_dotp(");
+        w_prow(w, dst, funcs, fn, a, da, et);
+    }
+    w_str(w, dst, ", ");
+    w_row(w, dst, funcs, fn, x, dx);
+    w_str(w, dst, ", ");
+    w_d(w, dst, funcs, fn, x, dx, 7);
+    w_str(w, dst, ", ");
+    w_du(w, dst, funcs, fn, a, da, 3);
+    w_str(w, dst, ", ");
+    w_num(w, dst, back_ptx.width(sir[i].ty));
+    w_done(w, dst, sir, i, cp);
+}
+
+// gtdot(R, w, ls, x) (f 12) and gtdot32(w, x, j) (f 13) (SPEC-05 TR-GT2-1, TR-GT2-2).
+void m_gdot[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs,
+        in lowering.SirSlot[_] slots, I64 fn, I64 ki, I64 ke, I64 i, Bool cp) {
+    I64 a = sir[i].a as I64;
+    Bool scaled = sir[i].f == 12;
+    I64 x = sir[i].b as I64;
+    I64 ls = sir[i].b as I64;
+    if (scaled) { x = sir[i].c as I64; }
+    Bool da = back_ptx.inner_view(sir, slots, ki, ke, a);
+    Bool dx = back_ptx.inner_view(sir, slots, ki, ke, x);
+    if (scaled) {
+        w_str(w, dst, "    if (cm_gtdot(");
+    } else {
+        w_str(w, dst, "    if (cm_gtdot32(");
+    }
+    w_prow(w, dst, funcs, fn, a, da, sir[i].val as I32);
+    w_str(w, dst, ", ");
+    w_du(w, dst, funcs, fn, a, da, 3);
+    w_str(w, dst, ", ");
+    w_row(w, dst, funcs, fn, x, dx);
+    w_str(w, dst, ", ");
+    w_d(w, dst, funcs, fn, x, dx, 7);
+    w_str(w, dst, ", ");
+    w_du(w, dst, funcs, fn, x, dx, 3);
+    if (scaled) {
+        Bool dl = back_ptx.inner_view(sir, slots, ki, ke, ls);
+        w_str(w, dst, ", ");
+        w_row(w, dst, funcs, fn, ls, dl);
+        w_str(w, dst, ", ");
+        w_d(w, dst, funcs, fn, ls, dl, 7);
+        w_str(w, dst, ", ");
+        w_du(w, dst, funcs, fn, ls, dl, 3);
+        w_str(w, dst, ", ");
+        w_num(w, dst, back_ptx.width(sir[i].ty));
+    } else {
+        w_arg(w, dst, sir, sir[i].c as I64);
+    }
+    w_done(w, dst, sir, i, cp);
+}
+
+// fwht64 and fwht64_scale in a work-item (back_ptx.fwht_form; SPEC-05 TR-GT2-4 to TR-GT2-6):
+// the checks, then per block of 64 the input as 128-bit pairs, cm_fwht, and the stores into
+// the private output.
+void m_fwht[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs,
+        in lowering.SirSlot[_] slots, I64 fn, I64 ki, I64 ke, I64 i, Bool cp) {
+    I64 a = sir[i].a as I64;
+    I64 x = sir[i].b as I64;
+    I32 et = lowering.array_elem(slots[a].ty);
+    I64 n = lowering.array_extent(slots[a].ty);
+    Bool local = slots[x].kind == lowering.SK_ARRAY;
+    Bool inner = !local && back_ptx.inner_view(sir, slots, ki, ke, x);
+    w_line(w, dst, "    {{");
+    if (!local) {
+        w_str(w, dst, "        if (");
+        w_du(w, dst, funcs, fn, x, inner, 3);
+        w_str(w, dst, " != ");
+        w_num(w, dst, n);
+        w_str(w, dst, "ul)");
+        w_fault(w, dst, cp);
+    }
+    if (sir[i].f != 0) {
+        w_str(w, dst, "        if ((ulong)");
+        w_op(w, dst, sir, sir[i].c as I64);
+        w_str(w, dst, " > 63)");
+        w_fault(w, dst, cp);
+    }
+    w_line(w, dst, "        ulong fwl[64], fwh[64];");
+    w_str(w, dst, "        for (int fwb = 0; fwb < ");
+    w_num(w, dst, n);
+    w_line(w, dst, "; fwb += 64) {{");
+    w_line(w, dst, "            for (int fwq = 0; fwq < 64; fwq++) {{");
+    w_str(w, dst, "                long fwv = (long)");
+    if (local) {
+        w_local(w, dst, funcs, fn, x);
+        w_str(w, dst, "[fwb + fwq]");
+    } else {
+        w_str(w, dst, "*(device ");
+        w_ety(w, dst, et);
+        w_str(w, dst, " *)(");
+        w_du(w, dst, funcs, fn, x, inner, 0);
+        w_str(w, dst, " + (");
+        w_du(w, dst, funcs, fn, x, inner, 1);
+        w_str(w, dst, " + (ulong)(fwb + fwq) * ");
+        w_du(w, dst, funcs, fn, x, inner, 7);
+        w_str(w, dst, ") * ");
+        w_num(w, dst, back_ptx.width(et) / 8);
+        emit.w_byte(w, dst, ')');
+    }
+    w_line(w, dst, ";");
+    w_line(w, dst, "                fwl[fwq] = (ulong)fwv;");
+    w_line(w, dst, "                fwh[fwq] = (ulong)(fwv >> 63);");
+    w_line(w, dst, "            }}");
+    w_str(w, dst, "            if (cm_fwht(fwl, fwh, ");
+    if (sir[i].f != 0) {
+        w_str(w, dst, "(ulong)");
+        w_op(w, dst, sir, sir[i].c as I64);
+    } else {
+        emit.w_byte(w, dst, '0');
+    }
+    w_str(w, dst, ", ");
+    w_num(w, dst, sir[i].f as I64);
+    w_str(w, dst, ", ");
+    w_num(w, dst, back_ptx.width(et));
+    w_str(w, dst, "))");
+    w_fault(w, dst, cp);
+    w_str(w, dst, "            for (int fwq = 0; fwq < 64; fwq++) ");
+    w_local(w, dst, funcs, fn, a);
+    w_str(w, dst, "[fwb + fwq] = (");
+    w_ety(w, dst, et);
+    w_line(w, dst, ")(long)fwl[fwq];");
+    w_line(w, dst, "        }}");
+    w_line(w, dst, "    }}");
+}
+
+// A packed element (SPEC-05 TR-GT-2): slot offset b of view a, read, or replaced by c.
+void m_packed[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs,
+        in lowering.SirSlot[_] slots, I64 fn, I64 ki, I64 ke, I64 i, Bool store) {
+    I64 a = sir[i].a as I64;
+    I32 et = lowering.array_elem(slots[a].ty);
+    Bool inner = back_ptx.inner_view(sir, slots, ki, ke, a);
+    if (store) {
+        w_str(w, dst, "    ");
+    } else {
+        w_set(w, dst, sir, i);
+    }
+    if (et == lowering.T_PT5X2) {
+        // TR-P52-1; kernels only read PT5x2 (TR-P52-6).
+        w_str(w, dst, "cm_pt52(");
+    } else if (lowering.group_size(et) == 4) {
+        w_str(w, dst, "cm_pt4");
+    } else {
+        w_str(w, dst, "cm_pt5");
+    }
+    if (et != lowering.T_PT5X2) {
+        if (store) { w_str(w, dst, "_st"); }
+        emit.w_byte(w, dst, '(');
+    }
+    w_du(w, dst, funcs, fn, a, inner, 0);
+    w_arg(w, dst, sir, sir[i].b as I64);
+    if (et == lowering.T_PT5X2) {
+        w_str(w, dst, ", ");
+        w_d(w, dst, funcs, fn, a, inner, 10);
+    } else if (store) {
+        w_arg(w, dst, sir, sir[i].c as I64);
+    }
+    w_line(w, dst, ");");
+}
+
+// `*(device <T> *)((ulong)<base of k> + (ulong)<offset v> * <bytes>)`: element v of view k.
+void w_elem[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs,
+        in lowering.SirSlot[_] slots, I64 fn, I64 k, I64 v, Bool inner) {
+    I32 et = lowering.array_elem(slots[k].ty);
+    w_str(w, dst, "*(device ");
+    w_ety(w, dst, et);
+    w_str(w, dst, " *)(");
+    w_du(w, dst, funcs, fn, k, inner, 0);
+    w_str(w, dst, " + (ulong)");
+    w_op(w, dst, sir, v);
+    w_str(w, dst, " * ");
+    w_num(w, dst, back_ptx.width(et) / 8);
+    emit.w_byte(w, dst, ')');
+}
+
+// `la<j>[<operand v>]`: element v of the private array of slot k.
+void w_lelem[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs,
+        I64 fn, I64 k, I64 v) {
+    w_local(w, dst, funcs, fn, k);
+    emit.w_byte(w, dst, '[');
+    w_op(w, dst, sir, v);
+    emit.w_byte(w, dst, ']');
+}
+
+// The statements of live node i of the body ki..ke of kernel or kernel copy (cp) fn
+// (back_ptx.ptx_node).
+void m_node[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs,
+        in lowering.SirSlot[_] slots, I64 fn, I64 ki, I64 ke, I64 i, Bool cp) {
+    I32 k = sir[i].op & lowering.OP_MASK;
+    I64 a = sir[i].a as I64;
+    I64 bb = sir[i].b as I64;
+    I64 c = sir[i].c as I64;
+    switch (k) {
+        case lowering.SO_CONST:
+            w_set(w, dst, sir, i);
+            w_lit(w, dst, sir[i].val);
+            w_line(w, dst, ";");
+        case lowering.SO_LOAD:
+            w_set(w, dst, sir, i);
+            w_reg(w, dst, funcs, fn, a);
+            w_line(w, dst, ";");
+        case lowering.SO_STORE:
+            w_str(w, dst, "    ");
+            w_reg(w, dst, funcs, fn, a);
+            w_str(w, dst, " = ");
+            w_op(w, dst, sir, bb);
+            w_line(w, dst, ";");
+        case lowering.SO_BIN, lowering.SO_UN:
+            if (lowering.is_tern(sir[i].ty)) {
+                m_tern(w, dst, sir, i, cp);
+            } else if (k == lowering.SO_BIN) {
+                m_bin(w, dst, sir, i, cp);
+            } else {
+                m_un(w, dst, sir, i, cp);
+            }
+        case lowering.SO_CMP:
+            Bool sg = lowering.is_signed(lowering.value_type(sir, funcs, slots, fn, a));
+            w_set(w, dst, sir, i);
+            if (sir[i].c == lowering.CMP_EQ || sir[i].c == lowering.CMP_NE) {
+                w_op(w, dst, sir, a);
+                if (sir[i].c == lowering.CMP_EQ) { w_str(w, dst, " == "); } else { w_str(w, dst, " != "); }
+                w_op(w, dst, sir, bb);
+            } else {
+                // a < b, a <= b, a > b, a >= b as cm_lt of the operands, either way round.
+                Bool flip = sir[i].c == lowering.CMP_GT || sir[i].c == lowering.CMP_LE;
+                if (sir[i].c == lowering.CMP_LE || sir[i].c == lowering.CMP_GE) { emit.w_byte(w, dst, '!'); }
+                w_str(w, dst, "cm_lt(");
+                if (flip) { w_op(w, dst, sir, bb); } else { w_op(w, dst, sir, a); }
+                w_str(w, dst, ", ");
+                if (flip) { w_op(w, dst, sir, a); } else { w_op(w, dst, sir, bb); }
+                w_str(w, dst, ", ");
+                w_bool(w, dst, sg);
+                emit.w_byte(w, dst, ')');
+            }
+            w_line(w, dst, " ? 1 : 0;");
+        case lowering.SO_AS:
+            if (lowering.is_tern(sir[i].ty) || lowering.is_tern(sir[i].f)) {
+                m_tern(w, dst, sir, i, cp);
+            } else {
+                m_as(w, dst, sir, i, cp);
+            }
+        case lowering.SO_BUILTIN:
+            I64 id = sir[i].f as I64;
+            if (id == fold.BI_DIV_ROUND) {
+                w_str(w, dst, "    if (cm_div_round(");
+                w_num(w, dst, sir[i].val & 255);
+                w_str(w, dst, ", ");
+                w_bool(w, dst, lowering.is_signed(lowering.builtin_opty(sir, i)));
+                w_str(w, dst, ", ");
+                w_num(w, dst, back_ptx.width(sir[i].ty));
+                w_arg(w, dst, sir, a);
+                w_arg(w, dst, sir, bb);
+                w_done(w, dst, sir, i, cp);
+            } else if (id >= fold.BI_SIGN && id <= fold.BI_RESCALE3_REM) {
+                m_tern(w, dst, sir, i, cp);
+            } else {
+                m_builtin(w, dst, sir, i, cp);
+            }
+        case lowering.SO_SWITCH:
+            m_switch(w, dst, sir, funcs, fn, i);
+        case lowering.SO_CASE_END:
+            if (sir[i].c == 0) { w_jump(w, dst, funcs, fn, bb, 'e'); }
+        case lowering.SO_THEN, lowering.SO_TEST:
+            w_str(w, dst, "    if (");
+            w_op(w, dst, sir, a);
+            w_str(w, dst, " == 0)");
+            if (k == lowering.SO_THEN) {
+                w_go(w, dst, funcs, fn, i, 'f');
+            } else {
+                w_go(w, dst, funcs, fn, bb, 'e');
+            }
+        case lowering.SO_BREAK:
+            w_jump(w, dst, funcs, fn, a, 'e');
+        case lowering.SO_CONTINUE:
+            w_jump(w, dst, funcs, fn, a, 'n');
+        case lowering.SO_FUEL:
+            // The item's charge, against the allowance (B-16c).
+            w_str(w, dst, "    kc += (ulong)");
+            w_lit(w, dst, sir[i].val);
+            w_line(w, dst, ";");
+            w_str(w, dst, "    if (kc > ka)");
+            w_stop(w, dst, cp);
+        case lowering.SO_VBEGIN, lowering.SO_VPICK, lowering.SO_VSLICE, lowering.SO_VEND, lowering.SO_VEXT:
+            m_view(w, dst, sir, funcs, slots, fn, ki, ke, i, cp);
+        case lowering.SO_ICHECK:
+            // 0 <= index < shape[f], one unsigned comparison; a private array's or view's
+            // extent is static.
+            I64 lv = back_ptx.local_view(sir, slots, ki, ke, a);
+            w_str(w, dst, "    if ((ulong)");
+            w_op(w, dst, sir, bb);
+            w_str(w, dst, " >= ");
+            if (slots[a].kind == lowering.SK_ARRAY) {
+                w_num(w, dst, lowering.array_extent(slots[a].ty));
+                w_str(w, dst, "ul");
+            } else if (lv >= 0) {
+                w_num(w, dst, back_ptx.view_extent(sir, lv, sir[i].f as I64));
+                w_str(w, dst, "ul");
+            } else {
+                w_du(w, dst, funcs, fn, a, back_ptx.inner_view(sir, slots, ki, ke, a), 3 + (sir[i].f as I64));
+            }
+            emit.w_byte(w, dst, ')');
+            w_fault(w, dst, cp);
+        case lowering.SO_EOFF:
+            // origin, or the offset so far, plus index times stride[f] (V-6); a private view's
+            // origin is 0 and its strides row-major.
+            I64 lw = back_ptx.local_view(sir, slots, ki, ke, a);
+            Bool inner = back_ptx.inner_view(sir, slots, ki, ke, a);
+            w_set(w, dst, sir, i);
+            w_str(w, dst, "(long)((ulong)");
+            w_op(w, dst, sir, bb);
+            w_str(w, dst, " * ");
+            if (lw >= 0) {
+                w_num(w, dst, back_ptx.view_stride(sir, slots, lw, sir[i].f as I64));
+                w_str(w, dst, "ul");
+            } else {
+                w_du(w, dst, funcs, fn, a, inner, 7 + (sir[i].f as I64));
+            }
+            if (c >= 0) {
+                w_str(w, dst, " + (ulong)");
+                w_op(w, dst, sir, c);
+            } else if (lw < 0) {
+                w_str(w, dst, " + ");
+                w_du(w, dst, funcs, fn, a, inner, 1);
+            }
+            w_line(w, dst, ");");
+        case lowering.SO_REDUCE:
+            if (sir[i].f == 12 || sir[i].f == 13) {
+                m_gdot(w, dst, sir, funcs, slots, fn, ki, ke, i, cp);
+            } else {
+                m_dot(w, dst, sir, funcs, slots, fn, ki, ke, i, cp);
+            }
+        case lowering.SO_FWHT:
+            m_fwht(w, dst, sir, funcs, slots, fn, ki, ke, i, cp);
+        case lowering.SO_ELOAD:
+            if (lowering.group_size(lowering.array_elem(slots[a].ty)) > 1) {
+                m_packed(w, dst, sir, funcs, slots, fn, ki, ke, i, false);
+                return;
+            }
+            I64 la = back_ptx.local_array(sir, slots, ki, ke, a);
+            w_set(w, dst, sir, i);
+            w_str(w, dst, "(long)");
+            if (la >= 0) {
+                w_lelem(w, dst, sir, funcs, fn, la, bb);
+            } else {
+                w_elem(w, dst, sir, funcs, slots, fn, a, bb, back_ptx.inner_view(sir, slots, ki, ke, a));
+            }
+            w_line(w, dst, ";");
+        case lowering.SO_ESTORE:
+            if (lowering.group_size(lowering.array_elem(slots[a].ty)) > 1) {
+                m_packed(w, dst, sir, funcs, slots, fn, ki, ke, i, true);
+                return;
+            }
+            I64 ls = back_ptx.local_array(sir, slots, ki, ke, a);
+            w_str(w, dst, "    ");
+            if (ls >= 0) {
+                w_lelem(w, dst, sir, funcs, fn, ls, bb);
+            } else {
+                w_elem(w, dst, sir, funcs, slots, fn, a, bb, false);
+            }
+            w_str(w, dst, " = (");
+            if (ls >= 0) {
+                w_ety(w, dst, lowering.array_elem(slots[ls].ty));
+            } else {
+                w_ety(w, dst, lowering.array_elem(slots[a].ty));
+            }
+            emit.w_byte(w, dst, ')');
+            w_op(w, dst, sir, c);
+            w_line(w, dst, ";");
+        case lowering.SO_KRED:
+            // The contribution and its presence mark, at the item's index (B-16c, R-1).
+            I64 j = back_ptx.reductions(sir, ki, ke, bb);
+            w_str(w, dst, "    *(device long *)(P.p_r");
+            w_num(w, dst, j);
+            w_str(w, dst, " + ki * 8) = ");
+            w_op(w, dst, sir, a);
+            w_line(w, dst, ";");
+            w_str(w, dst, "    *(device ");
+            if (slots[bb].kind == lowering.SK_NVIEW) {
+                // SO_ICHECK validated the logical bin before evaluating a.
+                w_str(w, dst, "ulong *)(P.p_m");
+                w_num(w, dst, j);
+                w_str(w, dst, " + ki * 8) = (ulong)");
+                w_op(w, dst, sir, c);
+                w_line(w, dst, " + 1;");
+            } else {
+                w_str(w, dst, "uint *)(P.p_m");
+                w_num(w, dst, j);
+                w_line(w, dst, " + ki * 4) = 1;");
+            }
+        case lowering.SO_LOCAL:
+            if (slots[a].kind == lowering.SK_ARRAY) {
+                // Every element 0, each time the declaration runs (SPEC-04 LS-67).
+                w_str(w, dst, "    for (uint z = 0; z < ");
+                w_num(w, dst, lowering.array_extent(slots[a].ty));
+                w_str(w, dst, "; z++) ");
+                w_local(w, dst, funcs, fn, a);
+                w_line(w, dst, "[z] = 0;");
+            }
+        case lowering.SO_AINIT:
+            // Element val of private array a := b (an item of an array literal).
+            w_str(w, dst, "    ");
+            w_local(w, dst, funcs, fn, a);
+            emit.w_byte(w, dst, '[');
+            w_num(w, dst, sir[i].val);
+            w_str(w, dst, "] = (");
+            w_ety(w, dst, lowering.array_elem(slots[a].ty));
+            emit.w_byte(w, dst, ')');
+            w_op(w, dst, sir, bb);
+            w_line(w, dst, ";");
+        default:
+            // Structure labels and jumps are written by m_body.
+            k = k;
+    }
+}
+
+// The name of kernel copy fn: <prefix><name>_k.
+void w_copy_name[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in scan.Token[t] toks,
+        in lowering.SirFunc[_] funcs, in U8[_] prefix, I64 fn) {
+    w_str(w, dst, prefix);
+    w_tok(w, dst, text, toks, funcs[fn].name as I64);
+    w_str(w, dst, "_k");
+}
+
+// The call at node i of a kernel or kernel copy (OQ-502; back_ptx.ptx_call): E_DEPTH when no
+// depth is left, the call's fuel unit, then the call with the depth left to the callee; its
+// status ends the caller after a fault or a stop.
+void m_call[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in scan.Token[t] toks,
+        in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs, in U8[_] prefix, I64 i, Bool cp) {
+    I64 nargs = sir[i].c as I64;
+    w_str(w, dst, "    if (kd < 1)");
+    w_fault(w, dst, cp);
+    w_line(w, dst, "    kc += 1;");
+    w_str(w, dst, "    if (kc > ka)");
+    w_stop(w, dst, cp);
+    w_set(w, dst, sir, i);
+    w_copy_name(w, dst, text, toks, funcs, prefix, sir[i].a as I64);
+    emit.w_byte(w, dst, '(');
+    for j in 0..nargs {
+        w_op(w, dst, sir, sir[i - nargs + j].a as I64);
+        w_str(w, dst, ", ");
+    }
+    w_line(w, dst, "ki, kf, kd - 1, kc, ka, st);");
+    if (cp) {
+        w_line(w, dst, "    if (st != 0) return 0;");
+    } else {
+        w_str(w, dst, "    if (st == 2)");
+        w_stop(w, dst, false);
+        w_line(w, dst, "    if (st != 0) return;");
+    }
+}
+
+// The body ki + 1 .. ke of kernel or kernel copy fn, with the labels and jumps of
+// back_ptx.ptx_body as cases and pc assignments.
+void m_body[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in scan.Token[t] toks,
+        in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs, in lowering.SirSlot[_] slots, in U8[_] prefix, I64 fn,
+        I64 ki, I64 ke, Bool cp) {
+    w_line(w, dst, "    volatile uint pc = 0;");
+    w_line(w, dst, "    for (;;) switch (pc) {{");
+    w_line(w, dst, "    case 0:");
+    for i in ki + 1..ke {
+        I32 k = sir[i].op & lowering.OP_MASK;
+        I64 a = sir[i].a as I64;
+        if (k == lowering.SO_LOOP && (sir[i].op & lowering.FL_HEAD) != 0) {
+            w_label(w, dst, funcs, fn, i, 'h');
+        } else if (k == lowering.SO_ARM_END) {
+            if (back_ptx.live(sir, i)) {
+                w_jump(w, dst, funcs, fn, sir[i].b as I64, 'e');
+            }
+            if ((sir[a].op & lowering.FL_FALSE) != 0) {
+                w_label(w, dst, funcs, fn, a, 'f');
+            }
+        } else if (k == lowering.SO_CASE || k == lowering.SO_DEFAULT) {
+            if (back_ptx.live(sir, a)) { w_label(w, dst, funcs, fn, i, 'c'); }
+        } else if (k == lowering.SO_NEXT) {
+            if ((sir[a].op & lowering.FL_NEXT) != 0) {
+                w_label(w, dst, funcs, fn, a, 'n');
+            }
+        } else if (k == lowering.SO_END) {
+            if (back_ptx.live(sir, i) && (sir[a].op & lowering.OP_MASK) == lowering.SO_LOOP) {
+                w_jump(w, dst, funcs, fn, a, 'h');
+            }
+            if ((sir[a].op & lowering.FL_END) != 0) {
+                w_label(w, dst, funcs, fn, a, 'e');
+            }
+        } else if (back_ptx.live(sir, i) && k == lowering.SO_CALL) {
+            m_call(w, dst, text, toks, sir, funcs, prefix, i, cp);
+        } else if (back_ptx.live(sir, i) && k == lowering.SO_RETURN) {
+            // A kernel copy's result; its charge is the caller's kc.
+            w_str(w, dst, "    return ");
+            w_op(w, dst, sir, a);
+            w_line(w, dst, ";");
+        } else if (back_ptx.live(sir, i) && k != lowering.SO_ARG) {
+            m_node(w, dst, sir, funcs, slots, fn, ki, ke, i, cp);
+        }
+    }
+}
+
+// The declarations of a body's values: temporaries, nregs registers, the descriptors of the
+// views it derives, and its private arrays.
+void m_decls[b](inout emit.Writer[_] w, inout U8[b] dst, in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs,
+        in lowering.SirSlot[_] slots, I64 fn, I64 ki, I64 ke, I64 nregs) {
+    for h in 0..2 {
+        I64 ndecl = funcs[fn].ntemp as I64;
+        if (h == 1) { ndecl = nregs; }
+        // Sixteen names a line keeps each line of the module text short (C17 5.2.4.1).
+        for j in 0..ndecl {
+            if (j % 16 == 0) { w_str(w, dst, "    long "); } else { w_str(w, dst, ", "); }
+            if (h == 0) { emit.w_byte(w, dst, 't'); } else { emit.w_byte(w, dst, 's'); }
+            w_num(w, dst, j);
+            w_str(w, dst, " = 0");
+            if (j % 16 == 15 || j + 1 == ndecl) { w_line(w, dst, ";"); }
+        }
+    }
+    for i in ki + 1..ke {
+        if (back_ptx.live(sir, i) && (sir[i].op & lowering.OP_MASK) == lowering.SO_VBEGIN &&
+                slots[sir[i].b as I64].kind == lowering.SK_NVIEW) {
+            w_str(w, dst, "    long v");
+            w_num(w, dst, sir[i].a as I64);
+            w_line(w, dst, "[11] = {{0}};");
+        }
+    }
+    for k in funcs[fn].lslot0 as I64..funcs[fn].lslot_end as I64 {
+        if (slots[k].kind == lowering.SK_ARRAY && back_ptx.local_in(sir, ki, ke, k)) {
+            I64 ext = lowering.array_extent(slots[k].ty);
+            if (ext < 1) { ext = 1; }
+            w_str(w, dst, "    ");
+            w_ety(w, dst, lowering.array_elem(slots[k].ty));
+            emit.w_byte(w, dst, ' ');
+            w_local(w, dst, funcs, fn, k);
+            emit.w_byte(w, dst, '[');
+            w_num(w, dst, ext);
+            w_line(w, dst, "];");
+        }
+    }
+}
+
+// The head of kernel copy fn, ended by `;` (its declaration) or by a line break.
+void m_copy_head[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in scan.Token[t] toks,
+        in lowering.SirFunc[_] funcs, in U8[_] prefix, I64 fn, Bool decl) {
+    w_str(w, dst, "long ");
+    w_copy_name(w, dst, text, toks, funcs, prefix, fn);
+    emit.w_byte(w, dst, '(');
+    for j in 0..funcs[fn].nparam as I64 {
+        w_str(w, dst, "long c");
+        w_num(w, dst, j);
+        w_str(w, dst, ", ");
+    }
+    w_str(w, dst, "ulong ki, ulong kf, long kd, thread ulong &kc, ulong ka, thread int &st)");
+    if (decl) {
+        emit.w_byte(w, dst, ';');
+    } else {
+        w_str(w, dst, " {{");
+    }
+    nl(w, dst);
+}
+
+// Kernel copy fn (OQ-502): a work-item's body with its registers from its parameters. A body
+// that runs past its last node faults, as back_ptx.ptx_copy's does.
+void m_copy[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in scan.Token[t] toks,
+        in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs, in lowering.SirSlot[_] slots, in U8[_] prefix, I64 fn) {
+    I64 ki = (funcs[fn].first as I64) - 1;
+    I64 ke = funcs[fn].last as I64;
+    I64 np = funcs[fn].nparam as I64;
+    m_copy_head(w, dst, text, toks, funcs, prefix, fn, false);
+    m_decls(w, dst, sir, funcs, slots, fn, ki, ke, np + (funcs[fn].lslot_end as I64) - (funcs[fn].lslot0 as I64));
+    for j in 0..np {
+        w_str(w, dst, "    s");
+        w_num(w, dst, j);
+        w_str(w, dst, " = c");
+        w_num(w, dst, j);
+        w_line(w, dst, ";");
+    }
+    m_body(w, dst, text, toks, sir, funcs, slots, prefix, fn, ki, ke, true);
+    w_str(w, dst, "   ");
+    w_fault(w, dst, true);
+    w_line(w, dst, "    }}");
+    w_line(w, dst, "}}");
+}
+
+// Kernel fn (back_ptx.ptx_kernel): its parameter block, then its entry.
+void m_kernel[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in scan.Token[t] toks,
+        in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs, in lowering.SirSlot[_] slots, in U8[_] prefix, I64 fn) {
+    I64 ki = back_ptx.body_first(sir, funcs, fn);
+    I64 ke = back_ptx.body_end(sir, funcs, fn, ki);
+    Bool fuel = back_ptx.charges(sir, ki, ke);
+    Bool optional = fuel && back_ptx.item_cost(sir, ki, ke) >= 0;
+    Bool calls = back_ptx.calls(sir, ki, ke);
+    I64 p0 = funcs[fn].pslot0 as I64;
+    I64 end = funcs[fn].lslot_end as I64;
+    w_str(w, dst, "struct ");
+    w_str(w, dst, prefix);
+    w_tok(w, dst, text, toks, funcs[fn].name as I64);
+    w_line(w, dst, "_p {{");
+    w_line(w, dst, "    ulong p_base;");
+    w_line(w, dst, "    ulong p_end;");
+    w_line(w, dst, "    ulong p_fault;");
+    if (fuel) {
+        w_line(w, dst, "    ulong p_fuel;");
+        w_line(w, dst, "    ulong p_allow;");
+    }
+    for j in 0..back_ptx.reductions(sir, ki, ke, end) {
+        for h in 0..2 {
+            w_str(w, dst, "    ulong p_");
+            if (h == 0) { emit.w_byte(w, dst, 'r'); } else { emit.w_byte(w, dst, 'm'); }
+            w_num(w, dst, j);
+            w_line(w, dst, ";");
+        }
+    }
+    for k in p0..end {
+        if (back_ptx.kernel_input(sir, funcs, slots, fn, ki, ke, k)) {
+            w_str(w, dst, "    long ");
+            w_param(w, dst, funcs, fn, k);
+            if (slots[k].kind == lowering.SK_NVIEW) { w_str(w, dst, "[11]"); }
+            w_line(w, dst, ";");
+        }
+    }
+    if (calls) {
+        // The depth left at the dispatch, the last member (back_c.c_gpu_items; OQ-502).
+        w_line(w, dst, "    ulong p_room;");
+    }
+    w_line(w, dst, "}};");
+    w_str(w, dst, "kernel void ");
+    w_str(w, dst, prefix);
+    w_tok(w, dst, text, toks, funcs[fn].name as I64);
+    emit.w_byte(w, dst, '(');
+    w_str(w, dst, "constant ");
+    w_str(w, dst, prefix);
+    w_tok(w, dst, text, toks, funcs[fn].name as I64);
+    w_line(w, dst, "_p &P [[buffer(0)]], uint gid [[thread_position_in_grid]]) {{");
+    // Nothing past the dispatch's last item, and nothing above a fault already recorded (F-10).
+    w_line(w, dst, "    ulong ki = P.p_base + gid;");
+    w_line(w, dst, "    if (ki >= P.p_end || ki > *(volatile device ulong *)P.p_fault) return;");
+    m_decls(w, dst, sir, funcs, slots, fn, ki, ke, end - p0);
+    if (fuel) {
+        w_line(w, dst, "    ulong kc = 0, ka = P.p_allow, ks = P.p_fuel + ki * 8;");
+        if (optional) {
+            w_line(w, dst, "    bool rec = P.p_fuel != 0;");
+        } else {
+            w_line(w, dst, "    bool rec = true;");
+        }
+    }
+    if (calls) {
+        w_line(w, dst, "    ulong kf = P.p_fault;");
+        w_line(w, dst, "    long kd = (long)P.p_room;");
+        w_line(w, dst, "    int st = 0;");
+    }
+    for k in p0..end {
+        if (slots[k].kind != lowering.SK_NVIEW && back_ptx.kernel_input(sir, funcs, slots, fn, ki, ke, k)) {
+            w_str(w, dst, "    ");
+            w_reg(w, dst, funcs, fn, k);
+            w_str(w, dst, " = P.");
+            w_param(w, dst, funcs, fn, k);
+            w_line(w, dst, ";");
+        }
+    }
+    // The `over` variables from i, row-major: the last varies fastest (X-6).
+    I64 ov = sir[ki].b as I64;
+    I64 ext = sir[ki].c as I64;
+    I64 q = (sir[ki].f as I64) - 1;
+    w_line(w, dst, "    ulong kx = ki;");
+    while (q > 0) {
+        w_str(w, dst, "    ");
+        w_reg(w, dst, funcs, fn, ov + q);
+        w_str(w, dst, " = (long)(kx % (ulong)");
+        w_reg(w, dst, funcs, fn, ext + q);
+        w_line(w, dst, ");");
+        w_str(w, dst, "    kx /= (ulong)");
+        w_reg(w, dst, funcs, fn, ext + q);
+        w_line(w, dst, ";");
+        q -= 1;
+    }
+    if (q == 0) {
+        w_str(w, dst, "    ");
+        w_reg(w, dst, funcs, fn, ov);
+        w_line(w, dst, " = (long)kx;");
+    }
+    m_body(w, dst, text, toks, sir, funcs, slots, prefix, fn, ki, ke, false);
+    if (fuel) {
+        w_line(w, dst, "    if (rec) *(device ulong *)ks = kc;");
+    }
+    w_line(w, dst, "    return;");
+    w_line(w, dst, "    }}");
+    w_line(w, dst, "}}");
+}
+
+// The module's MSL: the prelude, the kernel copies (each declared, then each defined), then
+// the kernels, with names from prefix (back_ptx.write_ptx).
+export void write_msl[b, n, t](inout emit.Writer[_] w, inout U8[b] dst, in U8[n] text, in scan.Token[t] toks,
+        in lowering.Sir[_] sir, in lowering.SirFunc[_] funcs, in lowering.SirSlot[_] slots,
+        in lowering.LState[_] ls, in U8[_] prefix) {
+    msl_prelude(w, dst);
+    for fn in 0..ls[0].nfunc {
+        if (back_ptx.kcopy(funcs, fn)) {
+            m_copy_head(w, dst, text, toks, funcs, prefix, fn, true);
+        }
+    }
+    for fn in 0..ls[0].nfunc {
+        if (back_ptx.kcopy(funcs, fn)) {
+            m_copy(w, dst, text, toks, sir, funcs, slots, prefix, fn);
+        }
+    }
+    for fn in 0..ls[0].nfunc {
+        if (back_ptx.device_kernel(funcs, fn)) {
+            m_kernel(w, dst, text, toks, sir, funcs, slots, prefix, fn);
+        }
+    }
+}
+
+// The helpers every module carries (cm_*), written once at its start.
+void msl_prelude[b](inout emit.Writer[_] w, inout U8[b] dst) {
+    w_line(w, dst, "#include <metal_stdlib>");
+    w_line(w, dst, "using namespace metal;");
+    w_line(w, dst, "// Written by compiler/back_metal.ci (SPEC-02 B-17). A value is the 64-bit canonical form of");
+    w_line(w, dst, "// its type, as in the PTX of back_ptx: sign-extended when signed, zero-extended otherwise.");
+    w_line(w, dst, "// A helper that returns true has found a fault (F-1).");
+    w_line(w, dst, "inline long cm_norm(long v, int w, bool s) {{");
+    w_line(w, dst, "    if (w == 64) return v;");
+    w_line(w, dst, "    ulong u = (ulong)v << (64 - w);");
+    w_line(w, dst, "    return s ? (long)u >> (64 - w) : (long)(u >> (64 - w));");
+    w_line(w, dst, "}}");
+    w_line(w, dst, "inline bool cm_fits(long v, int w, bool s) {{ return cm_norm(v, w, s) == v; }}");
+    w_line(w, dst, "inline bool cm_lt(long a, long b, bool s) {{ return s ? a < b : (ulong)a < (ulong)b; }}");
+    w_line(w, dst, "inline long cm_lo(int w, bool s) {{ return !s ? 0 : w == 64 ? (long)0x8000000000000000ul : -((long)1 << (w - 1)); }}");
+    w_line(w, dst, "inline long cm_hi(int w, bool s) {{ return w == 64 ? (s ? 0x7fffffffffffffffl : -1l) : s ? ((long)1 << (w - 1)) - 1 : ((long)1 << w) - 1; }}");
+    w_line(w, dst, "inline ulong cm_mag(long v, bool s) {{ return s && v < 0 ? 0 - (ulong)v : (ulong)v; }}");
+    w_line(w, dst, "inline void cm_fault(ulong word, ulong ki) {{ atomic_min_explicit((device atomic_ulong *)word, ki, memory_order_relaxed); }}");
+    w_line(w, dst, "inline void cm_stop(ulong ks, ulong kc, bool rec) {{ if (rec) *(device ulong *)ks = kc > 0x7ffffffffffffffful ? 0x7ffffffffffffffful : kc; }}");
+    w_line(w, dst, "// add (0), sub (1), mul (2), checked (form 0), wrapping (1) or saturating (2) (SPEC-01 4.1).");
+    w_line(w, dst, "inline bool cm_arith(int op, int form, int w, bool s, long a, long b, thread long &r) {{");
+    w_line(w, dst, "    ulong ua = (ulong)a, ub = (ulong)b;");
+    w_line(w, dst, "    long x = (long)(op == 0 ? ua + ub : op == 1 ? ua - ub : ua * ub);");
+    w_line(w, dst, "    if (form == 1) {{ r = cm_norm(x, w, s); return false; }}");
+    w_line(w, dst, "    if (w < 64) {{");
+    w_line(w, dst, "        if (form == 0) {{ r = x; return !cm_fits(x, w, s); }}");
+    w_line(w, dst, "        if ((s || op == 1) && x < cm_lo(w, s)) x = cm_lo(w, s);");
+    w_line(w, dst, "        if (cm_lt(cm_hi(w, s), x, s)) x = cm_hi(w, s);");
+    w_line(w, dst, "        r = x;");
+    w_line(w, dst, "        return false;");
+    w_line(w, dst, "    }}");
+    w_line(w, dst, "    bool o;");
+    w_line(w, dst, "    long sign = 0;");
+    w_line(w, dst, "    if (op == 2) {{");
+    w_line(w, dst, "        if (s) {{ o = mulhi(a, b) != (x >> 63); sign = a ^ b; }}");
+    w_line(w, dst, "        else {{ o = mulhi(ua, ub) != 0; }}");
+    w_line(w, dst, "    }} else if (!s) {{");
+    w_line(w, dst, "        o = op == 0 ? (ulong)x < ua : ua < ub;");
+    w_line(w, dst, "    }} else {{");
+    w_line(w, dst, "        o = (op == 0 ? ((a ^ x) & (b ^ x)) : ((a ^ b) & (a ^ x))) < 0;");
+    w_line(w, dst, "        sign = a;");
+    w_line(w, dst, "    }}");
+    w_line(w, dst, "    r = x;");
+    w_line(w, dst, "    if (!o) return false;");
+    w_line(w, dst, "    if (form == 0) return true;");
+    w_line(w, dst, "    r = s ? (sign >> 63) ^ 0x7fffffffffffffffl : op == 1 ? 0 : -1l;");
+    w_line(w, dst, "    return false;");
+    w_line(w, dst, "}}");
+    w_line(w, dst, "// Floor `/` (quot) and `%` (SPEC-01 4.4): MIN % -1 is 0.");
+    w_line(w, dst, "inline bool cm_div(bool quot, int w, bool s, long a, long b, thread long &r) {{");
+    w_line(w, dst, "    if (b == 0) return true;");
+    w_line(w, dst, "    if (!s) {{ r = (long)(quot ? (ulong)a / (ulong)b : (ulong)a % (ulong)b); return false; }}");
+    w_line(w, dst, "    if (quot && w == 64 && a == (long)0x8000000000000000ul && b == -1) return true;");
+    w_line(w, dst, "    long d = !quot && b == -1 ? 1 : b;");
+    w_line(w, dst, "    long m = a % d;");
+    w_line(w, dst, "    bool adj = m != 0 && (m ^ d) < 0;");
+    w_line(w, dst, "    if (!quot) {{ r = adj ? m + d : m; return false; }}");
+    w_line(w, dst, "    r = a / d - (adj ? 1 : 0);");
+    w_line(w, dst, "    return !cm_fits(r, w, s);");
+    w_line(w, dst, "}}");
+    w_line(w, dst, "// `<<` (checked, form 0, or `<<%`, form 1) and `>>` (SPEC-01 4.6).");
+    w_line(w, dst, "inline bool cm_shift(bool left, int form, int w, bool s, long a, long b, thread long &r) {{");
+    w_line(w, dst, "    if ((ulong)b > (ulong)(w - 1)) return true;");
+    w_line(w, dst, "    int n = (int)b;");
+    w_line(w, dst, "    if (!left) {{ r = s ? a >> n : (long)((ulong)a >> n); return false; }}");
+    w_line(w, dst, "    long x = (long)((ulong)a << n);");
+    w_line(w, dst, "    if (form == 1) {{ r = cm_norm(x, w, s); return false; }}");
+    w_line(w, dst, "    r = x;");
+    w_line(w, dst, "    if (w < 64) return !cm_fits(x, w, s);");
+    w_line(w, dst, "    return (s ? x >> n : (long)((ulong)x >> n)) != a;");
+    w_line(w, dst, "}}");
+    w_line(w, dst, "// Unary `-`: checked (form 0) or wrapping (form 1).");
+    w_line(w, dst, "inline bool cm_neg(int form, int w, bool s, long a, thread long &r) {{");
+    w_line(w, dst, "    if (form == 0 && (s ? w == 64 && a == (long)0x8000000000000000ul : a != 0)) return true;");
+    w_line(w, dst, "    long x = (long)(0 - (ulong)a);");
+    w_line(w, dst, "    r = form == 0 ? x : cm_norm(x, w, s);");
+    w_line(w, dst, "    return form == 0 && !cm_fits(x, w, s);");
+    w_line(w, dst, "}}");
+    w_line(w, dst, "// `as` from (fw, fs; fb for Bool) to (tw, ts): checked (form 0), wrapping (1), saturating (2).");
+    w_line(w, dst, "inline bool cm_as(int form, int fw, bool fs, bool fb, int tw, bool ts, long a, thread long &r) {{");
+    w_line(w, dst, "    if (form == 1) {{ r = cm_norm(a, tw, ts); return false; }}");
+    w_line(w, dst, "    bool all = ts ? (fs ? fw <= tw : fw < tw) : !fs && fw <= tw;");
+    w_line(w, dst, "    r = a;");
+    w_line(w, dst, "    if (form == 2) {{");
+    w_line(w, dst, "        if (fs && (!ts || fw > tw) && a < cm_lo(tw, ts)) r = cm_lo(tw, ts);");
+    w_line(w, dst, "        if (!all && (fw > tw || !fs) && cm_lt(cm_hi(tw, ts), r, fs)) r = cm_hi(tw, ts);");
+    w_line(w, dst, "        return false;");
+    w_line(w, dst, "    }}");
+    w_line(w, dst, "    if (fb) return false;");
+    w_line(w, dst, "    if (((ts && fw == 64 && !fs) || (!ts && fs)) && a < 0) return true;");
+    w_line(w, dst, "    return !all && !(fs && !ts && fw <= tw) && tw < 64 && !cm_fits(a, tw, ts);");
+    w_line(w, dst, "}}");
+    w_line(w, dst, "// A ternary value in [-bound, bound]: wrapped (form 1), checked (0) or clamped (SPEC-05 TR-GT-1).");
+    w_line(w, dst, "inline bool cm_trange(int form, bool s, long bound, thread long &x) {{");
+    w_line(w, dst, "    long m = 2 * bound + 1;");
+    w_line(w, dst, "    if (form == 1) {{");
+    w_line(w, dst, "        x = s ? x % m : (long)((ulong)x % (ulong)m);");
+    w_line(w, dst, "        if (x > bound) x -= m;");
+    w_line(w, dst, "        if (s && x < -bound) x += m;");
+    w_line(w, dst, "        return false;");
+    w_line(w, dst, "    }}");
+    w_line(w, dst, "    long c = s ? (x < -bound ? -bound : x > bound ? bound : x) : (ulong)x > (ulong)bound ? bound : x;");
+    w_line(w, dst, "    if (form == 0 && c != x) return true;");
+    w_line(w, dst, "    x = c;");
+    w_line(w, dst, "    return false;");
+    w_line(w, dst, "}}");
+    w_line(w, dst, "// The product of magnitudes x and y, negative when neg: wrapped (form 1, T27), checked (0) or");
+    w_line(w, dst, "// clamped to top (ntop when negative) otherwise.");
+    w_line(w, dst, "inline bool cm_tmul(int form, bool sty, ulong top, ulong ntop, ulong x, ulong y, bool neg, thread long &r) {{");
+    w_line(w, dst, "    ulong v;");
+    w_line(w, dst, "    if (form == 1) {{");
+    w_line(w, dst, "        ulong h = x * (y >> 21) % 7625597484987ul, l = x * (y & 0x1ffffful) % 7625597484987ul;");
+    w_line(w, dst, "        long t = (long)((h << 21) + l);");
+    w_line(w, dst, "        cm_trange(1, false, (long)top, t);");
+    w_line(w, dst, "        v = (ulong)t;");
+    w_line(w, dst, "    }} else {{");
+    w_line(w, dst, "        ulong lim = neg ? ntop : top;");
+    w_line(w, dst, "        v = x * y;");
+    w_line(w, dst, "        if (mulhi(x, y) != 0 || v > lim) {{");
+    w_line(w, dst, "            if (form == 0) return true;");
+    w_line(w, dst, "            v = lim;");
+    w_line(w, dst, "        }}");
+    w_line(w, dst, "    }}");
+    w_line(w, dst, "    r = sty && neg ? (long)(0 - v) : (long)v;");
+    w_line(w, dst, "    return false;");
+    w_line(w, dst, "}}");
+    w_line(w, dst, "// trit (id 0), shl3 (1), rescale3 (2), rescale3_rem (3) of a at digit k (SPEC-05 TR-GT-1).");
+    w_line(w, dst, "inline bool cm_digit(int id, bool sg, ulong top, ulong tmax, ulong ntmax, long a, long k, thread long &r) {{");
+    w_line(w, dst, "    if ((ulong)k > top) return true;");
+    w_line(w, dst, "    bool neg = sg && a < 0, big = top > 40 && (ulong)k > 40;");
+    w_line(w, dst, "    ulong x = cm_mag(a, sg), p = 1;");
+    w_line(w, dst, "    if (id == 1 && big && x != 0) return true;");
+    w_line(w, dst, "    for (ulong j = 0; j < ((ulong)k > 40 ? 40 : (ulong)k); j++) p *= 3;");
+    w_line(w, dst, "    if (id == 1) return cm_tmul(0, sg, tmax, ntmax, x, p, neg, r);");
+    w_line(w, dst, "    ulong q = x / p;");
+    w_line(w, dst, "    if (x - q * p > p >> 1) q += 1;");
+    w_line(w, dst, "    if (big) q = 0;");
+    w_line(w, dst, "    if (top > 40 && !sg && (ulong)k == 41 && x > 18236498188585393201ul) q = 1;");
+    w_line(w, dst, "    ulong v = id == 3 ? x - q * p : id == 0 ? (q % 3 == 2 ? (ulong)-1l : q % 3) : q;");
+    w_line(w, dst, "    r = neg ? (long)(0 - v) : (long)v;");
+    w_line(w, dst, "    return false;");
+    w_line(w, dst, "}}");
+    w_line(w, dst, "inline bool cm_abs(bool check, bool s, long lo, long a, thread long &r) {{");
+    w_line(w, dst, "    if (check && a == lo) return true;");
+    w_line(w, dst, "    r = (long)cm_mag(a, s);");
+    w_line(w, dst, "    return false;");
+    w_line(w, dst, "}}");
+    w_line(w, dst, "inline bool cm_clamp(bool s, long a, long lo, long hi, thread long &r) {{");
+    w_line(w, dst, "    if (cm_lt(hi, lo, s)) return true;");
+    w_line(w, dst, "    r = cm_lt(a, lo, s) ? lo : a;");
+    w_line(w, dst, "    if (cm_lt(hi, r, s)) r = hi;");
+    w_line(w, dst, "    return false;");
+    w_line(w, dst, "}}");
+    w_line(w, dst, "inline bool cm_rot(bool left, int w, bool s, long a, long b, thread long &r) {{");
+    w_line(w, dst, "    if ((ulong)b >= (ulong)w) return true;");
+    w_line(w, dst, "    uint n = (uint)b, m = (uint)w - n;");
+    w_line(w, dst, "    ulong x = (ulong)a, p = left ? x << n : x >> n, q = m >= 64 ? 0 : left ? x >> m : x << m;");
+    w_line(w, dst, "    r = cm_norm((long)(p | q), w, s);");
+    w_line(w, dst, "    return false;");
+    w_line(w, dst, "}}");
+    w_line(w, dst, "// The rounding of quotient q of magnitudes, remainder m of divisor d (SPEC-01 4.5, modes 1 to 9).");
+    w_line(w, dst, "inline ulong cm_round(int mode, bool sg, ulong q, ulong m, ulong d, bool neg) {{");
+    w_line(w, dst, "    bool up = false;");
+    w_line(w, dst, "    if (mode == 1 && sg) up = neg;");
+    w_line(w, dst, "    else if (mode == 2 && sg) up = !neg;");
+    w_line(w, dst, "    else if (mode >= 5) {{");
+    w_line(w, dst, "        ulong o = d - m;");
+    w_line(w, dst, "        up = m > o;");
+    w_line(w, dst, "        if (mode != 7 && !(mode == 9 && !sg)) {{");
+    w_line(w, dst, "            bool tie = m == o;");
+    w_line(w, dst, "            if (mode == 5) tie = tie && (q & 1) != 0;");
+    w_line(w, dst, "            else if (mode == 8 && sg) tie = tie && !neg;");
+    w_line(w, dst, "            else if (mode == 9 && sg) tie = tie && neg;");
+    w_line(w, dst, "            up = up || tie;");
+    w_line(w, dst, "        }}");
+    w_line(w, dst, "    }}");
+    w_line(w, dst, "    if (!(mode == 3 || (mode == 1 && !sg)) && m != 0 && (mode == 4 || (mode == 2 && !sg) || up)) q += 1;");
+    w_line(w, dst, "    return q;");
+    w_line(w, dst, "}}");
+    w_line(w, dst, "inline bool cm_div_round(int mode, bool sg, int w, long a, long b, thread long &r) {{");
+    w_line(w, dst, "    if (b == 0) return true;");
+    w_line(w, dst, "    ulong x = cm_mag(a, sg), d = cm_mag(b, sg);");
+    w_line(w, dst, "    bool neg = sg && (a ^ b) < 0;");
+    w_line(w, dst, "    ulong q = cm_round(mode, sg, x / d, x % d, d, neg);");
+    w_line(w, dst, "    if (!sg) {{ r = (long)q; return false; }}");
+    w_line(w, dst, "    if (q > (w == 64 ? 0x7ffffffffffffffful : ((ulong)1 << (w - 1)) - 1) + (neg ? 1 : 0)) return true;");
+    w_line(w, dst, "    r = neg ? (long)(0 - q) : (long)q;");
+    w_line(w, dst, "    return false;");
+    w_line(w, dst, "}}");
+    w_line(w, dst, "// muldiv: the full product of magnitudes, divided, rounded, then checked against the result");
+    w_line(w, dst, "// type: lim its maximum, plus1 when a negative result may reach one more.");
+    w_line(w, dst, "inline bool cm_muldiv(int mode, bool sg, bool wide, bool rsg, bool rcheck, ulong lim, bool plus1, long a, long b, long c,");
+    w_line(w, dst, "        thread long &r) {{");
+    w_line(w, dst, "    bool neg = sg && (a ^ b ^ c) < 0;");
+    w_line(w, dst, "    ulong x = cm_mag(a, sg), y = cm_mag(b, sg), d = cm_mag(c, sg);");
+    w_line(w, dst, "    if (d == 0) return true;");
+    w_line(w, dst, "    ulong q = x * y, m = wide ? mulhi(x, y) : 0;");
+    w_line(w, dst, "    if (wide && m >= d) return true;");
+    w_line(w, dst, "    if (m == 0) {{");
+    w_line(w, dst, "        m = q % d;");
+    w_line(w, dst, "        q = q / d;");
+    w_line(w, dst, "    }} else {{");
+    w_line(w, dst, "        for (int j = 0; j < 64; j++) {{");
+    w_line(w, dst, "            bool carry = (long)m < 0;");
+    w_line(w, dst, "            m = m << 1 | q >> 63;");
+    w_line(w, dst, "            q <<= 1;");
+    w_line(w, dst, "            if (carry || m >= d) {{ m -= d; q |= 1; }}");
+    w_line(w, dst, "        }}");
+    w_line(w, dst, "    }}");
+    w_line(w, dst, "    ulong q0 = q;");
+    w_line(w, dst, "    q = cm_round(mode, sg, q, m, d, neg);");
+    w_line(w, dst, "    if (wide && q < q0) return true;");
+    w_line(w, dst, "    if (sg && !rsg && q != 0 && neg) return true;");
+    w_line(w, dst, "    if (rcheck && q > lim + (plus1 && neg ? 1 : 0)) return true;");
+    w_line(w, dst, "    r = sg && rsg && neg ? (long)(0 - q) : (long)q;");
+    w_line(w, dst, "    return false;");
+    w_line(w, dst, "}}");
+    w_line(w, dst, "inline ulong cm_rotl(ulong v, int n) {{ return v << n | v >> (64 - n); }}");
+    w_line(w, dst, "// rand_u64: Threefry4x64-20 on (c0, c1, 0, 0) with key k (rt/cint_rt.c cint_rand_u64).");
+    w_line(w, dst, "inline long cm_rand(long k, long c0, long c1) {{");
+    w_line(w, dst, "    const int rot[16] = {{14, 16, 52, 57, 23, 40, 5, 37, 25, 33, 46, 12, 58, 22, 32, 32}};");
+    w_line(w, dst, "    ulong k0 = (ulong)k, k4 = k0 ^ 0x1bd11bdaa9fc1a22ul;");
+    w_line(w, dst, "    ulong x[4] = {{k0 + (ulong)c0, (ulong)c1, 0, 0}};");
+    w_line(w, dst, "    for (int j = 0; j < 20; j++) {{");
+    w_line(w, dst, "        int u = j % 2 == 0 ? 1 : 3, v = 4 - u;");
+    w_line(w, dst, "        x[0] += x[u];");
+    w_line(w, dst, "        x[u] = cm_rotl(x[u], rot[2 * (j % 8)]) ^ x[0];");
+    w_line(w, dst, "        x[2] += x[v];");
+    w_line(w, dst, "        x[v] = cm_rotl(x[v], rot[2 * (j % 8) + 1]) ^ x[2];");
+    w_line(w, dst, "        if (j % 4 == 3) {{");
+    w_line(w, dst, "            int step = (j + 1) / 4;");
+    w_line(w, dst, "            for (int h = 0; h < 4; h++) {{");
+    w_line(w, dst, "                int e = (step + h) % 5;");
+    w_line(w, dst, "                if (e == 0) x[h] += k0;");
+    w_line(w, dst, "                if (e == 4) x[h] += k4;");
+    w_line(w, dst, "            }}");
+    w_line(w, dst, "            x[3] += (ulong)step;");
+    w_line(w, dst, "        }}");
+    w_line(w, dst, "    }}");
+    w_line(w, dst, "    return (long)x[0];");
+    w_line(w, dst, "}}");
+    w_line(w, dst, "// Packed elements (SPEC-05 TR-GT-2): slot s of the bytes at base.");
+    w_line(w, dst, "inline long cm_pt4(ulong base, long s) {{");
+    w_line(w, dst, "    uint v = (uint)*(device uchar *)(base + ((ulong)s >> 2)) >> (2 * ((ulong)s & 3)) & 3;");
+    w_line(w, dst, "    return v == 3 ? -1 : (long)(v & 1);");
+    w_line(w, dst, "}}");
+    w_line(w, dst, "inline void cm_pt4_st(ulong base, long s, long val) {{");
+    w_line(w, dst, "    device uchar *p = (device uchar *)(base + ((ulong)s >> 2));");
+    w_line(w, dst, "    uint sh = 2 * (uint)((ulong)s & 3);");
+    w_line(w, dst, "    *p = (uchar)(((uint)*p & ~(3u << sh)) | ((uint)val & 3u) << sh);");
+    w_line(w, dst, "}}");
+    w_line(w, dst, "inline uint cm_p3(ulong d) {{ return d == 0 ? 1 : d == 1 ? 3 : d == 2 ? 9 : d == 3 ? 27 : 81; }}");
+    w_line(w, dst, "inline long cm_pt5(ulong base, long s) {{");
+    w_line(w, dst, "    uint v = ((uint)*(device uchar *)(base + (ulong)s / 5) + 121) & 255;");
+    w_line(w, dst, "    return (long)((v >= 243 ? 121 : v) / cm_p3((ulong)s % 5) % 3) - 1;");
+    w_line(w, dst, "}}");
+    w_line(w, dst, "inline void cm_pt5_st(ulong base, long s, long val) {{");
+    w_line(w, dst, "    device uchar *p = (device uchar *)(base + (ulong)s / 5);");
+    w_line(w, dst, "    long d = (long)cm_p3((ulong)s % 5);");
+    w_line(w, dst, "    *p = (uchar)((long)*p + (val - cm_pt5(base, s)) * d);");
+    w_line(w, dst, "}}");
+    w_line(w, dst, "// A PT5x2 element: 3 * hi + lo, the hi trit P slots after the lo trit (TR-P52-1).");
+    w_line(w, dst, "inline long cm_pt52(ulong base, long s, long pl) {{ return 3 * cm_pt5(base, s + pl) + cm_pt5(base, s); }}");
+    w_line(w, dst, "inline long cm_trit(int g, ulong base, long s, long pl) {{");
+    w_line(w, dst, "    return g == 4 ? cm_pt4(base, s) : g == 10 ? cm_pt52(base, s, pl) : cm_pt5(base, s);");
+    w_line(w, dst, "}}");
+    w_line(w, dst, "// A 128-bit total: lo, then hi; the fit of the total in an I32 or I64 result.");
+    w_line(w, dst, "inline void cm_acc(thread ulong &lo, thread ulong &hi, long p) {{");
+    w_line(w, dst, "    ulong l = lo + (ulong)p;");
+    w_line(w, dst, "    hi += (ulong)(p >> 63) + (l < lo ? 1 : 0);");
+    w_line(w, dst, "    lo = l;");
+    w_line(w, dst, "}}");
+    w_line(w, dst, "inline bool cm_total(ulong lo, ulong hi, int w, thread long &r) {{");
+    w_line(w, dst, "    r = (long)lo;");
+    w_line(w, dst, "    return ((long)lo >> 63) != (long)hi || (w == 32 && (long)(int)lo != (long)lo);");
+    w_line(w, dst, "}}");
+    w_line(w, dst, "// TR-GT-3/4: dot(I8 row, I8 row), n elements from byte addresses pa, px by byte strides sa, sx.");
+    w_line(w, dst, "inline bool cm_dot8(ulong pa, long sa, ulong px, long sx, ulong n, int w, thread long &r) {{");
+    w_line(w, dst, "    ulong lo = 0, hi = 0;");
+    w_line(w, dst, "    while (n > 0) {{");
+    w_line(w, dst, "        ulong c = n < 65536 ? n : 65536;");
+    w_line(w, dst, "        long p = 0;");
+    w_line(w, dst, "        n -= c;");
+    w_line(w, dst, "        for (ulong j = 0; j < c; j++) {{");
+    w_line(w, dst, "            p += (long)*(device char *)pa * (long)*(device char *)px;");
+    w_line(w, dst, "            pa += (ulong)sa;");
+    w_line(w, dst, "            px += (ulong)sx;");
+    w_line(w, dst, "        }}");
+    w_line(w, dst, "        cm_acc(lo, hi, p);");
+    w_line(w, dst, "    }}");
+    w_line(w, dst, "    return cm_total(lo, hi, w, r);");
+    w_line(w, dst, "}}");
+    w_line(w, dst, "// tdot(packed row, I8 row): g 4 (PT4), 5 (PT5) or 10 (PT5x2, its lo plane then its hi plane");
+    w_line(w, dst, "// times 3), the packed row from slot s of base, unit stride.");
+    w_line(w, dst, "inline bool cm_dotp(int g, ulong base, long s, long pl, ulong px, long sx, ulong n, int w, thread long &r) {{");
+    w_line(w, dst, "    ulong lo = 0, hi = 0;");
+    w_line(w, dst, "    for (int plane = 0; plane < (g == 10 ? 2 : 1); plane++) {{");
+    w_line(w, dst, "        ulong m = n, x = px;");
+    w_line(w, dst, "        long at = s + (plane == 1 ? pl : 0);");
+    w_line(w, dst, "        while (m > 0) {{");
+    w_line(w, dst, "            ulong c = m < 65536 ? m : 65536;");
+    w_line(w, dst, "            long p = 0;");
+    w_line(w, dst, "            m -= c;");
+    w_line(w, dst, "            for (ulong j = 0; j < c; j++) {{");
+    w_line(w, dst, "                p += cm_trit(g == 10 ? 5 : g, base, at, 0) * (long)*(device char *)x;");
+    w_line(w, dst, "                at += 1;");
+    w_line(w, dst, "                x += (ulong)sx;");
+    w_line(w, dst, "            }}");
+    w_line(w, dst, "            cm_acc(lo, hi, plane == 1 ? 3 * p : p);");
+    w_line(w, dst, "        }}");
+    w_line(w, dst, "    }}");
+    w_line(w, dst, "    return cm_total(lo, hi, w, r);");
+    w_line(w, dst, "}}");
+    w_line(w, dst, "// The I32 sum of one group of 32: packed slots from s, I8 activations from px by sx.");
+    w_line(w, dst, "inline long cm_group(int g, ulong base, long s, long pl, ulong px, long sx) {{");
+    w_line(w, dst, "    long t = 0;");
+    w_line(w, dst, "    for (int q = 0; q < 32; q++) {{");
+    w_line(w, dst, "        t += cm_trit(g, base, s + q, pl) * (long)*(device char *)px;");
+    w_line(w, dst, "        px += (ulong)sx;");
+    w_line(w, dst, "    }}");
+    w_line(w, dst, "    return t;");
+    w_line(w, dst, "}}");
+    w_line(w, dst, "// gtdot(R, w, ls, x) (TR-GT2-1): wn, xn, ln the shapes; the I8 scales from pl by sl.");
+    w_line(w, dst, "inline bool cm_gtdot(int g, ulong base, long s, long pl, ulong wn, ulong px, long sx, ulong xn, ulong ps, long ss,");
+    w_line(w, dst, "        ulong ln, int w, thread long &r) {{");
+    w_line(w, dst, "    if (wn != xn || ln > 288230376151711743ul || wn != ln << 5) return true;");
+    w_line(w, dst, "    ulong lo = 0, hi = 0;");
+    w_line(w, dst, "    for (ulong j = 0; j < ln; j++) {{");
+    w_line(w, dst, "        cm_acc(lo, hi, cm_group(g, base, s, pl, px, sx) * (long)*(device char *)ps);");
+    w_line(w, dst, "        s += 32;");
+    w_line(w, dst, "        px += 32 * (ulong)sx;");
+    w_line(w, dst, "        ps += (ulong)ss;");
+    w_line(w, dst, "    }}");
+    w_line(w, dst, "    return cm_total(lo, hi, w, r);");
+    w_line(w, dst, "}}");
+    w_line(w, dst, "// gtdot32(w, x, j) (TR-GT2-2): group j's unscaled sum.");
+    w_line(w, dst, "inline bool cm_gtdot32(int g, ulong base, long s, long pl, ulong wn, ulong px, long sx, ulong xn, long j, thread long &r) {{");
+    w_line(w, dst, "    if (wn != xn || (ulong)j >= wn >> 5) return true;");
+    w_line(w, dst, "    r = cm_group(g, base, s + 32 * j, pl, px + 32 * (ulong)j * (ulong)sx, sx);");
+    w_line(w, dst, "    return false;");
+    w_line(w, dst, "}}");
+    w_line(w, dst, "// fwht64 and fwht64_scale of one block (TR-GT2-4, TR-GT2-5): the 64 inputs as 128-bit pairs");
+    w_line(w, dst, "// (zl, zh), six butterfly stages, each sum divided by 2^s and rounded once by mode (0: none),");
+    w_line(w, dst, "// then checked to fit w bits; zl takes the results.");
+    w_line(w, dst, "inline bool cm_fwht(thread ulong *zl, thread ulong *zh, ulong s, int mode, int w) {{");
+    w_line(w, dst, "    for (int h = 1; h < 64; h <<= 1) {{");
+    w_line(w, dst, "        for (int j = 0; j < 64; j++) {{");
+    w_line(w, dst, "            if ((j & h) != 0) continue;");
+    w_line(w, dst, "            ulong ul = zl[j], uh = zh[j], vl = zl[j + h], vh = zh[j + h];");
+    w_line(w, dst, "            zl[j] = ul + vl;");
+    w_line(w, dst, "            zh[j] = uh + vh + (zl[j] < ul ? 1 : 0);");
+    w_line(w, dst, "            zl[j + h] = ul - vl;");
+    w_line(w, dst, "            zh[j + h] = uh - vh - (ul < vl ? 1 : 0);");
+    w_line(w, dst, "        }}");
+    w_line(w, dst, "    }}");
+    w_line(w, dst, "    for (int p = 0; p < 64; p++) {{");
+    w_line(w, dst, "        ulong lo = zl[p], hi = zh[p];");
+    w_line(w, dst, "        if (mode != 0 && s != 0) {{");
+    w_line(w, dst, "            bool neg = (long)hi < 0;");
+    w_line(w, dst, "            if (neg) {{ lo = ~lo + 1; hi = ~hi + (lo == 0 ? 1 : 0); }}");
+    w_line(w, dst, "            ulong d = 1ul << s, m = lo & (d - 1);");
+    w_line(w, dst, "            lo = (lo >> s) | (hi << (64 - s));");
+    w_line(w, dst, "            hi >>= s;");
+    w_line(w, dst, "            ulong r = cm_round(mode, true, lo, m, d, neg);");
+    w_line(w, dst, "            hi += r < lo ? 1 : 0;");
+    w_line(w, dst, "            lo = r;");
+    w_line(w, dst, "            if (neg) {{ lo = ~lo + 1; hi = ~hi + (lo == 0 ? 1 : 0); }}");
+    w_line(w, dst, "        }}");
+    w_line(w, dst, "        if (((long)lo >> 63) != (long)hi || (w == 32 && (long)(int)lo != (long)lo)) return true;");
+    w_line(w, dst, "        zl[p] = lo;");
+    w_line(w, dst, "    }}");
+    w_line(w, dst, "    return false;");
+    w_line(w, dst, "}}");
+    w_line(w, dst, "// A slice of dimension d of descriptor v (SPEC-03 V-4): bounds b (when hb) and c (when hc),");
+    w_line(w, dst, "// step, inclusive end.");
+    w_line(w, dst, "inline bool cm_slice(thread long *v, int d, bool hb, long b, bool hc, long c, long step, bool inc) {{");
+    w_line(w, dst, "    ulong ext = (ulong)v[3 + d], st = (ulong)v[7 + d], hi, n;");
+    w_line(w, dst, "    ulong first = hb ? (ulong)b : step > 0 ? 0 : ext - 1;");
+    w_line(w, dst, "    ulong last = hc ? (ulong)c : step > 0 ? ext : inc ? 0 : (ulong)-1l;");
+    w_line(w, dst, "    if (step > 0) {{");
+    w_line(w, dst, "        if (inc) last += 1;");
+    w_line(w, dst, "        if (first > last || last > ext) return true;");
+    w_line(w, dst, "        n = last - first;");
+    w_line(w, dst, "    }} else {{");
+    w_line(w, dst, "        if (!inc) last += 1;");
+    w_line(w, dst, "        hi = first + 1;");
+    w_line(w, dst, "        if (last > hi || hi > ext) return true;");
+    w_line(w, dst, "        n = hi - last;");
+    w_line(w, dst, "    }}");
+    w_line(w, dst, "    v[1] = (long)(first * st + (ulong)v[1]);");
+    w_line(w, dst, "    if (step != 1) v[7 + d] = (long)(st * (ulong)step);");
+    w_line(w, dst, "    if (step != 1 && step != -1) {{");
+    w_line(w, dst, "        ulong mag = step < 0 ? 0 - (ulong)step : (ulong)step;");
+    w_line(w, dst, "        n = (n + mag - 1) / mag;");
+    w_line(w, dst, "    }}");
+    w_line(w, dst, "    v[3 + d] = (long)n;");
+    w_line(w, dst, "    return false;");
+    w_line(w, dst, "}}");
+}

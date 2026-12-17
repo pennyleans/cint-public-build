@@ -185,6 +185,12 @@ INTERP = ROOT / "interp"
 INTERP_SOURCES = ("sir_read.c", "sir_exec.c", "cint_interp_main.c")
 CUDA_SOURCES = (ROOT / "rt" / "cint_cuda.c", ROOT / "rt" / "cint_cuda_dispatch.c")
 STAND_IN_SOURCES = (ROOT / "rt" / "tests" / "cuda_fake.c", ROOT / "rt" / "tests" / "ptx_interp.c")
+# gpu-metal (SPEC-09 BACK-20): the Metal driver beside the shared dispatch layer, and the bridge to
+# the Metal framework (rt/cint_metal_bridge.m) or the stand-in bridge that compiles each MSL module
+# as C++ on the host (rt/tests/metal_fake.c, with the rt/tests/msl shim of <metal_stdlib>).
+METAL_SOURCES = (ROOT / "rt" / "cint_metal.c", ROOT / "rt" / "cint_cuda_dispatch.c")
+METAL_BRIDGE = ROOT / "rt" / "cint_metal_bridge.m"
+METAL_STAND_IN = ROOT / "rt" / "tests" / "metal_fake.c"
 REF = ROOT / "ref"
 sys.path.insert(0, str(REF))
 sys.path.insert(0, str(CONF / "tools"))
@@ -265,7 +271,7 @@ INTERNAL_PREFIXES = ("ci_", "cg_")
 HASHED_RE = re.compile(r"c[gi]h[0-9a-f]{40}")
 ELF_LINKER_SYMBOLS = {"_init", "_fini", "__bss_start", "_edata", "_end"}
 BOOT_TYPES = {"I8", "I16", "I32", "I64", "U8", "U16", "U32", "U64"}
-BACKEND_REFUSAL_RE = re.compile(r"gpu-cuda: E_UNSUPPORTED: kernel (\S+) needs capability "
+BACKEND_REFUSAL_RE = re.compile(r"gpu-(cuda|metal): E_UNSUPPORTED: kernel (\S+) needs capability "
                                 r"([^,\s]+)[^\"]*")
 # The CINT-TOOL-1 refusal of `cint emit-qbe` (back_qbe.check_qbe, SPEC-09 BACK-18).
 QBE_REFUSAL_RE = re.compile(r"E_UNSUPPORTED cpu-qbe capability ([a-z]+) node (\d+) at (\d+):(\d+)")
@@ -648,10 +654,11 @@ B1_EMIT_ARGS = []   # ["--backend", "cpu-c17-spec"] in a --backend cpu-c17-spec 
 # The backend axis of a required list (SPEC-09 CONF-17): a B1 run with --backend gpu-cuda reads
 # and writes the rows, and the unsupported.txt lines, of this token; cpu-c17 rows keep `cintc`.
 GPU_TOKEN = "cintc/gpu-cuda"
+METAL_TOKEN = "cintc/gpu-metal"   # SPEC-09 BACK-20: the same BACK-05 kernel check as gpu-cuda
 # cintc's cpu-qbe backend (SPEC-09 BACK-18, Proposed): a module back_qbe refuses is a BACK-05
 # capability refusal, written as the gpu-cuda lines are.
 QBE_TOKEN = "cintc/cpu-qbe"
-BACKEND_TOKENS = (GPU_TOKEN, QBE_TOKEN)
+BACKEND_TOKENS = (GPU_TOKEN, METAL_TOKEN, QBE_TOKEN)
 # The interpreter's rows of T4.txt (SPEC-09 CONF-15 for T4): a B1 run with --interp reads and
 # writes the rows of this token. A compile refusal is B1's, so unsupported.txt has no such line.
 INTERP_TOKEN = "cintc/cpu-sir-interp"
@@ -687,7 +694,7 @@ def read_unsupported(path: pathlib.Path) -> dict:
         if compiler in BACKEND_TOKENS:
             # a kernel back_ptx refuses (BACK-05) or a module back_qbe refuses (BACK-18):
             # E_UNSUPPORTED, and the reason opens with the capability the refusal names (CONF-17)
-            clause = "BACK-05" if compiler == GPU_TOKEN else "BACK-18"
+            clause = "BACK-05" if compiler in (GPU_TOKEN, METAL_TOKEN) else "BACK-18"
             if code != "E_UNSUPPORTED" or limit != clause or \
                     not re.match(r"capability [a-z.]+ ", parts[4]):
                 raise ValueError("%s line %d: a %s line is `E_UNSUPPORTED %s capability "
@@ -714,6 +721,7 @@ def backend_refusal(case: str, refusal: dict, unsupported: dict, token: str = GP
     if listed is not None and listed[2].startswith("capability %s " % refusal["capability"]):
         return ("unsupported", dict(refusal, compiler=token))
     what = "back_ptx refuses kernel %s" % refusal["kernel"] if token == GPU_TOKEN else \
+        "the gpu-metal kernel check refuses kernel %s" % refusal["kernel"] if token == METAL_TOKEN else \
         "back_qbe refuses the program at %s" % refusal["position"]
     return ("disagreement", dict(refusal, reason=(
         "%s (capability %s), and unsupported.txt %s" % (
@@ -1775,7 +1783,9 @@ def process(p: Program, tc: Toolchain, tools: dict, out: pathlib.Path, alt: path
         observed = [got] * len(p.cases)
     else:
         res["emitted_sha256"] = sha256(outset[1]["MANIFEST"] if b1 else c_file.read_bytes())
-        if "CINT_GPU_CUDA" in tools["program_defines"]:   # --backend gpu-cuda: the PTX headers of its device code
+        if "CINT_GPU_METAL" in tools["program_defines"]:   # --backend gpu-metal: its MSL modules
+            res["msl"] = msl_modules(c_file if b1 else [c_file])
+        elif "CINT_GPU_CUDA" in tools["program_defines"]:   # --backend gpu-cuda: the PTX headers of its device code
             res["ptx"] = sorted(ptx_headers(c_file if b1 else [c_file]))
             res["launches"] = []
             (work / "cuda.trace").unlink(missing_ok=True)
@@ -1812,9 +1822,10 @@ def process(p: Program, tc: Toolchain, tools: dict, out: pathlib.Path, alt: path
             observed = run_compiled(p, tc, tools, work, c_file, res, sir_dir)
         if res.get("ptx"):
             res["launches"] = cuda_launches(work / "cuda.trace")
-        if observed is None and "backend_refusal" in res:   # BACK-05, --backend gpu-cuda
-            res["category"] = backend_refusal(p.name, res.pop("backend_refusal"),
-                                              lists["unsupported"])
+        if observed is None and "backend_refusal" in res:   # BACK-05, --backend gpu-cuda or gpu-metal
+            refusal = res.pop("backend_refusal")
+            res["category"] = backend_refusal(p.name, refusal, lists["unsupported"],
+                                              "cintc/" + refusal["backend"])
             if res["category"][0] == "disagreement":
                 return not_run(res, p, res["category"][1]["reason"])
             return res
@@ -1989,8 +2000,9 @@ def run_program_entry(p: Program, tc: Toolchain, tools: dict, work: pathlib.Path
     else:
         try:
             objs = program_objects(p, tc, tools, work, c_files)
-            cmd = [str(tc.link_exe(objs + tools["link"], work / "program", p.name))]
-            if res.get("ptx"):
+            cmd = [str(tc.link_exe(objs + tools["link"], work / "program", p.name,
+                                   tools.get("link_extra", ())))]
+            if res.get("ptx") or res.get("msl"):
                 res["build_sha256"] = sha256(pathlib.Path(cmd[0]).read_bytes())
         except BuildError as e:
             if backend_refused(res, c_files, str(e)):
@@ -2059,8 +2071,9 @@ def run_compiled(p: Program, tc: Toolchain, tools: dict, work: pathlib.Path, c_f
             else:
                 objs = tc.compile([c_file], work, p.name, tools["program_defines"])
             lib = tc.link_shared(objs + tools["link"], work / pathlib.Path(p.rel).stem, p.name,
-                                 tools["qbe"]["link_shared"] if "qbe" in tools else ())
-            if res.get("ptx"):
+                                 tools["qbe"]["link_shared"] if "qbe" in tools else
+                                 tools.get("link_extra", ()))
+            if res.get("ptx") or res.get("msl"):
                 res["build_sha256"] = sha256(lib.read_bytes())
         except BuildError as e:
             if backend_refused(res, c_file if isinstance(c_file, list) else [c_file], str(e)):
@@ -2120,17 +2133,24 @@ def stdout_bytes_check(p: Program, k: int, raw: bytes) -> list:
 
 
 def backend_refused(res: dict, c_files, error: str) -> bool:
-    """Whether a gpu-cuda build failed on the BACK-05 refusal its emitted C carries (an `#error`
-    under CINT_GPU_CUDA naming the kernel and the capability back_ptx refused); the refusal is
-    kept for outcome.not_compared.unsupported."""
+    """Whether a gpu-cuda or gpu-metal build failed on the BACK-05 refusal its emitted C carries
+    (an `#error` under CINT_GPU_CUDA, one line per backend, naming the kernel and the capability
+    the kernel check refused); the refusal is kept for outcome.not_compared.unsupported."""
+    backend = "metal" if "msl" in res else "cuda"
     for f in c_files:
-        m = BACKEND_REFUSAL_RE.search(pathlib.Path(f).read_text("ascii", "replace"))
-        if m and "E_UNSUPPORTED" in error:
-            res["backend_refusal"] = {"backend": "gpu-cuda", "kernel": m.group(1),
-                                      "capability": m.group(2), "limit": "BACK-05",
-                                      "refusal": m.group(0)}
-            return True
+        for m in BACKEND_REFUSAL_RE.finditer(pathlib.Path(f).read_text("ascii", "replace")):
+            if m.group(1) == backend and "E_UNSUPPORTED" in error:
+                res["backend_refusal"] = {"backend": "gpu-" + backend, "kernel": m.group(2),
+                                          "capability": m.group(3), "limit": "BACK-05",
+                                          "refusal": m.group(0)}
+                return True
     return False
+
+
+def msl_modules(c_files) -> int:
+    """The MSL modules (`cg<P>_msl[]` arrays) in a gpu-metal program's emitted C."""
+    return sum(len(re.findall(r"(?m)^static const char \*const cg\w*_msl\[\] = \{$",
+                              pathlib.Path(f).read_text("ascii", "replace"))) for f in c_files)
 
 
 def ptx_headers(c_files) -> set:
@@ -2148,23 +2168,40 @@ def dot_lowering(body: bytes, launch: dict) -> list:
     which conditional branches any one work-item took (B-19a)."""
     if b"mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32" in body:
         fast = launch["entry"].startswith("cint_mma_fast_")
-        bound = (131040 if launch["group"] == 1 else 16777184) if fast else 32
-        shared = re.search(rb"\.shared \.align \d+ \.b8 \w+\[(\d+)\];", body)
+        # Group 10 is PT5x2, one mma.sync on 3 * hi + lo in [-4, 4] (GT2-2).
+        bound = {1: 131040, 10: 4194272}.get(launch["group"], 16777184) if fast else 32
+        shared = re.findall(rb"\.shared \.align \d+ \.b8 \w+\[(\d+)\];", body)
         if not shared:
             raise ValueError("unrecognized CUDA MMA scratch declaration")
         return [{"lowering": "mma", "group": launch["group"], "operand_bits": [8, 8],
                  "result_bits": launch["width"] * 8, "i32_chunk_terms": bound,
                  "accumulator_bits": [32] if fast else [32, 64],
-                 "shared_bytes": int(shared[1])}]
+                 "shared_bytes": sum(map(int, shared))}]
     sites = []
-    # back_ptx.ptx_dot initializes the wide accumulator once per site. Read
-    # its actual chunk cap, PT5 tail, opcode and final narrowing from that site.
-    for site in body.split(b"mov.b64 %dx5, 0;")[1:]:
+    # back_ptx.ptx_dot initializes the wide accumulator once per site, and
+    # back_ptx.ptx_gdot its 32-term group count. Read each site's chunk cap,
+    # PT5 tail, opcode and final narrowing from its own text.
+    marks = sorted([(m.start(), False) for m in re.finditer(rb"mov\.b64 %dx5, 0;", body)] +
+                   [(m.start(), True) for m in re.finditer(rb"mov\.b64 %dx7, 32;", body)])
+    for k, (at, grouped) in enumerate(marks):
+        site = body[at:marks[k + 1][0] if k + 1 < len(marks) else len(body)]
+        if grouped:
+            # gtdot32 ends in the group sum; gtdot narrows its 128-bit total.
+            scaled = b"addc.u64 %dx12, %dx12, %dx15;" in site
+            sites.append({"lowering": "dp4a" if b"dp4a.s32.s32 " in site else "scalar",
+                          "group": 4 if b"add.u64 %dx9, %dx9, 2;" in site else 5,
+                          "planes": 2 if b"add.u64 %dx8, %dx1, %dx6;" in site else 1,
+                          "operand_bits": [8, 8], "i32_chunk_terms": 32,
+                          "result_bits": 64 if scaled and b"cvt.s64.s32 %dx8, %dx11;" not in site else 32,
+                          "accumulator_bits": [32, 128] if scaled else [32], "shared_bytes": 0})
+            continue
         cap = re.search(rb"min\.u64 %dx7, %dx0, (\d+);", site)
         if not cap:
             raise ValueError("unrecognized CUDA dot lowering")
         terms = int(cap[1])
         group = 1 if terms == 131056 else 5 if b"sub.s64 %dx7, %dx7, 5;" in site else 4
+        if group == 5 and b"mov.b64 %dx13, 1;" in site:
+            group = 10   # PT5x2: the lo plane, then 3 times the hi plane (TR-GT2-7)
         if b"dp4a.s32.s32 " in site:
             lowering = "dp4a"
         elif b"mad.lo.s32 %dr0, %dr3, %dr4, %dr0;" in site:
@@ -2205,23 +2242,28 @@ def cuda_launches(path: pathlib.Path) -> list:
     return launches
 
 
+def source_state() -> dict:
+    """The commit of a gpu-cuda or gpu-metal run and whether rt, compiler, tools or conformance
+    differ from it: provenance, outside the canonical identity and outcome."""
+    git = ["git", "-c", "safe.directory=*"]
+    revision = subprocess.check_output(git + ["rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    dirty = subprocess.check_output(git + ["status", "--porcelain", "--", "rt", "compiler",
+                                           "tools", "conformance"], cwd=ROOT)
+    return {"source_revision": revision, "source_dirty": bool(dirty)}
+
+
 def cuda_observations(ran, tier, order) -> dict:
     """Execution provenance stays outside the canonical identity and outcome."""
     programs = {r["name"]: {"build_sha256": r.get("build_sha256"), "emitted_sha256": r["emitted_sha256"],
                             "launches": r["launches"]}
                 for r in ran if r.get("ptx")}
-    git = ["git", "-c", "safe.directory=*"]
-    revision = subprocess.check_output(git + ["rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    dirty = subprocess.check_output(git + ["status", "--porcelain", "--", "rt", "compiler",
-                                           "tools", "conformance"], cwd=ROOT)
     for program in programs.values():
         for row in program["launches"]:
             axes = [row["rows"], row["cols"]] if row["entry"].startswith("cint_mma_") else [row["items"]]
             row["schedule"] = {"extents": axes, "order": order}
             if order == "permuted":
                 row["schedule"]["rotate"] = [axis // 2 for axis in axes]
-    return {"source_revision": revision, "source_dirty": bool(dirty),
-            "requested_tier": tier or "auto", "programs": programs,
+    return {**source_state(), "requested_tier": tier or "auto", "programs": programs,
             "executed_programs": sum(bool(p["launches"]) for p in programs.values()),
             "publication": "host staging and copy-out on success",
             "dot_sites_scope": "PTX order in the launched entry, no branch coverage"}
@@ -2236,7 +2278,9 @@ def build_tools(tc: Toolchain, out: pathlib.Path, backend=None, rt_defines=()) -
     rt_dir.mkdir(parents=True, exist_ok=True)
     tools["rt_obj"] = tc.compile([RT / "cint_rt.c"], rt_dir, "runtime", rt_defines)[0]
     tools["link"], tools["program_defines"] = [tools["rt_obj"]], ()
-    if backend is not None:
+    if backend is not None and backend.get("metal"):
+        build_metal(tc, out, rt_dir, backend, tools)
+    elif backend is not None:
         cuda_defines = ["CINT_CUDA_TRACE", "CINT_CUDA_BLOCK=%du" % backend["block"]] + \
             (["CINT_CUDA_TESTING"] if backend["stand_in"] else [])
         if backend.get("tier"):
@@ -2264,6 +2308,48 @@ def build_tools(tc: Toolchain, out: pathlib.Path, backend=None, rt_defines=()) -
     h_objs = tc.compile([HARNESS / "cint_harness.c"], h_dir, "harness")
     tools["harness"] = tc.link_exe(h_objs + [tools["rt_obj"]], h_dir / "cint-harness", "harness")
     return tools
+
+
+def build_metal(tc: Toolchain, out: pathlib.Path, rt_dir: pathlib.Path, backend: dict, tools: dict):
+    """The gpu-metal objects linked into every program (SPEC-09 BACK-20): rt/cint_metal.c and
+    the shared dispatch layer, built with CINT_GPU_METAL, and the bridge: the stand-in, or on
+    macOS rt/cint_metal_bridge.m (ARC Objective-C) with the Metal and Foundation frameworks."""
+    defines = ["CINT_GPU_METAL", "CINT_CUDA_BLOCK=%du" % backend["block"]] + \
+        (["CINT_CUDA_TESTING"] if backend["stand_in"] else [])
+    order = backend.get("order", "ascending")
+    if order != "ascending":
+        defines.append("CINT_CUDA_DIAGNOSTIC_ORDER=%d" % {"descending": 1, "permuted": 2}[order])
+    tools["link"] += tc.compile(METAL_SOURCES, rt_dir, "metal runtime", defines)
+    tools["program_defines"] = ("CINT_GPU_CUDA", "CINT_GPU_METAL")
+    if backend["stand_in"]:
+        f_dir = out / "stand-in"
+        f_dir.mkdir(parents=True, exist_ok=True)
+        tools["link"] += tc.compile([METAL_STAND_IN], f_dir, "metal stand-in")
+        tc.env["CINT_METAL_FAKE_INCLUDE"] = str(RT / "tests" / "msl")
+        return
+    if sys.platform != "darwin":
+        raise BuildError("gpu-metal without --stand-in runs on macOS")
+    obj = rt_dir / ("cint_metal_bridge" + tc.obj)
+    tc.run([tc.cc, "-fobjc-arc", "-O2", "-fPIC", "-Wall", "-Wextra", "-Werror", "-I" + str(RT),
+            "-c", str(METAL_BRIDGE), "-o", str(obj)], rt_dir, "metal bridge: compile")
+    tools["link"].append(obj)
+    tools["link_extra"] = ["-framework", "Metal", "-framework", "Foundation"]
+
+
+def metal_device() -> dict:
+    """The device of a --backend gpu-metal run on macOS, for observations (RCPT-09): the GPU
+    model and Metal support that system_profiler reports, and the macOS version."""
+    import platform
+    facts = {"macos": platform.mac_ver()[0]}
+    r = subprocess.run(["system_profiler", "SPDisplaysDataType", "-json"], capture_output=True,
+                       text=True, errors="replace")
+    try:
+        gpu = json.loads(r.stdout)["SPDisplaysDataType"][0]
+        facts.update(name=gpu.get("sppci_model"), cores=gpu.get("sppci_cores"),
+                     metal=gpu.get("spdisplays_mtlgpufamilysupport"))
+    except (ValueError, KeyError, IndexError):
+        facts["name"] = "unknown (system_profiler exit %d)" % r.returncode
+    return facts
 
 
 def qbe_tool(cint: pathlib.Path, out: pathlib.Path, qbe=None) -> dict:
@@ -2405,9 +2491,11 @@ def main(argv=None) -> int:
     ap.add_argument("--set", choices=sorted(SETS),
                     help="run a conformance set against its own --required list: its cases as "
                          "--only selects them, and the receipt records the set, not the stage")
-    ap.add_argument("--backend", choices=["cpu-c17", "gpu-cuda", "cpu-c17-spec", "cpu-qbe"], default="cpu-c17",
+    ap.add_argument("--backend", choices=["cpu-c17", "gpu-cuda", "gpu-metal", "cpu-c17-spec", "cpu-qbe"],
+                    default="cpu-c17",
                     help="with --compiler b1: gpu-cuda runs each kernel on the CUDA device "
-                         "(SPEC-09 CONF-17, RCPT-09); cpu-c17-spec emits exact speculation "
+                         "(SPEC-09 CONF-17, RCPT-09); gpu-metal on the Metal device (SPEC-09 "
+                         "BACK-20); cpu-c17-spec emits exact speculation "
                          "(SPEC-09 BACK-17, item 6c); cpu-qbe emits QBE SSA (SPEC-09 BACK-18)")
     ap.add_argument("--qbe", metavar="PATH",
                     help="with --backend cpu-qbe: the QBE binary, one of the verified pins of "
@@ -2447,11 +2535,15 @@ def main(argv=None) -> int:
         ap.error("--emit-cache is for --compiler b1: the seed is built per configuration")
     if ns.interp and ns.compiler != "b1":
         ap.error("--interp is for --compiler b1: the interpreter reads B1's SIR text")
-    gpu = ns.backend == "gpu-cuda"
+    metal = ns.backend == "gpu-metal"
+    gpu = ns.backend == "gpu-cuda" or metal
     if gpu and (ns.compiler != "b1" or ns.interp):
-        ap.error("--backend gpu-cuda is for --compiler b1 without --interp: B1 writes the PTX")
+        ap.error("--backend %s is for --compiler b1 without --interp: B1 writes the device code"
+                 % ns.backend)
     if not gpu and (ns.block or ns.stand_in or ns.order or ns.tier):
-        ap.error("--block, --order, --tier and --stand-in are for --backend gpu-cuda")
+        ap.error("--block, --order, --tier and --stand-in are for --backend gpu-cuda or gpu-metal")
+    if metal and ns.tier:
+        ap.error("--tier is for --backend gpu-cuda: gpu-metal has no dot tiers")
     order = ns.order or "ascending"
     block = ns.block or 256
     spec = ns.backend == "cpu-c17-spec"
@@ -2476,7 +2568,7 @@ def main(argv=None) -> int:
         ap.error("--qbe is for --backend cpu-qbe")
     if ns.stage and (ns.set or (ns.stage == "T1") != (ns.compiler == "seed") or (gpu and ns.stage != "T3")
                      or (ns.interp and ns.stage != "T4")):
-        ap.error("--stage: T1 is the seed's, T2 to T4 are B1's, a gpu-cuda run is T3, an "
+        ap.error("--stage: T1 is the seed's, T2 to T4 are B1's, a GPU run is T3, an "
                  "interpreter run is T4, and a set records no stage")
     stage = ns.stage or ("T3" if gpu else "T4" if ns.interp else "T2" if ns.compiler == "b1" else "T1")
     if ns.set:
@@ -2510,7 +2602,7 @@ def main(argv=None) -> int:
         ap.error("--sanitize is for the gcc and clang legs")
     tag = "%s-%s-%s%s%s%s%s" % (ns.leg, ns.opt, ns.helpers, "-san" if ns.sanitize else "",
                                 "-quick" if ns.quick else "", "-interp" if ns.interp else "",
-                                ("-gpu-cuda-b%d%s" % (block, "-stand-in" if ns.stand_in else ""))
+                                ("-%s-b%d%s" % (ns.backend, block, "-stand-in" if ns.stand_in else ""))
                                 if gpu else "") + ("-cpu-qbe" if qbe else "") + \
         ("-t%d" % ns.threads if ns.threads else "")
     if order != "ascending":
@@ -2538,7 +2630,7 @@ def main(argv=None) -> int:
 
     compiler = COMPILERS[ns.compiler]
     # The rows of the backend axis (CONF-17) and of the interpreter (CONF-15 for T4).
-    row_compiler = GPU_TOKEN if gpu else QBE_TOKEN if qbe else INTERP_TOKEN if ns.interp else compiler
+    row_compiler = METAL_TOKEN if metal else GPU_TOKEN if gpu else QBE_TOKEN if qbe else INTERP_TOKEN if ns.interp else compiler
     try:
         lists = {"held": gen_expect.read_held(), "compiler": compiler,
                  "unsupported": read_unsupported(CONF / "unsupported.txt")}
@@ -2573,12 +2665,13 @@ def main(argv=None) -> int:
         tc.flags += simd_flags(ns.leg, simd)
         if ns.threads:
             tc.env["CINT_THREADS"] = str(ns.threads)
-        tools = build_tools(tc, out, {"block": block, "stand_in": ns.stand_in, "order": order, "tier": ns.tier} if gpu else None,
+        tools = build_tools(tc, out, {"block": block, "stand_in": ns.stand_in, "order": order, "tier": ns.tier,
+                                      "metal": metal} if gpu else None,
                             ("CINT_PAR_MIN_ITEMS=2",) if ns.threads else ())
         verify_simd_object(tools["rt_obj"], simd)
         if ns.spec_rerun:
             tools["program_defines"] = tuple(tools["program_defines"]) + ("CINT_SPEC_FORCE_RERUN",)
-        device = cuda_device(tc, out) if gpu and not ns.stand_in else None
+        device = None if not gpu or ns.stand_in else metal_device() if metal else cuda_device(tc, out)
         if ns.compiler == "b1":
             tools["b1"] = b1_tool(ns.leg, ns.cint, out / "b1-boot")
             if ns.emit_cache:
@@ -2678,7 +2771,7 @@ def main(argv=None) -> int:
         "bridge_sha256": files_digest([RT / "cint_bridge.c", RT / "cint_bridge.h",
                                        RT / "cint_bridge_internal.h", RT / "cint_build.c"]),
         "harness_sha256": files_digest([HARNESS / "cint_harness.c"]),
-        "profile": "cuda" if gpu else "cint-core-1",
+        "profile": "metal" if metal else "cuda" if gpu else "cint-core-1",
         "compiler": compiler,
         **({"cli_sha256": files_digest(sorted((ROOT / "cli").glob("*.c")) +
                                        sorted((ROOT / "cli").glob("*.h"))),
@@ -2687,6 +2780,13 @@ def main(argv=None) -> int:
                                       "closure of compiler/main.ci (tools/cint_bootstrap.py)",
             "emitter": "cint emit-c"} if ns.compiler == "b1" else {}),
         **({"executor": "cpu-sir-interp", "interp_sha256": interp_digest()} if ns.interp else {}),
+        **({"backend": "gpu-metal",
+            "metal_sha256": files_digest([RT / "cint_metal.c", RT / "cint_metal.h", RT / "cint_cuda.h",
+                                          RT / "cint_cuda_dispatch.c", RT / "cint_cuda_storage.c",
+                                          RT / "cint_cuda_storage.h"] +
+                                         ([METAL_STAND_IN, RT / "tests" / "msl" / "metal_stdlib"]
+                                          if ns.stand_in else [METAL_BRIDGE])),
+            "metal_driver": "stand-in" if ns.stand_in else "Metal.framework"} if metal else {}),
         **({"backend": "gpu-cuda",
             **({"cuda_dot_tier": ns.tier} if ns.tier else {}),
             "cuda_sha256": files_digest([RT / "cint_cuda.c", RT / "cint_cuda.h",
@@ -2696,7 +2796,7 @@ def main(argv=None) -> int:
             **({"cuda_driver": "stand-in",
                 "stand_in_sha256": files_digest(list(STAND_IN_SOURCES) +
                                                 [RT / "tests" / "ptx_interp.h"])}
-               if ns.stand_in else {})} if gpu else {}),
+               if ns.stand_in else {})} if gpu and not metal else {}),
         "encodings": encodings(compiler),
         **({"simd": simd} if simd is not None else {}),
         "runtime_contract_version": runtime_contract(),
@@ -2705,7 +2805,7 @@ def main(argv=None) -> int:
                                                  RT / "cint_host.c", RT / "cint_fs.c", RT / "cint_console.c", RT / "cint_wl.c", *sorted((RT / "wl").glob("*.[ch]")), RT / "cint_program.c", RT / "cint_qbe.c", RT / "cint_qbe_wide.c", RT / "cint_qbe_fixed.c", RT / "cint_mem.c", RT / "cint_mem.h",
                                                  RT / "cint_wide.c", RT / "cint_wide.h",
                                                  RT / "cint_fixed.c", RT / "cint_fixed.h",
-                                                 RT / "cint_ternary.c", RT / "cint_ternary.h",
+                                                 RT / "cint_ternary.c", RT / "cint_ternary.h", RT / "cint_gt2.c", RT / "cint_gt2.h", RT / "cint_packed.c",
                                                  RT / "cint_simd.h",
                                                  RT / "cint_par.c", RT / "cint_par.h"]),
         "schema": "cint-conformance-receipt-2",
@@ -2731,13 +2831,13 @@ def main(argv=None) -> int:
         "determinism": {"differ": nondeterministic,
                         "programs": sum(1 for r in ran if r["determinism"] is not None)},
         "not_compared": not_compared,
-        **({"device_programs": sum(1 for r in ran if r.get("ptx"))} if gpu else {}),
+        **({"device_programs": sum(1 for r in ran if r.get("ptx") or r.get("msl"))} if gpu else {}),
         "pass": passed,
         # RCPT-03: one value on every leg; what was audited is in observations.symbol_audit.
         "symbol_audit": {"pass": not sym_bad},
         "builds": {"bridge": "compiled", "harness": "linked", "runtime": "compiled",
                    "seed": "linked", **({"interp": "linked"} if ns.interp else {}),
-                   **({"cuda": "compiled"} if gpu else {}),
+                   **({"metal" if metal else "cuda": "compiled"} if gpu else {}),
                    **({"stand_in": "linked"} if ns.stand_in else {})},
     }
     if tables is not None:
@@ -2773,6 +2873,13 @@ def main(argv=None) -> int:
                    **({"emit_cache": dict(tools["b1"]["cache"].counts)} if ns.emit_cache else {})}}
            if ns.compiler == "b1" else {}),
         "wall_ms": {"reference_inventory": ref_ms, "total": elapsed_ms},
+        **({"gpu": {"block": block, "order": order, "backend": "gpu-metal", **source_state(),
+                    "msl_modules": sum(r.get("msl", 0) for r in ran),
+                    "device": device if device is not None else "stand-in (rt/tests/metal_fake.c, MSL as "
+                              "C++ under rt/tests/msl; item order %s)" % (
+                                  "ascending" if os.environ.get("CINT_FAKE_ORDER") == "asc"
+                                  else "descending")}}
+           if metal else {}),
         **({"gpu": {"block": block, "order": order, "dot_tier": ns.tier or "auto",
                     **cuda_observations(ran, ns.tier, order),
                     "device": device if device is not None else "stand-in (rt/tests/cuda_fake.c, "
@@ -2780,7 +2887,7 @@ def main(argv=None) -> int:
                                   "ascending" if os.environ.get("CINT_FAKE_ORDER") == "asc"
                                   else "descending"),
                     "ptx": sorted({" ".join(v) for r in ran for v in r.get("ptx", [])})}}
-           if gpu else {}),
+           if gpu and not metal else {}),
     }
     if ns.sanitize:   # instrumented objects define sanitizer symbols: exempt (EMIT-20)
         observations["symbol_audit"] = {"exempt": "EMIT-20"}
@@ -2840,13 +2947,18 @@ def main(argv=None) -> int:
         compared - agree - environment, "; %d records not run: the compiler stopped on a host failure "
         "(exit status 5), an environment failure and not a compiler result, which still fails the run"
         % environment if environment else ""))
-    if gpu:
+    if metal:
+        print("gpu-metal: block %d, %s; %d programs with MSL; %d kernels refused (BACK-05)" % (
+            block, "stand-in bridge" if ns.stand_in else device["name"], outcome["device_programs"],
+            sum(1 for d in not_compared["unsupported"] if d.get("backend") == "gpu-metal")))
+    elif gpu:
         print("gpu-cuda: block %d, %s; %d programs launched, %d with PTX; %d kernels refused (BACK-05)" % (
             block, "stand-in driver" if ns.stand_in else device["name"],
             observations["gpu"]["executed_programs"], outcome["device_programs"],
             sum(1 for d in not_compared["unsupported"] if d.get("backend") == "gpu-cuda")))
     if not ns.no_receipt:
         path = pathlib.Path(ns.receipt) if ns.receipt else \
+            ROOT / "results" / "cint" / "gt2" / ("receipt-%s.json" % tag) if metal else \
             ROOT / "results" / "cint" / "box11" / ("receipt-%s.json" % tag) if gpu else \
             ROOT / "results" / "cint" / "slice2" / ("b1" if ns.compiler == "b1" else "t1") / \
             ("receipt-%s.json" % tag)

@@ -12,7 +12,8 @@ import math
 from .arith import balanced_trit
 
 
-PACKED_GROUP = {"PT4": 4, "PT5": 5}
+PACKED_GROUP = {"PT4": 4, "PT5": 5, "PT5x2": 5}
+PACKED_ITEM = {"PT4": "T1", "PT5": "T1", "PT5x2": "T2"}     # what indexing yields (TR-PK-2, TR-P52-1)
 
 
 class PackedTrits:
@@ -22,7 +23,7 @@ class PackedTrits:
         self.group = PACKED_GROUP[elem]
         self.data = bytearray((length + self.group - 1) // self.group)
 
-    def __getitem__(self, slot):
+    def trit(self, slot):
         byte, i = divmod(slot, self.group)
         raw = self.data[byte]
         if self.group == 4:
@@ -31,21 +32,47 @@ class PackedTrits:
         signed = raw if raw < 128 else raw - 256
         return balanced_trit(signed, i) if -121 <= signed <= 121 else 0
 
-    def __setitem__(self, slot, trit):
+    def put(self, slot, trit):
         byte, i = divmod(slot, self.group)
         if self.group == 4:
             shift = 2 * i
             self.data[byte] = (self.data[byte] & ~(3 << shift)) | ((trit & 3) << shift)
         else:
             # TR-WR-1: replace just this coefficient of the balanced expansion.
-            self.data[byte] = (self.data[byte] + (trit - self[slot]) * 3 ** i) % 256
+            self.data[byte] = (self.data[byte] + (trit - self.trit(slot)) * 3 ** i) % 256
+
+    __getitem__ = trit
+    __setitem__ = put
+
+
+class PackedPairs(PackedTrits):
+    """`PT5x2` rows: a lo `PT5` plane, then a hi plane `plane` slots later (SPEC-05 TR-P52-2, TR-P52-3).
+    A slot is a lo-plane slot and holds the `T2` value 3 * hi + lo."""
+
+    def __init__(self, length, plane):
+        super().__init__("PT5x2", length)
+        self.plane = plane
+
+    def __getitem__(self, slot):
+        return 3 * self.trit(slot + self.plane) + self.trit(slot)
+
+    def __setitem__(self, slot, value):
+        self.put(slot, balanced_trit(value, 0))
+        self.put(slot + self.plane, balanced_trit(value, 1))
+
+
+def plane_slots(k):
+    """`P`, the slots of one plane of a `PT5x2` row of k elements (TR-P52-3)."""
+    return -(-k // 5) * 5
 
 
 def storage_strides(elem, shape):
-    """Packed rows start on byte boundaries even when the final group is partial."""
+    """Packed rows start on byte boundaries even when the final group is partial; a `PT5x2`
+    row holds two planes."""
     if elem in PACKED_GROUP:
         group = PACKED_GROUP[elem]
-        shape = (*shape[:-1], -(-shape[-1] // group) * group)
+        planes = 2 if elem == "PT5x2" else 1
+        shape = (*shape[:-1], -(-shape[-1] // group) * group * planes)
     return row_major(shape)
 
 

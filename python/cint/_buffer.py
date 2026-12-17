@@ -472,7 +472,7 @@ def _leaf_raws(leaves: list, t: Elem, shape: tuple) -> list:
     for i, x in enumerate(leaves):
         try:
             np = _numpy_kind(x)
-            if np is not None and np[0] in ("i", "u") and t.kind in ("int", "t1", "t27"):
+            if np is not None and np[0] in ("i", "u") and t.kind in ("int", "t1", "t27", "t2"):
                 raws.append(_range(t, int(x), "the value"))
             else:
                 raws.append(to_raw(x, t, "the value"))
@@ -487,7 +487,7 @@ def _convert_raws(raws: list, s: Elem, t: Elem, shape: tuple) -> list:
     if t == s or (t.kind == "fixed" and s.kind == "int" and t.storage == s.tag):
         _values(t, raws, Refused, shape)
         return raws
-    if s.kind == "int" and t.kind in ("int", "t1", "t27"):
+    if s.kind == "int" and t.kind in ("int", "t1", "t27", "t2"):
         refused = []
         for i, r in enumerate(raws):
             if not t.lo <= r <= t.hi:

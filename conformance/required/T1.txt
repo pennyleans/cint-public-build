@@ -790,6 +790,17 @@ gpu_ternary/block_filter cint-seed outside_subset
 gpu_ternary/counter cint-seed outside_subset
 gpu_ternary/dot cint-seed outside_subset
 gpu_ternary/dot_fuel cint-seed outside_subset
+gpu_ternary/gt2_fwht cint-seed outside_subset
+gpu_ternary/gt2_gtdot cint-seed outside_subset
+gpu_ternary/gt2_mma cint-seed outside_subset
+gpu_ternary/gt2_moe cint-seed outside_subset
+gpu_ternary/gt2_pt5x2 cint-seed outside_subset
+gpu_ternary/gt2_pt5x2_out cint-seed outside_subset
+gpu_ternary/gt2_router cint-seed outside_subset
+gpu_ternary/gt2_t2_bitwise cint-seed outside_subset
+gpu_ternary/gt2_t2_faults cint-seed outside_subset
+gpu_ternary/gt2_t2_literal cint-seed outside_subset
+gpu_ternary/gt2_t2_values cint-seed outside_subset
 gpu_ternary/gt_digit_rule4 cint-seed outside_subset
 gpu_ternary/gt_digits cint-seed outside_subset
 gpu_ternary/gt_dot_bounds cint-seed outside_subset
@@ -1323,6 +1334,15 @@ view/equal_fuel_fault cint-seed outside_subset
 # Reference: view/equal_values cint-seed SPEC-09 CONF-14.4; SPEC-09 5.5 (FIXED_TYPE); measured C9100 at 25:5 (a fixed-point type); frozen from cint_ref, I/O services lane (OQ-307 A)
 view/equal_values cint-seed outside_subset
 view/extent_zero cint-seed compared
+view/fwht64 cint-seed outside_subset
+view/fwht64_arguments_c2022 cint-seed outside_subset
+view/fwht64_blocks_c2012 cint-seed outside_subset
+view/fwht64_element_c2001 cint-seed outside_subset
+view/fwht64_lengths_c2012 cint-seed outside_subset
+view/fwht64_mode_c3007 cint-seed outside_subset
+view/fwht64_overlap_c5010 cint-seed outside_subset
+view/fwht64_readonly_c2067 cint-seed outside_subset
+view/fwht64_shift_c2001 cint-seed outside_subset
 view/index_checked_before_value cint-seed compared
 view/index_compound_place_first cint-seed compared
 view/index_expression_overflow cint-seed compared

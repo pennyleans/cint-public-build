@@ -1,9 +1,10 @@
 """Element and scalar types at the Python boundary (SPEC-03 A-13, A-13a; SPEC-01 IM-54, IM-146).
 
 An element type is named by its CINT spelling: `I8` to `I1024`, `U8` to `U64`,
-`Q<i>.<f>`, `Bool`, `T1`, and `T27`. Each carries its SPEC-01 IM-146 tag, the
-fields of a `cint_type`, its element size and alignment, and its range in raw
-units. `T1` and `T27` are carried as `I8` and `I64` (SPEC-05 TR-T1-6, TR-T27-4).
+`Q<i>.<f>`, `Bool`, `T1`, `T27`, and `T2`. Each carries its SPEC-01 IM-146 tag,
+the fields of a `cint_type`, its element size and alignment, and its range in raw
+units. `T1` and `T2` are carried as `I8` and `T27` as `I64` (SPEC-05 TR-T1-6,
+TR-T2-5, TR-T27-4).
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ TAG_Z = 0x0F
 TAG_FIXED = 0x31
 TAG_T1 = 0x41
 TAG_T27 = 0x42
+TAG_T2 = 0x45
 SIGNED_TAGS = {8: 0x11, 16: 0x12, 32: 0x13, 64: 0x14, 128: 0x15, 256: 0x16, 512: 0x17, 1024: 0x18}
 UNSIGNED_TAGS = {8: 0x21, 16: 0x22, 32: 0x23, 64: 0x24}
 T27_MAX = (3 ** 27 - 1) // 2          # 3,812,798,742,493 (SPEC-05 TR-T27-1)
@@ -35,7 +37,7 @@ class Elem:
     signed: bool
     lo: int
     hi: int
-    kind: str             # "int", "fixed", "bool", "t1", or "t27"
+    kind: str             # "int", "fixed", "bool", "t1", "t27", or "t2"
 
     @property
     def align(self) -> int:
@@ -93,6 +95,8 @@ def parse_elem(name) -> Elem:
         return Elem(name, TAG_T1, 0, 0, 1, True, -1, 1, "t1")
     if name == "T27":
         return Elem(name, TAG_T27, 0, 0, 8, True, -T27_MAX, T27_MAX, "t27")
+    if name == "T2":
+        return Elem(name, TAG_T2, 0, 0, 1, True, -4, 4, "t2")
     if name in ("PT5", "PT4"):
         raise ValueError("%s: packed trit arrays have no element code in this ABI yet (SPEC-03 A-13)" % name)
     if name == "Str":

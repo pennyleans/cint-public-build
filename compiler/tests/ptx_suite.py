@@ -338,7 +338,7 @@ def check_projections(gpu, tier, stand_in):
     fast = tiled and block == 256 and order == "ascending"
     expected = "mma" if tiled else "dp4a" if active >= 61 else "scalar"
 
-    def sites(case, items, inner, path):
+    def sites(case, items, inner, path, aligned=False):
         result = []
         for row in rows(case):
             if row["items"] != items or (inner is not None and row["inner"] != inner):
@@ -348,8 +348,10 @@ def check_projections(gpu, tier, stand_in):
                 if site["lowering"] != path:
                     raise ValueError("wrong projection path in " + case)
                 if path == "mma":
-                    aligned = fast and inner == 64
-                    name = {1: "cint_mma_fast_i8", 4: "cint_mma_fast_pt4"}.get(group) if aligned else "cint_mma_tile"
+                    name = "cint_mma_tile"
+                    if fast and aligned:
+                        name = {1: "cint_mma_fast_i8", 4: "cint_mma_fast_pt4", 5: "cint_mma_fast_pt5",
+                                10: "cint_mma_fast_pt5x2"}[group]
                     if row["entry"] != name:
                         raise ValueError("wrong projection entry in " + case)
                 result.append((group, site["result_bits"]))
@@ -358,8 +360,12 @@ def check_projections(gpu, tier, stand_in):
     required = [(g, bits) for g in (1, 4, 5) for bits in (32, 64)]
     if sites("gt_mma", 187, 37, expected) != required:
         raise ValueError("incomplete positive-K projection evidence")
-    if sites("gt_mma", 16384, 64, expected) != [(1, 32), (4, 32)]:
+    if sites("gt_mma", 16384, 64, expected, True) != [(1, 32), (4, 32)]:
         raise ValueError("missing aligned projection launches")
+    # GT2-2: PT5x2 rows are group 10; the aligned tile crosses every PT5 digit.
+    if (sites("gt2_mma", 187, 37, expected) != [(10, 32), (10, 64)] or
+            sites("gt2_mma", 16384, 256, expected, True) != [(5, 32), (10, 32)]):
+        raise ValueError("missing PT5 or PT5x2 projection launches")
     if (sites("gt_mma_limits", 9, 131072, expected) != [(1, 32)] or
             sites("gt_mma_limits", 1, 131073, expected) != [(1, 32), (1, 64)]):
         raise ValueError("missing overflow or cancellation launches")

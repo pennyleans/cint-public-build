@@ -16,8 +16,9 @@ def example(order="permuted"):
         if fuel:
             entry = "cint_k_dense"
             axes = [m * n]
-        elif k == 64 and order == "ascending":
-            entry = "cint_mma_fast_i8" if group == 1 else "cint_mma_fast_pt4"
+        elif k in (64, 256) and m == 128 and order == "ascending":
+            entry = {1: "cint_mma_fast_i8", 4: "cint_mma_fast_pt4", 5: "cint_mma_fast_pt5",
+                     10: "cint_mma_fast_pt5x2"}[group]
         schedule = {"extents": axes, "order": order}
         if order == "permuted":
             schedule["rotate"] = [v // 2 for v in axes]
@@ -33,6 +34,10 @@ def example(order="permuted"):
     add("gt_mma", 17, 11, 0, 1)
     for group in (1, 4):
         add("gt_mma", 128, 128, 64, group)
+    for bits in (32, 64):
+        add("gt2_mma", 17, 11, 37, 10, bits)
+    for group in (5, 10):
+        add("gt2_mma", 128, 128, 256, group)
     add("gt_mma_limits", 1, 9, 131072, 1)
     add("gt_mma_limits", 1, 1, 131073, 1)
     add("gt_mma_limits", 1, 1, 131073, 1, 64)
@@ -42,7 +47,7 @@ def example(order="permuted"):
 
 class ProjectionEvidence(unittest.TestCase):
     def test_missing_execution(self):
-        for case in ("gt_mma", "gt_mma_limits", "gt_mma_fuel", "projections"):
+        for case in ("gt_mma", "gt2_mma", "gt_mma_limits", "gt_mma_fuel", "projections"):
             with self.subTest(case=case):
                 gpu = example()
                 CHECK(gpu, 80, False)
@@ -54,6 +59,10 @@ class ProjectionEvidence(unittest.TestCase):
         gpu = example("ascending")
         CHECK(gpu, 80, False)
         gpu["programs"]["gpu_ternary/gt_mma"]["launches"][-1]["entry"] = "cint_mma_tile"
+        with self.assertRaises(ValueError):
+            CHECK(gpu, 80, False)
+        gpu = example("ascending")
+        gpu["programs"]["gpu_ternary/gt2_mma"]["launches"][-1]["entry"] = "cint_mma_tile"
         with self.assertRaises(ValueError):
             CHECK(gpu, 80, False)
 

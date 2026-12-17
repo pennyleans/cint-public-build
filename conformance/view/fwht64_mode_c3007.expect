@@ -1,0 +1,7 @@
+case view/fwht64_mode_c3007
+clause SPEC-05 TR-GT2-5 (the mode is a rounding mode of SPEC-01 4.5)
+format 2
+source compile-error
+outcome compile-error
+diagnostic.code C3007
+diagnostic.position view/fwht64_mode_c3007.ci:11:27

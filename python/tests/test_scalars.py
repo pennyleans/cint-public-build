@@ -57,7 +57,8 @@ class Case23a(unittest.TestCase):
 
     def test_other_sizes_refused(self):
         for value, elem in ((numpy.uint32(1), "U64"), (numpy.int64(1), "I32"), (numpy.int64(1), "U64"),
-                            (numpy.int8(1), "T1"), (numpy.int64(1), "T27"), (numpy.int64(1), "Q32.32")):
+                            (numpy.int8(1), "T1"), (numpy.int64(1), "T2"), (numpy.int64(1), "T27"),
+                            (numpy.int64(1), "Q32.32")):
             with self.assertRaises(cint.Refused, msg="%r for %s" % (value, elem)):
                 to_raw(value, elem)
 
@@ -92,7 +93,7 @@ class Case24(unittest.TestCase):
     """Case 24: a Python `float` argument is refused with `E_UNSUPPORTED`, for
     every parameter type (P-23)."""
 
-    ELEMS = ("I8", "I64", "U64", "I1024", "Q32.32", "Q16.16", "Bool", "T1", "T27")
+    ELEMS = ("I8", "I64", "U64", "I1024", "Q32.32", "Q16.16", "Bool", "T1", "T2", "T27")
 
     def check(self, value):
         for elem in self.ELEMS:
@@ -162,8 +163,8 @@ class Ranges(unittest.TestCase):
 
 
 class BoolAndTernary(unittest.TestCase):
-    """BX10-15: `Bool` takes `True` or `False`; `T1` and `T27` take a Python
-    `int` in range, refused with `E_NARROW` outside it (SPEC-05 TR-VAL-2)."""
+    """BX10-15: `Bool` takes `True` or `False`; `T1`, `T2` and `T27` take a Python
+    `int` in range, refused with `E_NARROW` outside it (SPEC-05 TR-VAL-2, TR-T2-5)."""
 
     def test_bool(self):
         self.assertEqual((to_raw(True, "Bool"), to_raw(False, "Bool")), (1, 0))
@@ -185,6 +186,16 @@ class BoolAndTernary(unittest.TestCase):
         self.assertEqual((e.code, e.operation, e.limit, e.limit_type), ("E_NARROW", "decode.checked.t1", 1, "T1"))
         with self.assertRaises(cint.Refused):
             to_raw(True, "T1")
+
+    def test_t2(self):
+        self.assertEqual([to_raw(v, "T2") for v in range(-4, 5)], list(range(-4, 5)))
+        for value in (5, -5, 9):
+            with self.assertRaises(cint.Refused) as caught:
+                to_raw(value, "T2")
+            e = caught.exception
+            self.assertEqual((e.code, e.operation, e.limit, e.limit_type),
+                             ("E_NARROW", "decode.checked.t2", 4 if value > 0 else -4, "T2"))
+        self.assertEqual(from_raw(-4, "T2"), -4)
 
     def test_t27(self):
         self.assertEqual(T27_MAX, (3 ** 27 - 1) // 2)

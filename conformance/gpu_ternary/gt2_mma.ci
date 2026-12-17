@@ -1,0 +1,93 @@
+// case: gpu_ternary/gt2_mma
+// clause: SPEC-05 TR-GT2-7, TR-P52-4, TR-GT-5
+// subset: cint-core-1 (GT2 kernels)
+// entry: run, aligned; args: none
+
+kernel pair[m, k, n](in PT5x2[m, k] a, in I8[n, k] x, out I32[m, n] y) over [i: m, j: n] {
+    y[i, j] = tdot(I32, a[i, ..], x[j, ..]);
+}
+
+kernel pair64[m, k, n](in PT5x2[m, k] a, in I8[n, k] x, out I64[m, n] y) over [i: m, j: n] {
+    y[i, j] = tdot(I64, a[i, ..], x[j, ..]);
+}
+
+kernel packed5[m, k, n](in PT5[m, k] a, in I8[n, k] x, out I32[m, n] y) over [i: m, j: n] {
+    y[i, j] = tdot(I32, a[i, ..], x[j, ..]);
+}
+
+// Four tiles, with a partial final row, column and inner step, then K zero.
+export I64 run() {
+    PT5x2[17, 37] a;
+    I8[11, 37] x;
+    I32[17, 11] p;
+    I64[17, 11] q;
+    for i in 0..17 {
+        for k in 0..37 {
+            a[i, k] = (((i * 11 + k * 7) % 29) % 9 - 4) as T2;
+        }
+    }
+    for j in 0..11 {
+        for k in 0..37 { x[j, k] = ((j * 59 + k * 31) % 256 - 128) as I8; }
+    }
+    pair(a, x, p);
+    pair64(a, x, q);
+    I64 bad = 0;
+    for i in 0..17 {
+        for j in 0..11 {
+            I64 total = 0;
+            for k in 0..37 { total += (a[i, k] as I64) * (x[j, k] as I64); }
+            if ((p[i, j] as I64) != total || q[i, j] != total) { bad += 1; }
+        }
+    }
+    PT5x2[17, 0] e;
+    I8[11, 0] z;
+    I32[17, 11] r;
+    fill(r, 1);
+    pair(e, z, r);
+    for i in 0..17 {
+        for j in 0..11 {
+            if (r[i, j] != 0) { bad += 1; }
+        }
+    }
+    return bad;
+}
+
+// One full 128 by 128 tile over four 64-term panels, so the 32-term halves
+// start at every digit of a PT5 byte. Every row of x is a shift of the same
+// sequence, so two sums per row predict all 128 dots.
+export I64 aligned() {
+    PT5[128, 256] b;
+    PT5x2[128, 256] c;
+    I8[128, 256] x;
+    I32[128, 128] q;
+    I32[128, 128] r;
+    for i in 0..128 {
+        for k in 0..256 {
+            I64 v = (i * (k + 17) + 7 * k * k + 23) % 257;
+            b[i, k] = (v % 3 - 1) as T1;
+            c[i, k] = (v % 9 - 4) as T2;
+            x[i, k] = (i - 128 + 2 * ((37 * k) % 64)) as I8;
+        }
+    }
+    packed5(b, x, q);
+    pair(c, x, r);
+    I64 bad = 0;
+    for i in 0..128 {
+        I64 b_sum = 0;
+        I64 c_sum = 0;
+        I64 b_base = 0;
+        I64 c_base = 0;
+        for k in 0..256 {
+            I64 base = 2 * ((37 * k) % 64) - 128;
+            b_sum += b[i, k] as I64;
+            c_sum += c[i, k] as I64;
+            b_base += base * (b[i, k] as I64);
+            c_base += base * (c[i, k] as I64);
+        }
+        for j in 0..128 {
+            if ((q[i, j] as I64) != b_base + j * b_sum) { bad += 1; }
+            if ((r[i, j] as I64) != c_base + j * c_sum) { bad += 1; }
+        }
+    }
+    return bad;
+}

@@ -43,7 +43,10 @@ DOMAIN = b"cint-core-1/type-signature/v1"
 SCALAR_TAGS = {"Bool": 0x01, "I8": 0x11, "I16": 0x12, "I32": 0x13, "I64": 0x14, "I128": 0x15, "I256": 0x16,
                "I512": 0x17, "I1024": 0x18, "U8": 0x21, "U16": 0x22, "U32": 0x23, "U64": 0x24,
                "U128": 0x25, "U256": 0x26, "U512": 0x27,
-               "T1": 0x41, "T27": 0x42}
+               "T1": 0x41, "T27": 0x42, "T2": 0x45}
+# The packed element codes, of an `in` array parameter of a kernel only (SPEC-05 5.7; OQ-52's
+# recommendation, rt/OPEN.md RT-OQ-93): a host registers whole rows of them.
+PACKED_TAGS = {"PT5": 0x43, "PT4": 0x44}
 TAG_FIXED, TAG_ARRAY, TAG_STRUCT, TAG_ENUM, TAG_ERROR, TAG_UNION, TAG_TUPLE = (
     0x31, 0x52, 0x71, 0x72, 0x73, 0x74, 0x76)
 MODES = {"in": 0x00, "inout": 0x01, "out": 0x02}
@@ -229,7 +232,7 @@ class _Encoder:
     def visit(self, t, where: str):
         """Visit type t, at position `where` (param, field, element, tuple, result, success)."""
         if isinstance(t, str):
-            if t not in SCALAR_TAGS:
+            if t not in SCALAR_TAGS and not (t in PACKED_TAGS and where == "packed"):
                 raise ValueError("%r is not a type of A-20" % (t,))
         elif isinstance(t, Fixed):
             if t.storage not in FIXED_STORAGE:
@@ -238,7 +241,7 @@ class _Encoder:
                 raise ValueError("Q with %d fractional bits in %s: at most the storage width less 1"
                                  % (t.frac, t.storage))
         elif isinstance(t, Array):
-            if where not in ("param", "field"):
+            if where not in ("param", "in", "field"):
                 raise ValueError("an array is a parameter or a struct field (A-20), not a %s" % where)
             if not 1 <= len(t.dims) <= MAX_RANK:
                 raise ValueError("an array of rank %d: the rank is 1 to %d (SPEC-02 V-2)" % (len(t.dims), MAX_RANK))
@@ -247,7 +250,8 @@ class _Encoder:
                     raise ValueError("unknown shape form %r" % (s.form,))
                 if where == "field" and (s.form == "any" or s.bound.symbol is not None):
                     raise ValueError("a struct field's array has literal extents only (A-20)")
-            self.visit(t.elem, "element")
+            packed = where == "in" and isinstance(t.elem, str) and t.elem in PACKED_TAGS
+            self.visit(t.elem, "packed" if packed else "element")
         elif isinstance(t, (Struct, Enum)):
             self.define(t)
         elif isinstance(t, ErrorValue):
@@ -318,7 +322,7 @@ class _Encoder:
             return
         if f.type == "Bool":
             ok = f.bits == 1
-        elif isinstance(f.type, str) and f.type in INT_TYPES and f.type not in ("T1", "T27"):
+        elif isinstance(f.type, str) and f.type in INT_TYPES and f.type not in ("T1", "T27", "T2"):
             ok = 1 <= f.bits <= _width(f.type)
         else:
             ok = False      # an array or struct field (LS-82), or a form LS-81 gives no bit field
@@ -331,7 +335,7 @@ class _Encoder:
 
     def type_bytes(self, t) -> bytes:
         if isinstance(t, str):
-            return bytes([SCALAR_TAGS[t]])
+            return bytes([SCALAR_TAGS[t] if t in SCALAR_TAGS else PACKED_TAGS[t]])
         if isinstance(t, Fixed):
             return bytes([TAG_FIXED, SCALAR_TAGS[t.storage]]) + t.frac.to_bytes(2, "little")
         if isinstance(t, Array):
@@ -385,7 +389,7 @@ class _Encoder:
         for mode, t in sig.params:
             if mode not in MODES:
                 raise ValueError("unknown mode %r" % (mode,))
-            self.visit(t, "param")
+            self.visit(t, "in" if mode == "in" else "param")
         if sig.result is not None:
             self.visit(sig.result, "result")
         out = _u32(len(DOMAIN)) + DOMAIN + _u32(len(self.defs))
@@ -423,9 +427,9 @@ class _Mapper:
         self.structs = {}       # id(StructType) -> Struct
         self.sets = {}          # id(check.ErrorSet) -> ErrorSet
 
-    def type(self, t, sizes: list):
+    def type(self, t, sizes: list, elem: bool = False):
         if isinstance(t, ArrayType):
-            return Array(self.type(t.elem, []), [self.dim(d, sizes) for d in t.dims])
+            return Array(self.type(t.elem, [], elem), [self.dim(d, sizes) for d in t.dims])
         if isinstance(t, StructType):
             return self.struct(t)
         if isinstance(t, CheckedSet):
@@ -433,6 +437,8 @@ class _Mapper:
         if isinstance(t, CheckedUnion):
             return ErrorUnion(self.error_set(t.set), None if t.value == VOID else self.type(t.value, sizes))
         if isinstance(t, str) and t in SCALAR_TAGS:
+            return t
+        if isinstance(t, str) and t in PACKED_TAGS and elem:
             return t
         if t == "Grants":
             raise NoCarrier("a Grants parameter has no carrier: a host program passes grants in cint_ctx_config "
@@ -480,7 +486,8 @@ class _Mapper:
 def _export(mapper: _Mapper, d, kind: str) -> Export:
     sizes = [name for name, _ in d.size_params]
     try:
-        params = [(p.mode, mapper.type(t, sizes)) for p, t in zip(d.params, d.param_types)]
+        packed = kind == "kernel"  # a kernel's `in` rows (encode refuses another mode)
+        params = [(p.mode, mapper.type(t, sizes, packed)) for p, t in zip(d.params, d.param_types)]
         result = None
         if kind == "function" and d.result_type != "void":
             if isinstance(d.result_type, ArrayType):

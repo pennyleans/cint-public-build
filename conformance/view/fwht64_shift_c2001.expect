@@ -1,0 +1,7 @@
+case view/fwht64_shift_c2001
+clause SPEC-05 TR-GT2-5 (the shift is an I64)
+format 2
+source compile-error
+outcome compile-error
+diagnostic.code C2001
+diagnostic.position view/fwht64_shift_c2001.ci:12:24

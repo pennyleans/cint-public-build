@@ -1,0 +1,9 @@
+case gpu_ternary/gt2_moe.run
+clause SPEC-05 TR-GT2-8, TR-GT2-1, TR-GT2-2, TR-DOT-1, TR-P52-1, SPEC-02 F-8
+format 7
+source reference
+outcome value
+stdout-bytes 52
+stdout-sha256 361e2a8bdcd79a6e34e0d80f5508405b894353dc90a05e31a169cf2be7c75585
+return I64 449889
+fuel-consumed 19115

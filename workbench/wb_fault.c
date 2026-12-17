@@ -65,9 +65,9 @@ static const uint8_t *rd_take(rd *r, uint64_t k)
     return p;
 }
 
-/* A tagged value: Bool, I8 to I1024, U8 to U512, T1 and T27 (IM-146) or Z. A `Z` is minimal: no
- * redundant sign byte, and zero is one byte. A T1 or T27 value is its carrier, an I8 or an I64
- * (SPEC-05 TR-T1-6, TR-T27-4; unit TS). */
+/* A tagged value: Bool, I8 to I1024, U8 to U512, T1, T27 and T2 (IM-146) or Z. A `Z` is minimal:
+ * no redundant sign byte, and zero is one byte. A T1, T2 or T27 value is its carrier, an I8 or an
+ * I64 (SPEC-05 TR-T1-6, TR-T2-5, TR-T27-4; units TS and GT2). */
 static void rd_value(rd *r, wb_tval *v, unsigned zmax)
 {
     size_t start = r->at;
@@ -86,10 +86,12 @@ static void rd_value(rd *r, wb_tval *v, unsigned zmax)
                (tag >= CINT_TAG_U8 && tag <= CINT_TAG_U8 + 6u)) {
         const uint8_t *p = rd_take(r, tag == CINT_TAG_BOOL ? 1u : 1u << ((tag & 0x0fu) - 1u));
         if (p != NULL && tag == CINT_TAG_BOOL && *p > 1u) r->bad = 1;
-    } else if (tag == 0x41u || tag == 0x42u) {
-        /* The carrier is a value of its type: T1 in [-1, 1], T27 in [-M, M] (SPEC-05 TR-VAL-2). */
-        const uint8_t *p = rd_take(r, tag == 0x41u ? 1u : 8u);
-        if (p != NULL && tag == 0x41u && *p > 1u && *p != 0xffu) r->bad = 1;
+    } else if (tag == 0x41u || tag == 0x42u || tag == 0x45u) {
+        /* The carrier is a value of its type: T1 in [-1, 1], T2 in [-4, 4], T27 in [-M, M]
+         * (SPEC-05 TR-VAL-2). */
+        const uint8_t *p = rd_take(r, tag == 0x42u ? 8u : 1u);
+        unsigned lim = tag == 0x41u ? 1u : 4u;
+        if (p != NULL && tag != 0x42u && *p > lim && *p < 256u - lim) r->bad = 1;
         if (p != NULL && tag == 0x42u) {
             uint64_t c = 0u;
             for (unsigned i = 8u; i-- > 0u;) c = c << 8 | p[i];
@@ -197,8 +199,8 @@ size_t wb_tval_text(const wb_tval *v, char *text, size_t cap, int with_type)
         wb_s(&b, "raw ");
         (void)wb_num_from_le(&x, v->bytes + 4u, (size_t)v->len - 4u, 1);
         wb_num_dec(&b, &x, 0);
-    } else if (tag == 0x41u || tag == 0x42u) {   /* T1 and T27: the carrier's value (unit TS) */
-        if (with_type) wb_s(&b, tag == 0x41u ? "T1 " : "T27 ");
+    } else if (tag == 0x41u || tag == 0x42u || tag == 0x45u) {   /* T1, T27, T2: the carrier's value */
+        if (with_type) wb_s(&b, tag == 0x41u ? "T1 " : tag == 0x45u ? "T2 " : "T27 ");
         (void)wb_num_from_le(&x, v->bytes + 1u, (size_t)v->len - 1u, 1);
         wb_num_dec(&b, &x, 0);
     } else {
@@ -499,8 +501,8 @@ static int num_to_le(const wb_num *x, uint8_t *p, size_t k, int is_signed)
 
 /* A typed value of CONF-11 (`I64 -5`, `Bool true`, `Z 9`, `Q16.16 raw 98304`, `T27 -8`), or with
  * exact a bare `int`, which is a Z, as SPEC-01 IM-149 tags it: a Z minimal, with its length first.
- * A `T1` or `T27` value (format 7, rule 16) is its tag, 0x41 or 0x42, and its carrier, an I8 or
- * an I64, inside the ternary range. Returns 0, or -1. */
+ * A `T1`, `T2` or `T27` value (format 7, rule 16) is its tag, 0x41, 0x45 or 0x42, and its carrier,
+ * an I8 or an I64, inside the ternary range. Returns 0, or -1. */
 static int tval_parse(const char *s, size_t n, wb_tval *v, int exact)
 {
     /* the tags of IM-146: I8 to I1024 are 11 to 18, U8 to U512 are 21 to 27 (U128 to U512 in format 5) */
@@ -559,16 +561,18 @@ static int tval_parse(const char *s, size_t n, wb_tval *v, int exact)
         v->len = (uint16_t)(4u + w);
         return num_to_le(&x, v->bytes + 4u, w, 1) ? 0 : -1;
     }
-    if ((tl == 2u && memcmp(s, "T1", 2) == 0) || (tl == 3u && memcmp(s, "T27", 3) == 0)) {
+    if ((tl == 2u && (memcmp(s, "T1", 2) == 0 || memcmp(s, "T2", 2) == 0)) ||
+        (tl == 3u && memcmp(s, "T27", 3) == 0)) {
         size_t w = tl == 2u ? 1u : 8u;
+        unsigned tag = tl == 3u ? 0x42u : s[1] == '1' ? 0x41u : 0x45u;
         uint8_t le[8] = {0};
         uint64_t m = 0u;
         if (!num_to_le(&x, le, w, 1)) return -1;
         for (size_t i = 0u; i < w; i++) m |= (uint64_t)le[i] << (8u * i);
         if (w == 1u) m = (uint64_t)(int64_t)(int8_t)m;
         m = (int64_t)m < 0 ? (uint64_t)0 - m : m;
-        if (m > (w == 1u ? 1u : UINT64_C(3812798742493))) return -1;
-        v->bytes[0] = (uint8_t)(w == 1u ? 0x41u : 0x42u);
+        if (m > (tag == 0x41u ? 1u : tag == 0x45u ? 4u : UINT64_C(3812798742493))) return -1;
+        v->bytes[0] = (uint8_t)tag;
         memcpy(v->bytes + 1u, le, w);
         v->len = (uint16_t)(1u + w);
         return 0;

@@ -1,0 +1,168 @@
+// case: gpu_ternary/gt2_fwht
+// clause: SPEC-05 TR-GT2-4, TR-GT2-5, TR-GT2-6
+// subset: cint-core-1 (GT2 kernels)
+// entry: run, overflow, shift, shape; args: none
+
+// One work-item per row: the input a row of a parameter, two blocks.
+kernel rows[n](in I32[n, 128] x, out I32[n, 128] y) over [i: n] {
+    I32[128] t;
+    fwht64(t, x[i, ..]);
+    for k in 0..128 { y[i, k] = t[k]; }
+}
+
+// In place in a private row, through the 128-bit sums of I64, a shift per item.
+kernel wide[n](in I64[n, 64] x, in I64[n] s, out I64[n, 64] y) over [i: n] {
+    I64[64] t;
+    for k in 0..64 { t[k] = x[i, k]; }
+    fwht64_scale(t, t, s[i]);
+    for k in 0..64 { y[i, k] = t[k]; }
+}
+
+// Every rounding mode, from another private row.
+kernel modes[n](in I32[n, 64] x, out I32[n, 64] y) over [i: n] {
+    I32[64] u;
+    I32[64] t;
+    for k in 0..64 { u[k] = x[i, k]; }
+    switch (i % 9) {
+        case 0: fwht64_scale(t, u, 3, floor);
+        case 1: fwht64_scale(t, u, 3, ceil);
+        case 2: fwht64_scale(t, u, 3, trunc);
+        case 3: fwht64_scale(t, u, 3, away);
+        case 4: fwht64_scale(t, u, 3, half_even);
+        case 5: fwht64_scale(t, u, 3, half_away);
+        case 6: fwht64_scale(t, u, 3, half_trunc);
+        case 7: fwht64_scale(t, u, 3, half_up);
+        default: fwht64_scale(t, u, 3, half_down);
+    }
+    for k in 0..64 { y[i, k] = t[k]; }
+}
+
+// A row length the private row does not match.
+kernel cut[n, m](in I32[n, m] x, out I32[n] y) over [i: n] {
+    I32[64] t;
+    fwht64(t, x[i, ..]);
+    y[i] = t[0];
+}
+
+U32 mix(I64 seed, I64 slot) {
+    U32 h = ((seed *% 2654435761) + (slot *% 40503) + 12345) as% U32;
+    h = h ^ (h >> 16);
+    h = h *% 0x7feb352d;
+    h = h ^ (h >> 15);
+    h = h *% 0x846ca68b;
+    h = h ^ (h >> 16);
+    return h;
+}
+
+void one(inout I32[_] dst, in I32[_] src) {
+    fwht64(dst, src);
+}
+
+void one_scaled(inout I64[_] dst, in I64[_] src, I64 k) {
+    fwht64_scale(dst, src, k);
+}
+
+I32 mode_at(I64 m, in I32[_] src, I64 k) {
+    I32[64] t;
+    switch (m) {
+        case 0: fwht64_scale(t, src, 3, floor);
+        case 1: fwht64_scale(t, src, 3, ceil);
+        case 2: fwht64_scale(t, src, 3, trunc);
+        case 3: fwht64_scale(t, src, 3, away);
+        case 4: fwht64_scale(t, src, 3, half_even);
+        case 5: fwht64_scale(t, src, 3, half_away);
+        case 6: fwht64_scale(t, src, 3, half_trunc);
+        case 7: fwht64_scale(t, src, 3, half_up);
+        default: fwht64_scale(t, src, 3, half_down);
+    }
+    return t[k];
+}
+
+// Each kernel against the host transform; the count of positions that differ.
+export I64 run() {
+    I32[5, 128] x;
+    I32[5, 128] y;
+    for i in 0..5 {
+        for k in 0..128 { x[i, k] = ((mix(i, k) % 2000001) as I64 - 1000000) as I32; }
+    }
+    rows(x, y);
+    I64 bad = 0;
+    I32[128] want;
+    for i in 0..5 {
+        one(want, x[i, ..]);
+        for k in 0..128 {
+            if (y[i, k] != want[k]) { bad += 1; }
+        }
+    }
+    // Halves near 2^62 with signs from mix: the sums pass I64 before the shift.
+    I64[7, 64] a;
+    I64[7] s = [6, 6, 5, 6, 0, 6, 1];
+    I64[7, 64] b;
+    for i in 0..7 {
+        for k in 0..64 {
+            I64 v = 4611686018427387903 - (mix(i + 9, k) % 1000) as I64;
+            if (i == 4 || i == 6) { v = (mix(i + 9, k) % 1000) as I64 - 500; }
+            if ((mix(i + 17, k) & 1) == 1) { v = -v; }
+            a[i, k] = v;
+        }
+    }
+    wide(a, s, b);
+    I64[64] w;
+    for i in 0..7 {
+        one_scaled(w, a[i, ..], s[i]);
+        for k in 0..64 {
+            if (b[i, k] != w[k]) { bad += 1; }
+        }
+    }
+    // Ties at every eighth: an impulse of odd multiples of 4 rounds at each mode.
+    I32[18, 64] c;
+    I32[18, 64] d;
+    for i in 0..18 {
+        for k in 0..64 { c[i, k] = 0; }
+        c[i, 0] = ((2 * (i as I64) - 17) * 4 + (mix(i, 0) % 3) as I64) as I32;
+        c[i, 1 + i] = ((mix(i, 1) % 64) as I64 - 32) as I32;
+    }
+    modes(c, d);
+    for i in 0..18 {
+        for k in 0..64 {
+            if (d[i, k] != mode_at(i % 9, c[i, ..], k)) { bad += 1; }
+        }
+    }
+    return bad;
+}
+
+// Row 3's first sum passes I32: the least item faults E_OVERFLOW at position 0.
+export I64 overflow() {
+    I32[6, 128] x;
+    I32[6, 128] y;
+    for i in 0..6 {
+        for k in 0..128 { x[i, k] = (k as I32) - 64; }
+    }
+    for k in 0..64 { x[3, k] = 40000000; }
+    for k in 64..128 { x[4, k] = -40000000; }
+    rows(x, y);
+    return y[0, 0] as I64;
+}
+
+// Item 2's shift is 64: E_SHIFT.
+export I64 shift() {
+    I64[4, 64] a;
+    I64[4] s = [0, 63, 64, 6];
+    I64[4, 64] b;
+    for i in 0..4 {
+        for k in 0..64 { a[i, k] = (i * 64 + k) as I64; }
+    }
+    wide(a, s, b);
+    return b[0, 0];
+}
+
+// Rows of 128 against a private row of 64: E_SHAPE.
+export I64 shape() {
+    I32[3, 128] x;
+    I32[3] y;
+    for i in 0..3 {
+        for k in 0..128 { x[i, k] = (i + k) as I32; }
+    }
+    cut(x, y);
+    return y[0] as I64;
+}

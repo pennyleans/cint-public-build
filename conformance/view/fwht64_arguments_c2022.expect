@@ -1,0 +1,7 @@
+case view/fwht64_arguments_c2022
+clause SPEC-05 TR-GT2-5 (fwht64_scale takes three or four arguments)
+format 2
+source compile-error
+outcome compile-error
+diagnostic.code C2022
+diagnostic.position view/fwht64_arguments_c2022.ci:11:5

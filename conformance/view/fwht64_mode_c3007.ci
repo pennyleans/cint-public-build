@@ -1,0 +1,13 @@
+// case: view/fwht64_mode_c3007
+// clause: SPEC-05 TR-GT2-5 (the mode is a rounding mode of SPEC-01 4.5)
+// subset: cint-core-1 (built-in fwht64 and fwht64_scale)
+// entry: run; args: none
+// spec outcome: compile error C3007 at 11:27, the mode
+
+export I64 run() {
+    I32[64] a;
+    I32[64] b;
+    fill(b, 1);
+    fwht64_scale(a, b, 3, nearest);
+    return a[0] as I64;
+}

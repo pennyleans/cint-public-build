@@ -225,7 +225,7 @@ _TAG_OF = {"I%d" % w: t for t, w in _SIGNED_TAGS.items()}
 _TAG_OF.update({"U%d" % w: t for t, w in _UNSIGNED_TAGS.items()})
 # SPEC-05 TR-T27-6, SER-03: T1 as a one-byte I8 carrier, T27 as an eight-byte I64
 # carrier; a carrier outside the ternary range is refused (TR-VAL-2).
-_TERNARY_TAGS = {0x41: ("T1", 8, 1), 0x42: ("T27", 64, (3 ** 27 - 1) // 2)}
+_TERNARY_TAGS = {0x41: ("T1", 8, 1), 0x42: ("T27", 64, (3 ** 27 - 1) // 2), 0x45: ("T2", 8, 4)}
 _TAG_OF.update({name: t for t, (name, _, _) in _TERNARY_TAGS.items()})
 _Q_TYPE = re.compile(r"Q([1-9][0-9]*)\.(0|[1-9][0-9]*)\Z")
 

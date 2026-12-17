@@ -1,0 +1,9 @@
+case gpu_ternary/gt2_gtdot.fits
+clause SPEC-05 TR-GT2-1, TR-GT2-2, TR-GT2-3, TR-FUEL-1
+format 7
+source reference
+outcome value
+stdout-bytes 16
+stdout-sha256 22e1bbaf26b2c30cafa18b519183e771d3d4cceb27d07c07757ee5be52861ae6
+return I32 2146959360
+fuel-consumed 135170

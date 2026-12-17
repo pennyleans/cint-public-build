@@ -69,29 +69,29 @@ static bool is_scalar_tag(uint32_t tag)
 }
 
 /* The name of I8 to U64, of I128 to I1024 and U128 to U512 (tags 15 to 18 and 25 to 27,
- * rt/cint_wide.h), or of T1 and T27 (tags 41 and 42, rt/cint_ternary.h); NULL otherwise. */
-static const char *type_name(const char *const names[17], uint32_t tag)
+ * rt/cint_wide.h), or of T1, T27 and T2 (tags 41, 42, 45, rt/cint_ternary.h); NULL otherwise. */
+static const char *type_name(const char *const names[18], uint32_t tag)
 {
     if ((tag >= 0x15u && tag <= 0x18u) || (tag >= 0x25u && tag <= 0x27u)) {
         return names[(tag & 0x0fu) + (tag < 0x20u ? 3u : 7u)];
     }
-    if (tag == CINT_TAG_T1 || tag == CINT_TAG_T27) {
-        return names[tag == CINT_TAG_T1 ? 15u : 16u];
+    if (CINT_T_SCALAR(tag)) {
+        return names[tag == CINT_TAG_T1 ? 15u : tag == CINT_TAG_T27 ? 16u : 17u];
     }
     return is_scalar_tag(tag) ? names[(tag & 0x0fu) - 1u + (cint_rt_tag_signed(tag) ? 0u : 4u)] : NULL;
 }
 
 const char *cint_rt_type_ident(uint32_t tag)
 {
-    static const char *const names[17] = {"i8",   "i16",  "i32",  "i64",   "u8",   "u16",  "u32", "u64",  "i128",
-                                          "i256", "i512", "i1024", "u128", "u256", "u512", "t1",  "t27"};
+    static const char *const names[18] = {"i8",   "i16",  "i32",  "i64",   "u8",   "u16",  "u32", "u64",  "i128",
+                                          "i256", "i512", "i1024", "u128", "u256", "u512", "t1",  "t27", "t2"};
     return type_name(names, tag);
 }
 
 const char *cint_rt_type_name(uint32_t tag)
 {
-    static const char *const names[17] = {"I8",   "I16",  "I32",  "I64",   "U8",   "U16",  "U32", "U64",  "I128",
-                                          "I256", "I512", "I1024", "U128", "U256", "U512", "T1",  "T27"};
+    static const char *const names[18] = {"I8",   "I16",  "I32",  "I64",   "U8",   "U16",  "U32", "U64",  "I128",
+                                          "I256", "I512", "I1024", "U128", "U256", "U512", "T1",  "T27", "T2"};
     return type_name(names, tag);
 }
 
@@ -172,16 +172,16 @@ int cint_rt_z_cmp(cint_rt_z128 x, cint_rt_z128 y)
 cint_rt_z128 cint_rt_z_min(uint32_t tag)
 {
     unsigned w = cint_rt_tag_width(tag);
-    if (tag == CINT_TAG_T1 || tag == CINT_TAG_T27)
-        return z_make(true, 0u, tag == CINT_TAG_T1 ? 1u : (uint64_t)CINT_T27_MAX);
+    if (CINT_T_SCALAR(tag))
+        return z_make(true, 0u, CINT_T_RANGE(tag));
     return cint_rt_tag_signed(tag) ? z_make(true, 0u, (uint64_t)1 << (w - 1u)) : z_make(false, 0u, 0u);
 }
 
 cint_rt_z128 cint_rt_z_max(uint32_t tag)
 {
     unsigned w = cint_rt_tag_width(tag);
-    if (tag == CINT_TAG_T1 || tag == CINT_TAG_T27)
-        return z_make(false, 0u, tag == CINT_TAG_T1 ? 1u : (uint64_t)CINT_T27_MAX);
+    if (CINT_T_SCALAR(tag))
+        return z_make(false, 0u, CINT_T_RANGE(tag));
     return z_make(false, 0u, cint_rt_tag_signed(tag) ? ((uint64_t)1 << (w - 1u)) - 1u : cint_rt_mask(w));
 }
 
@@ -480,7 +480,7 @@ bool cint_rt_fault_fuel(cint_ctx *ctx, cint_site site, uint64_t units)
 bool cint_rt_fault_assert(cint_ctx *ctx, cint_site site, uint32_t tag, uint64_t a, uint64_t b)
 {
     cint_fault_record *rec;
-    if (tag != 0u && tag != CINT_TAG_BOOL && tag != CINT_TAG_T1 && tag != CINT_TAG_T27 && !is_scalar_tag(tag)) {
+    if (tag != 0u && tag != CINT_TAG_BOOL && !CINT_T_SCALAR(tag) && !is_scalar_tag(tag)) {
         return fault_refused(ctx, site);
     }
     rec = cint_rt_record_begin(ctx, site, (uint16_t)CINT_E_ASSERT);
@@ -634,7 +634,7 @@ bool cint_rt_builtin(cint_ctx *ctx, cint_site site, uint32_t op, uint32_t tag, u
         }
     }
     if (op < BI_ABS || op > BI_ROTR || op == BI_UABS || op == BI_MIN || op == BI_MAX || op == BI_MUL_FULL ||
-        !is_scalar_tag(tag) || (!is_scalar_tag(rtag) && rtag != CINT_TAG_T1 && rtag != CINT_TAG_T27) ||
+        !is_scalar_tag(tag) || (!is_scalar_tag(rtag) && !CINT_T_SCALAR(rtag)) ||
         !is_scalar_tag(btag) || (rounds ? mode < 1u || mode > 9u : mode != 0u) ||
         (rotates && cint_rt_tag_signed(tag))) {
         return fault_refused(ctx, site);
@@ -761,6 +761,7 @@ static uint64_t load_elem(const unsigned char *p, uint32_t tag);
 #include "cint_wide.c"  /* I128 to I1024 and U128 to U512 (roadmap box 15, unit 3), counted in their own 4.2 row */
 #include "cint_fixed.c" /* Q<i>.<f> fault records (roadmap box 15), counted in the row of rt/cint_fixed.h */
 #include "cint_ternary.c" /* T1 and T27 fault records, wide digit operations (unit TS module TS-3), counted in their own 4.2 row */
+#include "cint_gt2.c" /* the group-scaled ternary dots of unit GT2 (SPEC-05 TR-GT2-1), counted in their own 4.2 row */
 
 /* Entry-phase faults (SPEC-03 A-12, H-12): no fuel is charged, so the entry's
  * own unit, charged by cint_rt_entry_begin, is returned. */
@@ -1303,18 +1304,18 @@ void cint_rt_lean_unwind(cint_ctx *ctx, cint_site site)
 static bool type_equal(const cint_type *a, const cint_type *b)
 {
     return a->code == b->code && a->storage == b->storage && a->frac_bits == b->frac_bits &&
-           a->record_id == b->record_id && a->reserved0 == 0u && a->reserved1 == 0u && a->reserved2 == 0u;
+           a->record_id == b->record_id && a->reserved0 == 0u && a->reserved1 == 0u && a->trits == b->trits;
 }
 
 static bool element_type_valid(const cint_type *type, int64_t bytes)
 {
     if (type == NULL || bytes < 0 || type->reserved0 != 0u || type->reserved1 != 0u ||
-        type->reserved2 != 0u || type->storage != 0u || type->frac_bits != 0u) {
+        type->trits != 0u || type->storage != 0u || type->frac_bits != 0u) {
         return false;
     }
     if (type->code == CINT_TAG_RECORD) return true;
     return type->record_id == 0u && ((type->code == CINT_TAG_BOOL && bytes == 1) ||
-           ((is_scalar_tag(type->code) || type->code == CINT_TAG_T1 || type->code == CINT_TAG_T27) &&
+           ((is_scalar_tag(type->code) || CINT_T_SCALAR(type->code)) &&
             bytes == (int64_t)(cint_rt_tag_width(type->code) / 8u)));
 }
 
@@ -1451,7 +1452,7 @@ bool cint_view_bind(cint_ctx *ctx, const cint_view *v, const cint_type *want, ui
         return bind_refused(ctx, s == NULL ? CINT_REFUSAL_BUFFER : CINT_REFUSAL_GENERATION);
     if (!type_equal(&v->type, want) || memcmp(v->reserved, zero, sizeof zero) != 0 ||
         (s->typed != 0u && (!type_equal(&v->type, &s->type) || elem_bytes != s->elem_bytes)) ||
-        (s->typed == 0u && elem_bytes == 0)) {
+        (s->typed == 0u && elem_bytes == 0) || cint_pt_host_group(want) != 0u) {  /* packed: cint_rt_bind_views */
         return bind_refused(ctx, CINT_REFUSAL_TYPE);
     }
     if (v->rank != 1u) return bind_refused(ctx, CINT_REFUSAL_RANK);
@@ -1506,14 +1507,15 @@ bool cint_rt_refuse(cint_ctx *ctx, uint32_t reason)
     return bind_ready(ctx, NULL, 0u) && bind_refused(ctx, reason);
 }
 
-/* A type this runtime knows: Bool, I8..U64, T1, T27 (SPEC-05 TR-T1-6, TR-T27-4), or a
- * record, reserved fields 0. */
+/* A type this runtime knows: Bool, I8..U64, T1, T27 (SPEC-05 TR-T1-6, TR-T27-4), a record,
+ * reserved fields 0, or PT5 or PT4 rows with their row length (cint_packed.c). */
 static bool type_known(const cint_type *t)
 {
-    if (t->reserved0 != 0u || t->reserved1 != 0u || t->reserved2 != 0u || t->storage != 0u || t->frac_bits != 0u)
+    if (cint_pt_host_group(t) != 0u) return true;
+    if (t->reserved0 != 0u || t->reserved1 != 0u || t->trits != 0u || t->storage != 0u || t->frac_bits != 0u)
         return false;
     return t->code == CINT_TAG_RECORD || (t->record_id == 0u && (t->code == CINT_TAG_BOOL || is_scalar_tag(t->code) ||
-                                                                 t->code == CINT_TAG_T1 || t->code == CINT_TAG_T27));
+                                                                 CINT_T_SCALAR(t->code)));
 }
 
 /* The element size of parameter b's view over registration s: the typed
@@ -1577,7 +1579,7 @@ static bool view_bools(const unsigned char *base, const cint_view *v, int64_t es
         for (d = 0u; d < v->rank; d++) e += idx[d] * v->stride[d];
         for (uint32_t k = 0u; k < n; k++)
             if (base[e * es + (int64_t)off[k]] > 1u) return false;
-        if (n == 0u) {  /* a T1 or T27 view: each element's carrier (SPEC-05 TR-VAL-2) */
+        if (n == 0u) {  /* a T1, T2 or T27 view: each element's carrier (SPEC-05 TR-VAL-2) */
             uint64_t bits = 0u;
             for (int64_t i = es; i > 0; i--) bits = bits << 8u | base[e * es + i - 1];
             if (!cint_rt_carrier_ok(v->type.code, (uint64_t)cint_rt_sext(bits, (unsigned)es * 8u))) return false;
@@ -1596,7 +1598,7 @@ static bool record_has_tern(const cint_ctx *ctx, uint32_t id)
     const cint_record_layout *l = &ctx->module->records[id];
     for (uint32_t i = 0u; i < l->field_count; i++) {
         uint32_t code = l->fields[i].type.code;
-        if (code == CINT_TAG_T1 || code == CINT_TAG_T27) return true;
+        if (CINT_T_SCALAR(code)) return true;
         if (code == CINT_TAG_RECORD && record_has_tern(ctx, l->fields[i].type.record_id)) return true;
     }
     return false;
@@ -1610,8 +1612,8 @@ static bool record_carriers_ok(const cint_ctx *ctx, uint32_t id, const unsigned 
     for (uint32_t i = 0u; i < l->field_count; i++) {
         const cint_record_field *f = &l->fields[i];
         uint32_t code = f->type.code;
-        if (code == CINT_TAG_T1 || code == CINT_TAG_T27) {
-            unsigned w = code == CINT_TAG_T1 ? 1u : 8u;
+        if (CINT_T_SCALAR(code)) {
+            unsigned w = cint_rt_tag_width(code) / 8u;
             for (uint32_t j = 0u; j < f->count; j++) {
                 const unsigned char *c = p + f->offset + (size_t)j * w;
                 uint64_t bits = 0u;
@@ -1667,6 +1669,8 @@ static uint32_t view_dims(const cint_view *v)
     return wide && count != 0 ? CINT_REFUSAL_SIZE : CINT_REFUSAL_NONE;
 }
 
+#include "cint_packed.c" /* PT5 and PT4 rows of a host (SPEC-05 5.7), counted in their own 4.2 row */
+
 /* The refusal checks of one parameter: CINT_REFUSAL_NONE with b->ptr written,
  * or the reason (cint_rt.h section 6a'). */
 static uint32_t bind_form(cint_ctx *ctx, cint_bind *b)
@@ -1677,7 +1681,7 @@ static uint32_t bind_form(cint_ctx *ctx, cint_bind *b)
     int64_t es;
     uint32_t reason;
     if (v == NULL || b->want == NULL || b->mode > CINT_MODE_INOUT || b->rank < 1u || b->rank > CINT_MAX_RANK ||
-        (b->bool_count > 0u && b->bools == NULL) || !element_type_valid(b->want, b->elem_bytes)) {
+        (b->bool_count > 0u && b->bools == NULL) || !(element_type_valid(b->want, b->elem_bytes) || pk_want(b))) {
         return CINT_REFUSAL_CALL;
     }
     if (!type_known(&v->type) || memcmp(v->reserved, zero, sizeof zero) != 0) return CINT_REFUSAL_TYPE;
@@ -1690,6 +1694,7 @@ static uint32_t bind_form(cint_ctx *ctx, cint_bind *b)
                            (type_equal(&v->type, b->want) && s->elem_bytes != b->elem_bytes))) {
         return CINT_REFUSAL_TYPE;
     }
+    if (cint_pt_host_group(&v->type) != 0u) return pk_bind(b, s, &b->ptr);
     es = view_elem_bytes(b, s);
     if (es == 0 && s->typed == 0u) {
         return CINT_REFUSAL_TYPE;  /* no storage: a typed registration only */
@@ -1709,7 +1714,7 @@ static uint32_t bind_form(cint_ctx *ctx, cint_bind *b)
             !view_bools(s->base, v, es, b->bools, b->bool_count)) {
             return CINT_REFUSAL_BOOL;
         }
-        if (!view_empty(v) && (v->type.code == CINT_TAG_T1 || v->type.code == CINT_TAG_T27) &&
+        if (!view_empty(v) && CINT_T_SCALAR(v->type.code) &&
             type_equal(&v->type, b->want) && !view_bools(s->base, v, es, NULL, 0u)) {
             return CINT_REFUSAL_NARROW;
         }
@@ -1762,7 +1767,7 @@ bool cint_rt_bind_views(cint_ctx *ctx, cint_site site, cint_bind *b, uint32_t co
         }
     }
     for (i = 0u; i < count; i++) {  /* check 3: element type, then rank */
-        if (!type_equal(&b[i].view->type, b[i].want)) {
+        if (!type_equal(&b[i].view->type, b[i].want) && !pk_fits(&b[i].view->type, b[i].want)) {
             (void)bind_fault(ctx, site, (uint16_t)CINT_E_UNSUPPORTED, "bind.type", b[i].param);
             return false;
         }
@@ -1830,6 +1835,7 @@ static bool bind_disjoint(cint_ctx *ctx, const cint_bind *p, const cint_bind *q)
     }
     (void)view_span(a, &alo, &ahi);
     (void)view_span(b, &blo, &bhi);
+    pk_span(a, &alo, &ahi), pk_span(b, &blo, &bhi);  /* slots to bytes (cint_packed.c) */
     if (ea > 0 && eb > 0) {  /* T1 over bytes, across registrations (H-13) */
         uintptr_t x = (uintptr_t)sa->base + (uintptr_t)(alo * ea), y = (uintptr_t)sb->base + (uintptr_t)(blo * eb);
         if (x + (uintptr_t)((ahi - alo + 1) * ea) <= y || y + (uintptr_t)((bhi - blo + 1) * eb) <= x) return true;
@@ -1946,7 +1952,7 @@ bool cint_rt_dispatch_bound(cint_ctx *ctx, cint_site site)
  * does not have or a record it has no layout for. */
 int64_t cint_rt_type_elem_bytes(const cint_ctx *ctx, const cint_type *t)
 {
-    if (!type_known(t)) return -1;
+    if (!type_known(t) || cint_pt_host_group(t) != 0u) return -1;  /* packed: cint_packed.c */
     if (t->code == CINT_TAG_RECORD) {
         if (ctx->module == NULL || t->record_id >= ctx->module->record_count) return -1;
         return (int64_t)ctx->module->records[t->record_id].bytes;
@@ -1975,6 +1981,7 @@ cint_status cint_buffer_register(cint_ctx *ctx, const cint_buffer_desc *desc, ci
         memcmp(&desc->sync, zero, sizeof zero) != 0) {
         return registry_refused(ctx, CINT_REFUSAL_UNSUPPORTED);
     }
+    if (cint_pt_host_group(&desc->type) != 0u) return pk_register(ctx, desc, out_id, out_generation);
     es = cint_rt_type_elem_bytes(ctx, &desc->type);
     if (es < 0 || desc->extent < 0) return registry_refused(ctx, es < 0 ? CINT_REFUSAL_TYPE : CINT_REFUSAL_EXTENT);
     base = es == 0 ? NULL : placed ? (void *)(uintptr_t)desc->mem.u.cuda.device_ptr : desc->mem.u.host.ptr;
@@ -2064,7 +2071,8 @@ cint_status cint_buffer_read(cint_ctx *ctx, cint_view view, void *dst, size_t ds
     if (s == NULL || s->live == 0u || s->generation != v->generation)
         return registry_refused(ctx, s == NULL ? CINT_REFUSAL_BUFFER : CINT_REFUSAL_GENERATION);
     if (!type_known(&v->type) || memcmp(v->reserved, zero, sizeof zero) != 0 ||
-        (s->typed != 0u && !type_equal(&v->type, &s->type)) || (s->typed == 0u && v->type.code == CINT_TAG_RECORD)) {
+        (s->typed != 0u && !type_equal(&v->type, &s->type)) || (s->typed == 0u && v->type.code == CINT_TAG_RECORD) ||
+        cint_pt_host_group(&v->type) != 0u) {  /* a packed view is read by a kernel, not copied out */
         return registry_refused(ctx, CINT_REFUSAL_TYPE);
     }
     if (v->rank < 1u || v->rank > CINT_MAX_RANK) return registry_refused(ctx, CINT_REFUSAL_RANK);
@@ -2725,7 +2733,7 @@ static size_t render(const cint_tvalue *v, bool with_type, char *text)
         len += 4u;
         return len + decimal(v->bytes + 4, v->len - 4u, true, text + len);
     }
-    if (!(any_int_tag(tag) || tag == CINT_TAG_T1 || tag == CINT_TAG_T27) || v->len != 1u + cint_rt_tag_width(tag) / 8u)
+    if (!(any_int_tag(tag) || CINT_T_SCALAR(tag)) || v->len != 1u + cint_rt_tag_width(tag) / 8u)
         return 0u;
     if (with_type) {
         const char *name = cint_rt_type_name(tag);
@@ -3655,32 +3663,6 @@ bool cint_rt_scratch_pt(cint_ctx *ctx, cint_site site, int64_t count, unsigned g
 {
     if (group != 4u && group != 5u) return fault_refused(ctx, site);
     return scratch_take(ctx, site, count, 1u, out, true, cint_pt_bytes(count, group));
-}
-
-/* Packed rows are byte-aligned. Charge the logical trits, store whole rows.
- * Local callers supply their saturated logical count. For a stage, derive
- * the count from the argument and leave the arena charge unchanged. */
-bool cint_rt_pt_alloc(cint_ctx *ctx, cint_site site, cint_vdesc *v, int64_t count, unsigned group, bool charged)
-{
-    if ((group != 4u && group != 5u) || v == NULL || v->rank < 1 || v->rank > 2)
-        return fault_refused(ctx, site);
-    int64_t rows = v->rank == 2 ? v->shape[0] : 1;
-    int64_t cols = v->shape[v->rank - 1];
-    if (rows < 0 || cols < 0) return fault_refused(ctx, site);
-    int64_t logical;
-    if (cint_rt_mul_ovf_i64_p(rows, cols, &logical)) logical = INT64_MAX;
-    if (charged && count != logical) return fault_refused(ctx, site);
-    if (charged && logical > ctx->frame_arena_bytes / 8)
-        return scratch_take(ctx, site, logical, 1u, &v->base, true, 0);
-    int64_t bytes = cint_pt_bytes(cols, group);
-    if (logical > 0 && (bytes > INT64_MAX / group || rows > INT64_MAX / (bytes * group)))
-        return fault_refused(ctx, site);
-    v->origin = 0;
-    v->stride[v->rank - 1] = 1;
-    if (v->rank == 2) v->stride[0] = rows == 0 ? 0 : bytes * group;
-    if (!scratch_take(ctx, site, logical, 1u, &v->base, charged, rows * bytes)) return false;
-    if (logical > 0) ctx->scratch->packed_cols = cols;
-    return true;
 }
 
 /* SPEC-02 N-3a. Threefry4x64-20, key (key,0,0,0), counter (c0,c1,0,0). */

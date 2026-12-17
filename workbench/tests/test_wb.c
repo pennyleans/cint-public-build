@@ -243,7 +243,7 @@ static void z_record(enc *e, const char *domain, const char *op, uint32_t n)
     e_u(e, 0u, 4u);
 }
 
-/* An E_OVERFLOW of `op` with two operands of ternary tag `tag` (0x41 T1, 0x42 T27) and carrier
+/* An E_OVERFLOW of `op` with two operands of ternary tag `tag` (0x41 T1, 0x42 T27, 0x45 T2) and carrier
  * c, no exact or limit, at a.ci:1:1 with no revision, source map, address or stack. */
 static void tern_record(enc *e, const char *op, unsigned tag, int64_t c)
 {
@@ -254,7 +254,7 @@ static void tern_record(enc *e, const char *op, unsigned tag, int64_t c)
     e_u(e, 2u, 4u);
     for (unsigned i = 0; i < 2u; i++) {
         e->p[e->n++] = (uint8_t)tag;
-        e_u(e, (uint64_t)c, tag == 0x41u ? 1u : 8u);
+        e_u(e, (uint64_t)c, tag == 0x42u ? 8u : 1u);
     }
     e_u(e, 0u, 1u);
     e_u(e, 0u, 1u);
@@ -356,10 +356,10 @@ static void test_decode(void)
         CHECK(wb_fault_decode(bad.p, bad.n, &f, WB_RECORD_RUN) == -1);
     }
 
-    /* A T1 or T27 carrier outside [-1, 1] or [-M, M] is not a value (SPEC-05 TR-VAL-2), as
-     * cint_ref's decode_fault_record says. */
+    /* A T1, T2 or T27 carrier outside [-1, 1], [-4, 4] or [-M, M] is not a value (SPEC-05
+     * TR-VAL-2), as cint_ref's decode_fault_record says. */
     {
-        static const int64_t t1[] = {-1, 0, 1, 2, -2, 127}, t27[] = {
+        static const int64_t t1[] = {-1, 0, 1, 2, -2, 127}, t2[] = {-4, 0, 4, 5, -5, 127}, t27[] = {
             INT64_C(3812798742493), -INT64_C(3812798742493), 0, INT64_C(3812798742494),
             -INT64_C(3812798742494), INT64_MIN};
         for (unsigned i = 0; i < 6u; i++) {
@@ -367,6 +367,8 @@ static void test_decode(void)
             tern_record(&e, "add.checked.t1", 0x41u, t1[i]);
             CHECK(wb_fault_decode(e.p, e.n, &f, WB_RECORD_RUN) == want);
             tern_record(&e, "add.checked.t27", 0x42u, t27[i]);
+            CHECK(wb_fault_decode(e.p, e.n, &f, WB_RECORD_RUN) == want);
+            tern_record(&e, "add.checked.t2", 0x45u, t2[i]);
             CHECK(wb_fault_decode(e.p, e.n, &f, WB_RECORD_RUN) == want);
         }
     }

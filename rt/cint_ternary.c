@@ -1,4 +1,4 @@
-/* cint_ternary.c: the fault records of T1 and T27 and the digit operations and
+/* cint_ternary.c: the fault records of T1, T27 and T2 and the digit operations and
  * conversions of the wide types (rt/cint_ternary.h; unit TS module TS-3).
  * rt/cint_rt.c includes this file after rt/cint_wide.c, whose exact integers
  * (wide_z), operand writers and limb steps it uses; it is counted in its own
@@ -7,24 +7,25 @@
 
 static bool t_ternary(uint32_t tag)
 {
-    return tag == CINT_TAG_T1 || tag == CINT_TAG_T27;
+    return CINT_T_SCALAR(tag);
 }
 
 static int64_t t_max(uint32_t tag)
 {
-    return tag == CINT_TAG_T1 ? 1 : CINT_T27_MAX;
+    return (int64_t)CINT_T_RANGE(tag);
 }
 
 static const char *t_ident(uint32_t tag)
 {
-    return tag == CINT_TAG_T1 ? "t1" : tag == CINT_TAG_T27 ? "t27" : cint_rt_type_ident(tag);
+    return tag == CINT_TAG_T1 ? "t1" : tag == CINT_TAG_T27 ? "t27" : tag == CINT_TAG_T2 ? "t2" : cint_rt_type_ident(tag);
 }
 
-/* K, the trit capacity of SPEC-05 section 2, of T27 and the I- and U-types. */
+/* K, the trit capacity of SPEC-05 section 2, of T27, T2 and the I- and U-types. */
 static unsigned t_capacity(uint32_t tag)
 {
     switch (tag) {
     case CINT_TAG_T27: return 27u;
+    case CINT_TAG_T2: return 2u;
     case CINT_TAG_I8: case CINT_TAG_U8: return 6u;
     case CINT_TAG_I16: case CINT_TAG_U16: return 11u;
     case CINT_TAG_I32: case CINT_TAG_U32: return 21u;
@@ -42,7 +43,7 @@ static unsigned t_capacity(uint32_t tag)
 
 void cint_rt_tvalue_ternary(cint_tvalue *v, uint32_t tag, int64_t x)
 {
-    unsigned n = tag == CINT_TAG_T1 ? 1u : 8u, i;
+    unsigned n = tag == CINT_TAG_T27 ? 8u : 1u, i;
     uint64_t bits = (uint64_t)x;
     memset(v, 0, sizeof *v);
     v->bytes[0] = (uint8_t)tag;
@@ -288,10 +289,11 @@ bool cint_rt_as_wide_ternary(cint_ctx *ctx, cint_site site, uint32_t form, uint3
 bool cint_pt_view(cint_ctx *ctx, cint_site site, unsigned group, const cint_vdesc *view)
 {
     if (cint_rt_faulted(ctx)) return false;
-    if ((group != 4u && group != 5u) || view == NULL || view->rank < 1 || view->rank > 2)
+    if ((group != 4u && group != 5u) || view == NULL || view->rank < 1 || view->rank > 3)
         return fault_refused(ctx, site);
     int64_t step = view->stride[view->rank - 1];
-    if (step != 1 || view->origin % group != 0 || (view->rank == 2 && view->stride[0] % group != 0)) {
+    if (step != 1 || view->origin % group != 0 || (view->rank > 1 && view->stride[0] % group != 0) ||
+        (view->rank > 2 && view->stride[1] % group != 0)) {
         int64_t ops[2] = {view->origin, step};
         return fault_i64s(ctx, site, CINT_E_UNSUPPORTED, group == 4u ? "slice.checked.pt4" : "slice.checked.pt5",
                           ops, 2u, false, 0);
@@ -302,13 +304,16 @@ bool cint_pt_view(cint_ctx *ctx, cint_site site, unsigned group, const cint_vdes
 /* Publish selected trits only, including a ragged final byte shared with the parent. */
 void cint_pt_copy(unsigned group, const cint_vdesc *dst, const cint_vdesc *src)
 {
-    int64_t rows = dst->rank == 2 ? dst->shape[0] : 1, cols = dst->shape[dst->rank - 1];
+    int64_t r = dst->rank, outer = r == 3 ? dst->shape[0] : 1, rows = r > 1 ? dst->shape[r - 2] : 1;
+    int64_t cols = dst->shape[r - 1];
     if (cols == 0) return;
-    for (int64_t i = 0; i < rows; ++i) {
-        int64_t d = dst->origin + i * dst->stride[0], s = src->origin + i * src->stride[0];
-        for (int64_t j = 0; j < cols; ++j)
-            cint_pt_set(dst->base, group, d + j, cint_pt_get(src->base, group, s + j));
-    }
+    for (int64_t h = 0; h < outer; ++h)
+        for (int64_t i = 0; i < rows; ++i) {
+            int64_t d = dst->origin + (r == 3 ? h * dst->stride[0] : 0) + (r > 1 ? i * dst->stride[r - 2] : 0);
+            int64_t s = src->origin + (r == 3 ? h * src->stride[0] : 0) + (r > 1 ? i * src->stride[r - 2] : 0);
+            for (int64_t j = 0; j < cols; ++j)
+                cint_pt_set(dst->base, group, d + j, cint_pt_get(src->base, group, s + j));
+        }
 }
 
 /* TR-DOT-5. A chunk contributes at most 65520 * 128 in magnitude and

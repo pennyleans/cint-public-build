@@ -138,7 +138,7 @@ uint32_t cint_state_width_of(uint32_t tag)
         return 1u;
     }
     if ((tag >= CINT_TAG_I8 && tag <= CINT_TAG_I64) || (tag >= CINT_TAG_U8 && tag <= CINT_TAG_U64) ||
-        tag == CINT_TAG_T1 || tag == CINT_TAG_T27) {
+        CINT_T_SCALAR(tag)) {
         return cint_rt_tag_width(tag) / 8u;
     }
     return 0u;
@@ -1803,6 +1803,9 @@ static cint_status state_bytes(cint_ctx *ctx, snap *s)
         return st;
     }
     for (uint32_t i = 0u; i < ctx->buffer_used; i++) {
+        if (ctx->buffers[i].live != 0u && cint_pt_host_group(&ctx->buffers[i].type) != 0u) {
+            return CINT_REFUSED;  /* an entry has no row length field (rt/OPEN.md RT-OQ-93) */
+        }
         if (ctx->buffers[i].live != 0u) {
             s->live_count++;
         }

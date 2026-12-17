@@ -1,4 +1,4 @@
-/* test_ternary.c: the T1 and T27 helpers and the digit operations of
+/* test_ternary.c: the T1, T2 and T27 helpers and the digit operations of
  * rt/cint_ternary.h against cint_ref (unit TS module TS-3).
  *
  * tests/test_cint_rt_ternary.py writes the cases from cint_ref, one per line,
@@ -39,12 +39,12 @@ typedef struct targ {
 
 static bool signed_tag(uint32_t tag)
 {
-    return (tag & 0xF0u) == 0x10u || tag == CINT_TAG_T1 || tag == CINT_TAG_T27;
+    return (tag & 0xF0u) == 0x10u || CINT_T_SCALAR(tag);
 }
 
 static unsigned tag_bytes(uint32_t tag)
 {
-    return tag == CINT_TAG_T1 ? 1u : tag == CINT_TAG_T27 ? 8u : cint_rt_tag_width(tag) / 8u;
+    return tag == CINT_TAG_T27 ? 8u : CINT_T_SCALAR(tag) ? 1u : cint_rt_tag_width(tag) / 8u;
 }
 
 static int hexval(int ch)
@@ -59,7 +59,7 @@ static int parse_arg(const char *s, targ *out)
     unsigned long tag = strtoul(s, &end, 10);
     uint8_t bytes[128];
     unsigned n, i;
-    if (*end != ':' || (tag != CINT_TAG_T1 && tag != CINT_TAG_T27 && ((tag & 0xF0u) == 0u || (tag & 0xF0u) > 0x20u)))
+    if (*end != ':' || (!CINT_T_SCALAR(tag) && ((tag & 0xF0u) == 0u || (tag & 0xF0u) > 0x20u)))
         return 0;
     out->tag = (uint32_t)tag;
     n = tag_bytes(out->tag);
@@ -148,7 +148,7 @@ static const char *g_note;
     } while (0)
 
 /* ------------------------------------------------------------------------- */
-/* Arithmetic on T1 and T27.                                                  */
+/* Arithmetic on T1, T2 and T27; T1 and T2 share the int8_t signatures.       */
 
 typedef bool (*t27_checked)(cint_ctx *, cint_site, int64_t, int64_t, int64_t *);
 typedef int64_t (*t27_value)(int64_t, int64_t);
@@ -159,26 +159,26 @@ static const struct {
     const char *kind;
     t27_checked c27;
     t27_value v27;
-    t1_checked c1;
-    t1_value v1;
+    t1_checked c1, c2;
+    t1_value v1, v2;
 } arith_ops[] = {
-    {"add", cint_add_t27, NULL, cint_add_t1, NULL},
-    {"sub", cint_sub_t27, NULL, cint_sub_t1, NULL},
-    {"mul", cint_mul_t27, NULL, cint_mul_t1, NULL},
-    {"div", cint_div_t27, NULL, cint_div_t1, NULL},
-    {"rem", cint_rem_t27, NULL, cint_rem_t1, NULL},
-    {"add_wrap", NULL, cint_add_wrap_t27, NULL, cint_add_wrap_t1},
-    {"sub_wrap", NULL, cint_sub_wrap_t27, NULL, cint_sub_wrap_t1},
-    {"mul_wrap", NULL, cint_mul_wrap_t27, NULL, cint_mul_wrap_t1},
-    {"add_sat", NULL, cint_add_sat_t27, NULL, cint_add_sat_t1},
-    {"sub_sat", NULL, cint_sub_sat_t27, NULL, cint_sub_sat_t1},
-    {"mul_sat", NULL, cint_mul_sat_t27, NULL, cint_mul_sat_t1},
+    {"add", cint_add_t27, NULL, cint_add_t1, cint_add_t2, NULL, NULL},
+    {"sub", cint_sub_t27, NULL, cint_sub_t1, cint_sub_t2, NULL, NULL},
+    {"mul", cint_mul_t27, NULL, cint_mul_t1, cint_mul_t2, NULL, NULL},
+    {"div", cint_div_t27, NULL, cint_div_t1, cint_div_t2, NULL, NULL},
+    {"rem", cint_rem_t27, NULL, cint_rem_t1, cint_rem_t2, NULL, NULL},
+    {"add_wrap", NULL, cint_add_wrap_t27, NULL, NULL, cint_add_wrap_t1, cint_add_wrap_t2},
+    {"sub_wrap", NULL, cint_sub_wrap_t27, NULL, NULL, cint_sub_wrap_t1, cint_sub_wrap_t2},
+    {"mul_wrap", NULL, cint_mul_wrap_t27, NULL, NULL, cint_mul_wrap_t1, cint_mul_wrap_t2},
+    {"add_sat", NULL, cint_add_sat_t27, NULL, NULL, cint_add_sat_t1, cint_add_sat_t2},
+    {"sub_sat", NULL, cint_sub_sat_t27, NULL, NULL, cint_sub_sat_t1, cint_sub_sat_t2},
+    {"mul_sat", NULL, cint_mul_sat_t27, NULL, NULL, cint_mul_sat_t1, cint_mul_sat_t2},
 };
 
 static int run_arith(cint_ctx *ctx, const char *kind, uint32_t tag, const targ *x, int nargs, char *res)
 {
     size_t i;
-    bool t27 = tag == CINT_TAG_T27;
+    bool t27 = tag == CINT_TAG_T27, t2 = tag == CINT_TAG_T2;
     int64_t a = cint_rt_sext(x[0].limb[0], 64u), b = nargs > 1 ? cint_rt_sext(x[1].limb[0], 64u) : 0;
     if (strcmp(kind, "neg") == 0 || strcmp(kind, "neg_wrap") == 0) {
         bool wrap = kind[3] != '\0';
@@ -188,7 +188,9 @@ static int run_arith(cint_ctx *ctx, const char *kind, uint32_t tag, const targ *
             CHECKED(ok, r, INT64_MIN, tag, (uint64_t)r);
         } else {
             int8_t r = 90;
-            bool ok = wrap ? (r = cint_neg_wrap_t1((int8_t)a), true) : cint_neg_t1(ctx, SITE, (int8_t)a, &r);
+            bool ok = t2 ? (wrap ? (r = cint_neg_wrap_t2((int8_t)a), true) : cint_neg_t2(ctx, SITE, (int8_t)a, &r))
+                         : wrap ? (r = cint_neg_wrap_t1((int8_t)a), true)
+                                : cint_neg_t1(ctx, SITE, (int8_t)a, &r);
             CHECKED(ok, r, 90, tag, (uint64_t)(int64_t)r);
         }
         return 1;
@@ -202,8 +204,9 @@ static int run_arith(cint_ctx *ctx, const char *kind, uint32_t tag, const targ *
             CHECKED(ok, r, INT64_MIN, tag, (uint64_t)r);
         } else {
             int8_t r = 90;
-            bool ok = arith_ops[i].c1 != NULL ? arith_ops[i].c1(ctx, SITE, (int8_t)a, (int8_t)b, &r)
-                                              : (r = arith_ops[i].v1((int8_t)a, (int8_t)b), true);
+            t1_checked c = t2 ? arith_ops[i].c2 : arith_ops[i].c1;
+            t1_value v = t2 ? arith_ops[i].v2 : arith_ops[i].v1;
+            bool ok = c != NULL ? c(ctx, SITE, (int8_t)a, (int8_t)b, &r) : (r = v((int8_t)a, (int8_t)b), true);
             CHECKED(ok, r, 90, tag, (uint64_t)(int64_t)r);
         }
         return 1;
@@ -226,7 +229,7 @@ static int conv_form(const char *kind)
 #define VAL_S(CS, limb, W) ((CS)cint_rt_sext((limb), (W)))
 #define VAL_U(CS, limb, W) ((CS)(limb))
 
-/* Between a narrow type s and T1 or T27, in either direction. */
+/* Between a narrow type s and T1, T2 or T27, in either direction. */
 #define CONV(S, CS, STAG, SK, SW)                                                                      \
     static int conv_##S(cint_ctx *ctx, int form, uint32_t to, const targ *x, char *res)                 \
     {                                                                                                   \
@@ -244,6 +247,20 @@ static int conv_form(const char *kind)
                       : form == 1 ? (r = cint_as_wrap_t1_from_##S(v), true)                             \
                                   : (r = cint_as_sat_t1_from_##S(v), true);                             \
             CHECKED(ok, r, 90, to, (uint64_t)(int64_t)r);                                               \
+        } else if (to == CINT_TAG_T2) {                                                                 \
+            CS v = VAL_##SK(CS, x->limb[0], (SW));                                                      \
+            int8_t r = 90;                                                                              \
+            bool ok = form == 0 ? cint_as_t2_from_##S(ctx, SITE, v, &r)                                 \
+                      : form == 1 ? (r = cint_as_wrap_t2_from_##S(v), true)                             \
+                                  : (r = cint_as_sat_t2_from_##S(v), true);                             \
+            CHECKED(ok, r, 90, to, (uint64_t)(int64_t)r);                                               \
+        } else if (x->tag == CINT_TAG_T2) {                                                             \
+            int8_t v = (int8_t)x->limb[0];                                                              \
+            CS r = (CS)0x5A;                                                                            \
+            bool ok = form == 0 ? cint_as_##S##_from_t2(ctx, SITE, v, &r)                               \
+                      : form == 1 ? (r = cint_as_wrap_##S##_from_t2(v), true)                           \
+                                  : (r = cint_as_sat_##S##_from_t2(v), true);                           \
+            CHECKED(ok, r, (CS)0x5A, to, BITS_##SK(r));                                                 \
         } else if (x->tag == CINT_TAG_T27) {                                                            \
             int64_t v = cint_rt_sext(x->limb[0], 64u);                                                  \
             CS r = (CS)0x5A;                                                                            \
@@ -270,28 +287,34 @@ CONV(u16, uint16_t, CINT_TAG_U16, U, 16u)
 CONV(u32, uint32_t, CINT_TAG_U32, U, 32u)
 CONV(u64, uint64_t, CINT_TAG_U64, U, 64u)
 
+/* Between two ternary types: T1, T2 and T27, each to each other. */
+#define TCONV(TO, TTAG, CT, SENT, FROM, FTAG, CF)                                                       \
+    if (to == (TTAG) && from == (FTAG)) {                                                               \
+        CT r = (SENT);                                                                                  \
+        bool ok = form == 0 ? cint_as_##TO##_from_##FROM(ctx, SITE, (CF)v, &r)                          \
+                  : form == 1 ? (r = cint_as_wrap_##TO##_from_##FROM((CF)v), true)                       \
+                              : (r = cint_as_sat_##TO##_from_##FROM((CF)v), true);                       \
+        CHECKED(ok, r, (SENT), to, (uint64_t)(int64_t)r);                                               \
+        return 1;                                                                                       \
+    }
+
+static int run_tconv(cint_ctx *ctx, int form, uint32_t to, uint32_t from, int64_t v, char *res)
+{
+    TCONV(t27, CINT_TAG_T27, int64_t, INT64_MIN, t1, CINT_TAG_T1, int8_t)
+    TCONV(t27, CINT_TAG_T27, int64_t, INT64_MIN, t2, CINT_TAG_T2, int8_t)
+    TCONV(t1, CINT_TAG_T1, int8_t, 90, t27, CINT_TAG_T27, int64_t)
+    TCONV(t1, CINT_TAG_T1, int8_t, 90, t2, CINT_TAG_T2, int8_t)
+    TCONV(t2, CINT_TAG_T2, int8_t, 90, t1, CINT_TAG_T1, int8_t)
+    TCONV(t2, CINT_TAG_T2, int8_t, 90, t27, CINT_TAG_T27, int64_t)
+    return 0;
+}
+
 static int run_conv(cint_ctx *ctx, int form, uint32_t to, uint32_t from, const targ *x, char *res)
 {
-    uint32_t narrow = to == CINT_TAG_T1 || to == CINT_TAG_T27 ? from : to;
-    bool to_ternary = to == CINT_TAG_T1 || to == CINT_TAG_T27;
+    bool to_ternary = CINT_T_SCALAR(to);
+    uint32_t narrow = to_ternary ? from : to;
     if (x->tag != from) return 0;
-    if (to_ternary && (from == CINT_TAG_T1 || from == CINT_TAG_T27)) {
-        int64_t v = cint_rt_sext(x->limb[0], 64u);
-        if (to == CINT_TAG_T27) {
-            int64_t r = INT64_MIN;
-            bool ok = form == 0 ? cint_as_t27_from_t1(ctx, SITE, (int8_t)v, &r)
-                      : form == 1 ? (r = cint_as_wrap_t27_from_t1((int8_t)v), true)
-                                  : (r = cint_as_sat_t27_from_t1((int8_t)v), true);
-            CHECKED(ok, r, INT64_MIN, to, (uint64_t)r);
-        } else {
-            int8_t r = 90;
-            bool ok = form == 0 ? cint_as_t1_from_t27(ctx, SITE, v, &r)
-                      : form == 1 ? (r = cint_as_wrap_t1_from_t27(v), true)
-                                  : (r = cint_as_sat_t1_from_t27(v), true);
-            CHECKED(ok, r, 90, to, (uint64_t)(int64_t)r);
-        }
-        return 1;
-    }
+    if (to_ternary && CINT_T_SCALAR(from)) return run_tconv(ctx, form, to, from, cint_rt_sext(x->limb[0], 64u), res);
     if (cint_wide_limbs(narrow) != 0u) {
         if (to_ternary) {
             int64_t r = INT64_MIN;
@@ -367,6 +390,7 @@ DIGITS(u16, uint16_t, CINT_TAG_U16, U, 16u, NO_REM)
 DIGITS(u32, uint32_t, CINT_TAG_U32, U, 32u, NO_REM)
 DIGITS(u64, uint64_t, CINT_TAG_U64, U, 64u, NO_REM)
 DIGITS(t27, int64_t, CINT_TAG_T27, S, 64u, REM_OF(t27))
+DIGITS(t2, int8_t, CINT_TAG_T2, S, 8u, REM_OF(t2))
 
 static int run_digit_wide(cint_ctx *ctx, const char *kind, uint32_t tag, const targ *x, const targ *k, char *res)
 {
@@ -415,6 +439,7 @@ static int run_digit(cint_ctx *ctx, const char *kind, uint32_t tag, const targ *
     case CINT_TAG_U32: return dig_u32(ctx, kind, x, k, res);
     case CINT_TAG_U64: return dig_u64(ctx, kind, x, k, res);
     case CINT_TAG_T27: return dig_t27(ctx, kind, x, k, res);
+    case CINT_TAG_T2: return dig_t2(ctx, kind, x, k, res);
     default: return cint_wide_limbs(tag) != 0u ? run_digit_wide(ctx, kind, tag, x, k, res) : 0;
     }
 }
@@ -449,7 +474,7 @@ static int run_case(cint_ctx *ctx, char *line, char *got, const char **want)
     if (strcmp(field[1], "sign") == 0 || strcmp(field[1], "trit") == 0 || strncmp(field[1], "shl3", 4) == 0 ||
         strncmp(field[1], "rescale3", 8) == 0)
         return run_digit(ctx, field[1], tag, &x[0], nargs > 1 ? &x[1] : NULL, got);
-    if (tag != CINT_TAG_T1 && tag != CINT_TAG_T27) return 0;
+    if (!CINT_T_SCALAR(tag)) return 0;
     for (i = 0; i < nargs; i++) {
         if (x[i].tag != tag) return 0;
     }
@@ -461,16 +486,28 @@ static long test_carriers(void)
 {
     long bad = 0;
     cint_tvalue v;
-    static const uint8_t t1[] = {0x41, 0xff}, t27[] = {0x42, 0x08, 0, 0, 0, 0, 0, 0, 0};
+    static const uint8_t t1[] = {0x41, 0xff}, t2[] = {0x45, 0xfc}, t27[] = {0x42, 0x08, 0, 0, 0, 0, 0, 0, 0};
     bad += !cint_t1_valid(-1) || !cint_t1_valid(1) || cint_t1_valid(2) || cint_t1_valid(-2);
+    bad += !cint_t2_valid(-4) || !cint_t2_valid(4) || cint_t2_valid(5) || cint_t2_valid(-5);
     bad += !cint_t27_valid(CINT_T27_MAX) || !cint_t27_valid(-CINT_T27_MAX) || cint_t27_valid(CINT_T27_MAX + 1) ||
            cint_t27_valid(-CINT_T27_MAX - 1) || cint_t27_valid(INT64_MIN);
     cint_rt_tvalue_ternary(&v, CINT_TAG_T1, -1);
     bad += v.len != sizeof t1 || memcmp(v.bytes, t1, sizeof t1) != 0;
+    cint_rt_tvalue_ternary(&v, CINT_TAG_T2, -4);
+    bad += v.len != sizeof t2 || memcmp(v.bytes, t2, sizeof t2) != 0;
+    {
+        char text[64];
+        size_t n = cint_tvalue_render(&v, text, sizeof text);
+        bad += n != 5u || strcmp(text, "T2 -4") != 0;
+    }
     cint_rt_tvalue_ternary(&v, CINT_TAG_T27, 8);
     bad += v.len != sizeof t27 || memcmp(v.bytes, t27, sizeof t27) != 0;
     bad += cint_rt_tag_width(CINT_TAG_T1) != 8u || cint_rt_tag_width(CINT_TAG_T27) != 64u ||
            !cint_rt_tag_signed(CINT_TAG_T1) || !cint_rt_tag_signed(CINT_TAG_T27);
+    bad += cint_rt_tag_width(CINT_TAG_T2) != 8u || !cint_rt_tag_signed(CINT_TAG_T2) ||
+           !cint_rt_carrier_ok(CINT_TAG_T2, (uint64_t)-4) || !cint_rt_carrier_ok(CINT_TAG_T2, 4u) ||
+           cint_rt_carrier_ok(CINT_TAG_T2, 5u) || cint_rt_carrier_ok(CINT_TAG_T2, (uint64_t)-5) ||
+           cint_rt_carrier_ok(CINT_TAG_T2, 0xFCu);
     bad += !cint_rt_carrier_ok(CINT_TAG_T1, UINT64_MAX) || cint_rt_carrier_ok(CINT_TAG_T1, 2u) ||
            !cint_rt_carrier_ok(CINT_TAG_T27, (uint64_t)-CINT_T27_MAX) ||
            cint_rt_carrier_ok(CINT_TAG_T27, (uint64_t)CINT_T27_MAX + 1u) || !cint_rt_carrier_ok(CINT_TAG_I8, 200u);
@@ -485,16 +522,18 @@ static long test_carriers(void)
 
 /* T1-06 (SPEC-05 12.2, TR-VAL-2): a host view of T1 holding the byte 0x02 is refused with
  * CINT_REFUSAL_NARROW (code E_NARROW) when an entry binds it, before any fuel or fault; a
- * T27 view holding M + 1 likewise, and valid carriers bind. */
+ * T27 view holding M + 1 and a T2 view holding 5 (TR-T2-5) likewise, and valid carriers bind. */
 static long test_host_views(cint_ctx *ctx)
 {
     static int8_t t1[3] = {-1, 2, 1};
     static int64_t t27[2] = {CINT_T27_MAX, CINT_T27_MAX + 1};
+    static int8_t t2[3] = {-4, 5, 4};
     static const cint_type want1 = {CINT_TAG_T1, 0u, 0u, 0u, 0u, 0u, 0u};
     static const cint_type want27 = {CINT_TAG_T27, 0u, 0u, 0u, 0u, 0u, 0u};
+    static const cint_type want2 = {CINT_TAG_T2, 0u, 0u, 0u, 0u, 0u, 0u};
     long bad = 0;
     int k;
-    for (k = 0; k < 4; k++) {
+    for (k = 0; k < 6; k++) {
         cint_buffer_desc d;
         cint_buffer_id id = 0u;
         uint64_t gen = 0u;
@@ -502,13 +541,13 @@ static long test_host_views(cint_ctx *ctx)
         cint_bind b;
         uint32_t reason = 99u;
         cint_status st;
-        bool is1 = k < 2;
+        bool is1 = k < 2, is2 = k >= 4, byte = is1 || is2;
         memset(&d, 0, sizeof d);
         d.size = (uint32_t)sizeof d;
-        d.type = is1 ? want1 : want27;
+        d.type = is1 ? want1 : is2 ? want2 : want27;
         d.mem.kind = CINT_MEM_HOST;
-        d.mem.u.host.ptr = is1 ? (void *)t1 : (void *)t27;
-        d.extent = is1 ? 3 : 2;
+        d.mem.u.host.ptr = is1 ? (void *)t1 : is2 ? (void *)t2 : (void *)t27;
+        d.extent = byte ? 3 : 2;
         if (cint_buffer_register(ctx, &d, &id, &gen) != CINT_OK) {
             fprintf(stderr, "FAIL T1-06: register %d\n", k);
             bad++;
@@ -521,12 +560,12 @@ static long test_host_views(cint_ctx *ctx)
         view.rank = 1u;
         view.perm = CINT_VIEW_READ;
         view.origin = 0;
-        view.shape[0] = k % 2 == 0 ? (is1 ? 3 : 2) : 1;  /* k odd: the valid first element only */
+        view.shape[0] = k % 2 == 0 ? (byte ? 3 : 2) : 1;  /* k odd: the valid first element only */
         view.stride[0] = 1;
         memset(&b, 0, sizeof b);
         b.view = &view;
-        b.want = is1 ? &want1 : &want27;
-        b.elem_bytes = is1 ? 1 : 8;
+        b.want = &d.type;
+        b.elem_bytes = byte ? 1 : 8;
         b.mode = CINT_MODE_IN;
         b.rank = 1u;
         st = cint_rt_entry_open(ctx, SITE, 100, 8);

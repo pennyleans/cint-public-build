@@ -1,0 +1,7 @@
+case gpu_ternary/gt2_pt5x2_out
+clause SPEC-05 TR-P52-6
+format 7
+source compile-error
+outcome compile-error
+diagnostic.code C9102
+diagnostic.position gpu_ternary/gt2_pt5x2_out.ci:7:30

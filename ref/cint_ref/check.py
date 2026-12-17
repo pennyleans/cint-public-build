@@ -132,7 +132,7 @@ div_euclid rem_euclid divmod div_round muldiv mul_full isqrt isqrt_round add_res
 sub_result mul_result div_result rem_result shl_result rotl rotr mul div mul_wrap mul_sat
 sqrt qmul mul_int hadd rhadd rshr rmulh sum fold_checked sum_wrap sum_sat count wrap_bits rescale3 rescale3_rem shl3 sign
 trit
-tdot random rand_u64 format utf8 embed to_device to_host dot transpose reverse reshape
+tdot gtdot gtdot32 fwht64 fwht64_scale random rand_u64 format utf8 embed to_device to_host dot transpose reverse reshape
 """.split())
 # The names box 09 adds to the prelude (rulings R4 and R6); a module parsed without the
 # box 09 surface may still declare them.
@@ -143,7 +143,7 @@ FIXED_PRELUDE = frozenset({"qmul", "mul_int"})
 # The lane Q built-ins (SPEC-01 IM-190 to IM-192, SPEC-04 LS-329; OQ-338), gated with fixed point:
 # a module parsed without fixed point may still declare them.
 LANEQ_PRELUDE = frozenset({"hadd", "rhadd", "rshr", "rmulh"})
-BUILTIN_TYPES = frozenset({"Bool", "Str", "Round", "T1", "T27", "PT5", "PT4", "Arena", "Pool", "Handle"})
+BUILTIN_TYPES = frozenset({"Bool", "Str", "Round", "T1", "T27", "T2", "PT5", "PT4", "PT5x2", "Arena", "Pool", "Handle"})
 # The built-in error set of SPEC-01 IM-188, a type name with the box 12 surface (SPEC-04 LS-21).
 BOX12_TYPES = frozenset({"ArithError"})
 # The built-in error set of SPEC-03 M-19, a type name with the arena and pool surface (SPEC-04 LS-21).
@@ -160,6 +160,12 @@ RESULT_MODES = frozenset({"mul_result", "div_result"})
 Q_ONLY_RESULTS = frozenset()
 # The reductions of SPEC-04 LS-145; `min` and `max` are reductions when their last argument is an array.
 REDUCTIONS = frozenset({"sum", "fold_checked", "sum_wrap", "sum_sat", "count", "dot", "tdot"})
+# The group-scaled ternary dots of SPEC-05 TR-GT2-1 and TR-GT2-2 (unit GT2, GT2-3).
+GROUP_DOTS = frozenset({"gtdot", "gtdot32"})
+GROUP = 32                   # SPEC-05 TR-GT2-1: trits per scale group
+# The exact Walsh-Hadamard transforms of unit GT2 (SPEC-05 TR-GT2-4, TR-GT2-5).
+HADAMARD = frozenset({"fwht64", "fwht64_scale"})
+BLOCK = 64                   # SPEC-05 TR-GT2-4: elements per transform block
 # The reductions a `reduce` statement names (SPEC-02 R-1, SPEC-04 LS-249).
 REDUCE_OPS = frozenset({"sum", "fold_checked", "sum_wrap", "sum_sat", "min", "max", "count"})
 VIEW_FUNCTIONS = frozenset({"transpose", "reverse", "reshape"})
@@ -606,11 +612,13 @@ class Checker:
         elif ref.name in INT_TYPES or ref.name == BOOL:
             elem = ref.name
         elif ref.name in views.PACKED_GROUP:
-            if where == "kparam" and (ref.shape is None or len(ref.dims) > 2):
-                error("C9102", ref.pos, "a packed kernel parameter requires rank one or two")
-            if (not self.box09 or ref.shape is None or len(ref.dims) > 2 or
+            # Rank 3 holds a bank of matrices, such as the experts of a MoE layer (unit GT2,
+            # SPEC-05 TR-GT2-8).
+            if where == "kparam" and (ref.shape is None or len(ref.dims) > 3):
+                error("C9102", ref.pos, "a packed kernel parameter requires rank one to three")
+            if (not self.box09 or ref.shape is None or len(ref.dims) > 3 or
                     not (where in ("param", "kparam") or where == "local" and self.ctx == "function")):
-                raise Refused("packed trits require rank-one or rank-two local storage or a private parameter",
+                raise Refused("packed trits require local storage or a private parameter of rank one to three",
                               ref.pos)
             elem = ref.name
         elif ref.name == GRANTS:
@@ -1209,6 +1217,8 @@ class Checker:
                 if isinstance(t, ArrayType):
                     if t.elem in views.PACKED_GROUP and p.mode == "inout":
                         error("C9102", at, "a packed kernel parameter must be `in` or `out` (TR-GT-2)")
+                    if t.elem == "PT5x2" and p.mode != "in":
+                        error("C9102", at, "a PT5x2 kernel parameter must be `in` (SPEC-05 TR-P52-6)")
                     mask_out = t.elem == BOOL and p.mode == "out"
                     if not mask_out and not is_num(t.elem) and t.elem not in views.PACKED_GROUP:
                         error("C5028", at, "a kernel array parameter has an integer element type, not %s "
@@ -1703,7 +1713,7 @@ class Checker:
         e.view = len(e.items) < t.rank or bool(dims)
         e.partial = e.view and not dims
         if not e.view:
-            e.ty = "T1" if t.elem in views.PACKED_GROUP else t.elem
+            e.ty = views.PACKED_ITEM.get(t.elem, t.elem)
             return e.ty
         if t.elem in views.PACKED_GROUP and len(e.items) == t.rank and not isinstance(e.items[-1], P.Slice):
             error("C9102", e.pos, "a packed view must retain the packed axis (TR-VIEW-1)")
@@ -2112,6 +2122,10 @@ class Checker:
                 return self._equal(e)
             if name in REDUCTIONS or (name in ("min", "max") and self._array_form(e)):
                 return self._reduction(e)
+            if name in GROUP_DOTS:
+                return self._group_dot(e)
+            if name in HADAMARD:
+                return self._hadamard(e)
             if name in VIEW_FUNCTIONS or name in ("copy", "fill", "extent", "size"):
                 return self._array_builtin(e)
         if not local and self.box12 and name in RESULT_BUILTINS:
@@ -2403,6 +2417,128 @@ class Checker:
         e.target = result
         e.ty = result
         return result
+
+    def _group_dot(self, e):
+        """`gtdot(R, w, ls, x)` and `gtdot32(w, x, j)` (SPEC-05 TR-GT2-1, TR-GT2-2): `w` a packed
+        trit row, `ls` and `x` `I8` rows, `R` `I32` or `I64`, `j` an `I64` group index. Other
+        operand types are outside the surface, as for `tdot` (C9102); lengths known statically
+        and unequal are C2012."""
+        name = e.callee
+        named = next((a for a in e.args if a.name is not None), None)
+        if named is not None:
+            error("C2063", named.pos, "`%s` takes no named arguments" % name)
+        args = [a.value for a in e.args]
+        target = "I32"
+        if name == "gtdot":
+            if not args or not isinstance(args[0], P.TypeArg):
+                error("C3007", args[0].start if args else e.start, "the first argument of `gtdot` is its result "
+                      "type (SPEC-05 TR-GT2-1)")
+            ta = args.pop(0)
+            if ta.name not in INT_TYPES:
+                error("C3007", ta.start, "the type argument of `gtdot` is an integer type")
+            target = ta.name
+        if len(args) != 3:
+            error("C2022", e.start, "`gtdot` takes 3 array arguments" if name == "gtdot"
+                  else "`gtdot32` takes 2 array arguments and a group index")
+        arrays = args if name == "gtdot" else args[:2]
+        types = []
+        for a in arrays:
+            t = self.infer(a)
+            if not isinstance(t, ArrayType):
+                error("C2103", a.start, "`%s` needs an array or a view, found %s"
+                      % (name, type_name(t) if t is not None else "a literal"))
+            types.append(t)
+        elem = types[0].elem
+        if (target not in ("I32", "I64") or elem not in views.PACKED_GROUP or any(t.elem != "I8" for t in types[1:])
+                or any(t.rank != 1 for t in types)):
+            raise Refused("`%s` requires %sa packed trit row and I8 rows (SPEC-05 TR-GT2-1)"
+                          % (name, "I32 or I64, " if name == "gtdot" else ""), e.start)
+        nw, nx = types[0].dims[0].extent, types[-1].dims[0].extent
+        if nw is not None and nx is not None and nw != nx:
+            error("C2012", e.start, "`%s` needs equal lengths, found %d and %d (TR-GT2-1)" % (name, nw, nx))
+        if name == "gtdot":
+            ng = types[1].dims[0].extent
+            if nw is not None and ng is not None and nw != GROUP * ng:
+                error("C2012", e.start, "`gtdot` needs %d trits per scale, found %d trits and %d scales (TR-GT2-1)"
+                      % (GROUP, nw, ng))
+        else:
+            self.expect(args[2], "I64")
+        e.kind = "group_dot"
+        e.values = args
+        e.elem = elem
+        e.target = target
+        e.ty = target
+        return target
+
+    def _hadamard(self, e):
+        """`fwht64(out, in)` and `fwht64_scale(out, in, shift[, mode])` (SPEC-05 TR-GT2-4,
+        TR-GT2-5): `out` a writable rank-one `I32` or `I64` row (C2067; another element type or
+        rank is C9102), `in` a row of the same element type (C2001), static lengths that
+        differ or are not a multiple of 64 (C2012), storage disjoint from `out` or the same
+        view (C5010 when known statically), `shift` an `I64`, and the mode a rounding-mode
+        name read by position, `half_even` without one. In a kernel body `out` names a private
+        array whole and `in` names one or is a place of an `in` parameter (TR-GT2-6, _kernel_row);
+        another kernel form is refused."""
+        name = e.callee
+        named = next((a for a in e.args if a.name is not None), None)
+        if named is not None:
+            error("C2063", named.pos, "`%s` takes no named arguments" % name)
+        args = [a.value for a in e.args]
+        if len(args) not in ((3, 4) if name == "fwht64_scale" else (2,)):
+            error("C2022", e.start, "`fwht64_scale` takes 3 or 4 arguments" if name == "fwht64_scale"
+                  else "`fwht64` takes 2 arguments")
+        mode = None
+        if name == "fwht64_scale":
+            mode = "half_even"
+            if len(args) == 4:
+                ma = args.pop()
+                if not isinstance(ma, P.Name) or ma.name not in ROUND_MODES:
+                    error("C3007", ma.start, "expected a rounding-mode name (SPEC-01 4.5)")
+                mode = ma.name
+        dst, src = args[0], args[1]
+        td = self.infer(dst)
+        if not isinstance(td, ArrayType):
+            error("C2103", dst.start, "`%s` needs an array or a view, found %s"
+                  % (name, type_name(td) if td is not None else "a literal"))
+        if td.elem not in ("I32", "I64") or td.rank != 1:
+            raise Refused("`%s` requires rank-one I32 or I64 rows (SPEC-05 TR-GT2-4)" % name, e.start)
+        if self.ctx == "kernel" and not self._kernel_row(dst, False):
+            raise Refused("in a kernel body the output of `%s` is a private array named whole (SPEC-05 TR-GT2-6)"
+                          % name, e.start)
+        if not self._writable_place(dst):
+            error("C2067", dst.start, "the destination of `%s` is not a writable place (SPEC-04 LS-145)" % name)
+        self._note_write(dst)
+        self.expect_array(src, ArrayType(td.elem, [Dim(td.dims[0].extent)]))
+        if self.ctx == "kernel" and not self._kernel_row(src, True):
+            raise Refused("in a kernel body the input of `%s` is a private array named whole or a place of an `in` "
+                          "parameter (SPEC-05 TR-GT2-6)" % name, e.start)
+        n = td.dims[0].extent
+        if n is not None and n % BLOCK != 0:
+            error("C2012", e.start, "`%s` needs a length that is a multiple of %d, found %d (TR-GT2-4)"
+                  % (name, BLOCK, n))
+        self._fold_place(dst)
+        self._fold_place(src)
+        self._static_copy_alias(dst, src)
+        if name == "fwht64_scale":
+            self.expect(args[2], "I64")
+        e.kind = "hadamard"
+        e.values = args
+        e.elem = td.elem
+        e.mode = mode
+        e.ty = VOID
+        return VOID
+
+    @staticmethod
+    def _kernel_row(a, input) -> bool:
+        """The kernel form of `fwht64` and `fwht64_scale` (SPEC-05 TR-GT2-6): `a` names a private
+        array of the kernel whole, or, as the input, is a place of a parameter that is neither
+        `inout` nor `out`."""
+        root = place_root(a)
+        if root is None:
+            return False
+        if root is a and root.sym.kind == "var":
+            return True
+        return input and root.sym.kind == "param" and root.sym.mode not in ("inout", "out")
 
     def _equal(self, e):
         """`equal(a, b)` (SPEC-04 LS-71, LS-145; ruling OQ-307 A): two arrays or views of one

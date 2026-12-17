@@ -1,0 +1,142 @@
+// case: gpu_ternary/gt2_t2_values
+// clause: SPEC-05 TR-T2-1 to TR-T2-6, TR-GT-1
+// subset: cint-core-1 (GT kernels; unit GT2)
+// entry: run; args: none
+// Every pair of the nine T2 values under every operator family, the conversions of
+// TR-T2-3 and the digit operations of TR-T2-4, in kernels; literals, `as?`, `{x:t}` and a
+// module-level T2 in the host.
+
+T2 last = 0;
+
+kernel pairs[n, m](in T2[n] left, in T2[n] right, out T2[n, m] r, out I8[n] order) over [i: n] {
+    T2 a = left[i];
+    T2 b = right[i];
+    I64 plus = (a as I64) + (b as I64);
+    I64 minus = (a as I64) - (b as I64);
+    I64 times = (a as I64) * (b as I64);
+    I8 o = 0;
+    if (a < b) { o = -1; }
+    if (a > b) { o = 1; }
+    order[i] = o;
+    for j in 0..m {
+        T2 v = 0;
+        switch (j) {
+            case 0: v = a +% b;
+            case 1: v = a +| b;
+            case 2: v = a -% b;
+            case 3: v = a -| b;
+            case 4: v = a *% b;
+            case 5: v = a *| b;
+            case 6: if (b != 0) { v = a / b; }
+            case 7: if (b != 0) { v = a % b; }
+            case 8: v = -a;
+            case 9: if (plus >= -4 && plus <= 4) { v = a + b; }
+            case 10: if (minus >= -4 && minus <= 4) { v = a - b; }
+            default: if (times >= -4 && times <= 4) { v = a * b; }
+        }
+        r[i, j] = v;
+    }
+}
+
+kernel convert[n](in I64[n] x, in U8[n] u, in T27[n] big, in T1[n] one, out T2[n, 8] w) over [i: n] {
+    for j in 0..8 {
+        T2 v = 0;
+        switch (j) {
+            case 0: v = x[i] as% T2;
+            case 1: v = x[i] as| T2;
+            case 2: v = u[i] as% T2;
+            case 3: v = u[i] as| T2;
+            case 4: v = big[i] as% T2;
+            case 5: v = big[i] as| T2;
+            case 6: v = one[i] as T2;
+            default: if (x[i] >= -4 && x[i] <= 4) { v = x[i] as T2; }
+        }
+        w[i, j] = v;
+    }
+}
+
+kernel widen[n](in T2[n] t, out I64[n, 7] y) over [i: n] {
+    for j in 0..7 {
+        I64 v = 0;
+        switch (j) {
+            case 0: v = t[i] as I64;
+            case 1: v = (t[i] as I8) as I64;
+            case 2: v = (t[i] as% U8) as I64;
+            case 3: v = (t[i] as| U8) as I64;
+            case 4: v = (t[i] as T27) as I64;
+            case 5: v = (t[i] as% T1) as I64;
+            default: v = (t[i] as| T1) as I64;
+        }
+        y[i, j] = v;
+    }
+}
+
+kernel digits[n](in T2[n] t, out I8[n, 8] d) over [i: n] {
+    T2 x = t[i];
+    for j in 0..8 {
+        I8 v = 0;
+        switch (j) {
+            case 0: v = trit(x, 0) as I8;
+            case 1: v = trit(x, 1) as I8;
+            case 2: v = sign(x) as I8;
+            case 3: v = rescale3(x, 1) as I8;
+            case 4: v = rescale3_rem(x, 1) as I8;
+            case 5: v = rescale3(x, 2) as I8;
+            case 6: if (x >= -1 && x <= 1) { v = shl3(x, 1) as I8; }
+            default: v = (trit(x, 1) as I8) * 3 + (trit(x, 0) as I8);
+        }
+        d[i, j] = v;
+    }
+}
+
+export I64 run() {
+    T2[81] a;
+    T2[81] b;
+    for i in 0..81 {
+        a[i] = ((i / 9) - 4) as T2;
+        b[i] = ((i % 9) - 4) as T2;
+    }
+    T2[81, 12] r;
+    I8[81] order;
+    pairs(a, b, r, order);
+    I64 total = 0;
+    for i in 0..81 {
+        "{a[i]} {b[i]}:";
+        for j in 0..12 {
+            " {r[i, j]}";
+            total += (r[i, j] as I64) * (j + 1);
+        }
+        " {order[i]}\n";
+    }
+    I64[9] x = [5, -5, 9, -9, 13, I64.max, I64.min, 4, -4];
+    U8[9] u = [0, 4, 5, 9, 13, 100, 254, 255, 8];
+    T27[9] big = [0, 4, 5, -5, 3812798742493, -3812798742493, 1000, -1000, 9];
+    T1[9] one = [-1, 0, 1, -1, 0, 1, -1, 0, 1];
+    T2[9, 8] w;
+    convert(x, u, big, one, w);
+    for i in 0..9 {
+        for j in 0..8 { "{w[i, j]} "; }
+        "\n";
+    }
+    T2[9] t;
+    for i in 0..9 { t[i] = (i - 4) as T2; }
+    I64[9, 7] y;
+    widen(t, y);
+    I8[9, 8] d;
+    digits(t, d);
+    for i in 0..9 {
+        "{t[i]:t}";
+        for j in 0..7 { " {y[i, j]}"; }
+        " |";
+        for j in 0..8 { " {d[i, j]}"; }
+        "\n";
+    }
+    T2 lit = 0tPN;
+    T2 top = 0tPP;
+    T2 low = 0tNN;
+    T2 f = x[7] as? T2 catch 0;
+    T2 g = x[0] as? T2 catch -1;
+    last = lit -% top;
+    "{lit} {top} {low} {f} {g} {last} {last:t}\n";
+    return total + (f as I64) * 100 + (g as I64) * 10 + (last as I64);
+}

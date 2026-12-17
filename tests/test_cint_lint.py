@@ -26,6 +26,10 @@ class CintLint(unittest.TestCase):
             "rt/cint_build.c": "\n",
             "rt/cint_cuda.c": "\n",
             "rt/cint_cuda_dispatch.c": "\n",
+            "rt/cint_metal.c": "\n",
+            "rt/cint_metal.h": "\n",
+            "rt/cint_metal_fold.h": "\n",
+            "rt/cint_metal_bridge.m": "\n",
             "rt/cint_state.c": "\n",
             "rt/cint_rec.c": "\n",
             "rt/cint_rec_host.c": "\n",
@@ -47,6 +51,9 @@ class CintLint(unittest.TestCase):
             "rt/cint_fixed.h": "\n",
             "rt/cint_ternary.c": "\n",
             "rt/cint_ternary.h": "\n",
+            "rt/cint_gt2.c": "\n",
+            "rt/cint_gt2.h": "\n",
+            "rt/cint_packed.c": "\n",
             "rt/cint_par.c": "\n",
             "rt/cint_par.h": "\n",
             "rt/cint_simd.h": "\n",
@@ -202,6 +209,27 @@ class CintLint(unittest.TestCase):
         self.assertIn("PASS size cint_ternary (rt/cint_ternary.c, rt/cint_ternary.h): 1,000 lines (target 1,000, "
                       "ceiling 1,300)", out)
         self.assertRefused("rt/cint_ternary.c", "\n" * 601, "FAIL size cint_ternary")
+
+    def test_gt2_runtime_has_its_own_row(self):
+        # SPEC-09 edition 70 (unit GT2, rt/OPEN.md RT-OQ-86): the group-scaled dots, target 800, ceiling 1,100.
+        self.write("rt/cint_gt2.c", "\n" * 500)
+        self.write("rt/cint_gt2.h", "\n" * 300)
+        code, out = self.run_lint()
+        self.assertEqual(code, 0, out)
+        self.assertIn("PASS size cint_gt2 (rt/cint_gt2.c, rt/cint_gt2.h): 800 lines (target 800, ceiling 1,100)", out)
+        self.assertRefused("rt/cint_gt2.c", "\n" * 801, "FAIL size cint_gt2")
+
+    def test_metal_runtime_has_its_own_row(self):
+        # SPEC-09 edition 73 (unit GT2, module GT2-6, rt/OPEN.md RT-OQ-91): the gpu-metal driver, target 800, ceiling 1,100.
+        self.write("rt/cint_metal.c", "\n" * 500)
+        self.write("rt/cint_metal.h", "\n" * 60)
+        self.write("rt/cint_metal_fold.h", "\n" * 100)
+        self.write("rt/cint_metal_bridge.m", "\n" * 140)
+        code, out = self.run_lint()
+        self.assertEqual(code, 0, out)
+        self.assertIn("PASS size cint_metal (rt/cint_metal.c, rt/cint_metal.h, rt/cint_metal_fold.h, "
+                      "rt/cint_metal_bridge.m): 800 lines (target 800, ceiling 1,100)", out)
+        self.assertRefused("rt/cint_metal_bridge.m", "\n" * 441, "FAIL size cint_metal")
 
     def test_simd_header_has_its_own_row(self):
         self.write("rt/cint_simd.h", "\n" * 350)

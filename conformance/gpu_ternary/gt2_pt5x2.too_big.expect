@@ -1,0 +1,19 @@
+case gpu_ternary/gt2_pt5x2.too_big
+clause SPEC-05 TR-P52-1 to TR-P52-6, TR-DOT-1, TR-DOT-2, TR-GT2-1 to TR-GT2-3
+format 7
+source reference
+outcome fault
+stdout-bytes 26
+stdout-sha256 3869934788065b8627ff9d653f5b56e9127769076ec32fdfc4dbd59abbdba7b0
+fuel-consumed 33794
+fault.code E_OVERFLOW
+fault.operation gtdot.checked.pt5x2.i8
+fault.operand I64 32768
+fault.exact 2147483648
+fault.limit I32 2147483647
+fault.position gpu_ternary/gt2_pt5x2.ci:157:12
+fault.revision self
+fault.source-map self
+fault.address none
+fault.stack-depth 1
+fault.stack gpu_ternary/gt2_pt5x2.ci:171:12

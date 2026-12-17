@@ -17,5 +17,5 @@ keywords:
   - integer arithmetic
   - deterministic computation
   - C17
-version: 0.3.2
-date-released: "2026-12-16"
+version: 0.3.3
+date-released: "2026-12-17"

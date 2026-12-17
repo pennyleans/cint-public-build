@@ -1,0 +1,7 @@
+case view/fwht64_readonly_c2067
+clause SPEC-05 TR-GT2-4 (the output is a writable place)
+format 2
+source compile-error
+outcome compile-error
+diagnostic.code C2067
+diagnostic.position view/fwht64_readonly_c2067.ci:12:12

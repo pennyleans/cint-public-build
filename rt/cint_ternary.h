@@ -1,6 +1,8 @@
 /* cint_ternary.h: the ternary scalars T1 and T27 and the digit operations of
  * unit TS (SPEC-05I.6 sections 3, 4 and 9.4, TR-T27-6, TR-IMPL-1 items 1 to 3;
- * docs/design/notes/2026-11-30-t27-scalar-unit.md, module TS-3).
+ * docs/design/notes/2026-11-30-t27-scalar-unit.md, module TS-3), and the
+ * 2-trit scalar T2 of unit GT2 (SPEC-05 3.2a): an int8_t in [-4, 4], tag 45,
+ * with the helpers of T1 under the suffix t2 (section 3a).
  *
  * Carriers (TR-T1-6, TR-T27-4): a T1 is an int8_t in [-1, 1] and a T27 an
  * int64_t in [-M, M], M = R(27) = (3^27 - 1) / 2; their tags are 41 and 42
@@ -126,8 +128,22 @@ bool cint_tdot_i32(cint_ctx *ctx, cint_site site, unsigned group, const cint_vde
 #define CINT_TAG_T27 0x42
 #define CINT_TAG_PT5 0x43
 #define CINT_TAG_PT4 0x44
+#define CINT_TAG_T2 0x45
+#define CINT_TAG_PT5X2 0x46   /* PT5x2 of unit GT2 (SPEC-05 TR-P52-5) */
+/* The group g of a host row type (SPEC-05 5.7; rt/cint_packed.c): 5 for PT5 and 4 for PT4 with a
+ * row length of 1 or more trits and no other field set; 0 for every other type. */
+static inline unsigned cint_pt_host_group(const cint_type *t)
+{
+    if (t->trits == 0u || t->storage != 0u || t->reserved0 != 0u || t->frac_bits != 0u || t->reserved1 != 0u ||
+        t->record_id != 0u)
+        return 0u;
+    return t->code == CINT_TAG_PT5 ? 5u : t->code == CINT_TAG_PT4 ? 4u : 0u;
+}
 #define CINT_T27_MAX INT64_C(3812798742493) /* M = R(27) */
 #define CINT_T27_MOD INT64_C(7625597484987) /* 3^27 */
+/* Whether tag is a ternary scalar, and its largest magnitude R(n). */
+#define CINT_T_SCALAR(tag) ((tag) == CINT_TAG_T1 || (tag) == CINT_TAG_T27 || (tag) == CINT_TAG_T2)
+#define CINT_T_RANGE(tag) ((tag) == CINT_TAG_T1 ? 1u : (tag) == CINT_TAG_T2 ? 4u : (uint64_t)CINT_T27_MAX)
 
 #define CINT_T_TRIT 1u
 #define CINT_T_SHL3 2u
@@ -166,13 +182,18 @@ static inline bool cint_t27_valid(int64_t x)
     return x >= -CINT_T27_MAX && x <= CINT_T27_MAX;
 }
 
+static inline bool cint_t2_valid(int8_t x)
+{
+    return x >= -4 && x <= 4;
+}
+
 /* Whether the sign-extended 64-bit pattern `bits` of a value of type `tag` is a valid carrier:
- * -1 to 1 for T1, -M to M for T27 (TR-T1-6, TR-T27-4, TR-VAL-2); true for any other tag, so
- * the registry, the decoders and the harness test every tag with it. */
+ * -1 to 1 for T1, -4 to 4 for T2, -M to M for T27 (TR-T1-6, TR-T2-5, TR-T27-4, TR-VAL-2); true
+ * for any other tag, so the registry, the decoders and the harness test every tag with it. */
 static inline bool cint_rt_carrier_ok(uint32_t tag, uint64_t bits)
 {
-    uint64_t r = tag == CINT_TAG_T1 ? 1u : (uint64_t)CINT_T27_MAX;
-    return (tag & 0xf0u) != 0x40u || bits + r <= 2u * r;
+    uint64_t r = CINT_T_RANGE(tag);
+    return !CINT_T_SCALAR(tag) || bits + r <= 2u * r;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -472,6 +493,52 @@ static inline int8_t cint_mul_sat_t1(int8_t a, int8_t b)
 }
 
 /* ------------------------------------------------------------------------- */
+/* 3a. T2 arithmetic (SPEC-05 TR-T2-2): every exact result lies in [-16, 16]. */
+
+static inline int8_t cint_t2_fold(int r)
+{
+    r %= 9;
+    return (int8_t)(r > 4 ? r - 9 : r < -4 ? r + 9 : r);
+}
+
+static inline int8_t cint_t2_clamp(int r)
+{
+    return (int8_t)(r > 4 ? 4 : r < -4 ? -4 : r);
+}
+
+/* Checked add, sub and mul, and floor div and rem, whose results never leave the range. */
+#define CINT_T2_CHECKED(NAME, OP, EXACT, BAD)                                                          \
+    static inline bool cint_##NAME##_t2(cint_ctx *ctx, cint_site site, int8_t a, int8_t b, int8_t *out) \
+    {                                                                                                  \
+        int r = (EXACT);                                                                               \
+        if (cint_rt_faulted(ctx)) return false;                                                        \
+        if (BAD) return (void)cint_rt_fault_ternary(ctx, site, (OP), CINT_TAG_T2, a, b), false;        \
+        *out = (int8_t)r;                                                                              \
+        return true;                                                                                   \
+    }
+CINT_T2_CHECKED(add, CINT_RT_OP_ADD, a + b, r > 4 || r < -4)
+CINT_T2_CHECKED(sub, CINT_RT_OP_SUB, a - b, r > 4 || r < -4)
+CINT_T2_CHECKED(mul, CINT_RT_OP_MUL, a * b, r > 4 || r < -4)
+CINT_T2_CHECKED(div, CINT_RT_OP_DIV, b == 0 ? 0 : a / b - (a % b != 0 && (a % b < 0) != (b < 0)), b == 0)
+CINT_T2_CHECKED(rem, CINT_RT_OP_REM, b == 0 ? 0 : a % b + (a % b != 0 && (a % b < 0) != (b < 0) ? b : 0), b == 0)
+
+static inline bool cint_neg_t2(cint_ctx *ctx, cint_site site, int8_t a, int8_t *out)
+{
+    (void)site;
+    if (cint_rt_faulted(ctx)) return false;
+    *out = (int8_t)-a;
+    return true;
+}
+
+static inline int8_t cint_add_wrap_t2(int8_t a, int8_t b) { return cint_t2_fold(a + b); }
+static inline int8_t cint_sub_wrap_t2(int8_t a, int8_t b) { return cint_t2_fold(a - b); }
+static inline int8_t cint_mul_wrap_t2(int8_t a, int8_t b) { return cint_t2_fold(a * b); }
+static inline int8_t cint_neg_wrap_t2(int8_t a) { return (int8_t)-a; }
+static inline int8_t cint_add_sat_t2(int8_t a, int8_t b) { return cint_t2_clamp(a + b); }
+static inline int8_t cint_sub_sat_t2(int8_t a, int8_t b) { return cint_t2_clamp(a - b); }
+static inline int8_t cint_mul_sat_t2(int8_t a, int8_t b) { return cint_t2_clamp(a * b); }
+
+/* ------------------------------------------------------------------------- */
 /* 4. Conversions (TR-T1-5, TR-T27-3; SPEC-01 IM-50, IM-165).                 */
 
 /* The sign and magnitude of a narrow value, and a value from them. */
@@ -582,6 +649,87 @@ CINT_T_CONV(u8, uint8_t, CINT_TAG_U8, U, 8u)
 CINT_T_CONV(u16, uint16_t, CINT_TAG_U16, U, 16u)
 CINT_T_CONV(u32, uint32_t, CINT_TAG_U32, U, 32u)
 CINT_T_CONV(u64, uint64_t, CINT_TAG_U64, U, 64u)
+
+/* T2 (TR-T2-3): into T2 from an integer, T1 or T27 source S, and from T2 into a binary S. */
+static inline int8_t cint_t2_of_mag(bool neg, uint64_t m)
+{
+    int r = (int)(m % 9u);
+    return cint_t2_fold(neg ? -r : r);
+}
+
+#define CINT_T2_CONV_TO(S, CS, STAG, SK)                                                              \
+    static inline bool cint_as_t2_from_##S(cint_ctx *ctx, cint_site site, CS x, int8_t *out)          \
+    {                                                                                                 \
+        uint64_t bits = CINT_RT_BITS_##SK(x);                                                         \
+        bool fits = cint_t_within(CINT_T_MAG_##SK(x), 4u);                                            \
+        if (cint_rt_faulted(ctx)) return false;                                                       \
+        if (!fits) return (void)cint_rt_fault_tconv(ctx, site, (STAG), CINT_TAG_T2, &bits), false;    \
+        *out = (int8_t)x;                                                                             \
+        return true;                                                                                  \
+    }                                                                                                 \
+    static inline int8_t cint_as_wrap_t2_from_##S(CS x)                                               \
+    {                                                                                                 \
+        return cint_t2_of_mag(CINT_T_NEG_##SK(x), CINT_T_MAG_##SK(x));                                \
+    }                                                                                                 \
+    static inline int8_t cint_as_sat_t2_from_##S(CS x)                                                \
+    {                                                                                                 \
+        uint64_t m = CINT_T_MAG_##SK(x);                                                              \
+        int8_t v = (int8_t)(m > 4u ? 4u : m);                                                         \
+        return (int8_t)(CINT_T_NEG_##SK(x) ? -v : v);                                                 \
+    }
+#define CINT_T2_CONV(S, CS, STAG, SK, SW)                                                             \
+    CINT_T2_CONV_TO(S, CS, STAG, SK)                                                                  \
+    static inline bool cint_as_##S##_from_t2(cint_ctx *ctx, cint_site site, int8_t x, CS *out)       \
+    {                                                                                                 \
+        uint64_t bits = (uint64_t)(int64_t)x;                                                         \
+        bool fits = cint_rt_fits(bits, true, (STAG));                                                 \
+        if (cint_rt_faulted(ctx)) return false;                                                       \
+        if (!fits) return (void)cint_rt_fault_tconv(ctx, site, CINT_TAG_T2, (STAG), &bits), false;    \
+        *out = (CS)CINT_RT_NARROW_##SK(bits, (SW));                                                   \
+        return true;                                                                                  \
+    }                                                                                                 \
+    static inline CS cint_as_wrap_##S##_from_t2(int8_t x)                                             \
+    {                                                                                                 \
+        return (CS)CINT_RT_NARROW_##SK((uint64_t)(int64_t)x, (SW));                                   \
+    }                                                                                                 \
+    static inline CS cint_as_sat_##S##_from_t2(int8_t x)                                              \
+    {                                                                                                 \
+        return (CS)CINT_RT_NARROW_##SK(cint_rt_sat_bits((uint64_t)(int64_t)x, true, (STAG)), (SW));   \
+    }
+CINT_T2_CONV(i8, int8_t, CINT_TAG_I8, S, 8u)
+CINT_T2_CONV(i16, int16_t, CINT_TAG_I16, S, 16u)
+CINT_T2_CONV(i32, int32_t, CINT_TAG_I32, S, 32u)
+CINT_T2_CONV(i64, int64_t, CINT_TAG_I64, S, 64u)
+CINT_T2_CONV(u8, uint8_t, CINT_TAG_U8, U, 8u)
+CINT_T2_CONV(u16, uint16_t, CINT_TAG_U16, U, 16u)
+CINT_T2_CONV(u32, uint32_t, CINT_TAG_U32, U, 32u)
+CINT_T2_CONV(u64, uint64_t, CINT_TAG_U64, U, 64u)
+CINT_T2_CONV_TO(t1, int8_t, CINT_TAG_T1, S)
+CINT_T2_CONV_TO(t27, int64_t, CINT_TAG_T27, S)
+
+/* T2 into T27 always fits; into T1 it is checked, wraps by balres_3 and clamps. */
+static inline bool cint_as_t27_from_t2(cint_ctx *ctx, cint_site site, int8_t x, int64_t *out)
+{
+    (void)site;
+    if (cint_rt_faulted(ctx)) return false;
+    *out = x;
+    return true;
+}
+
+static inline int64_t cint_as_wrap_t27_from_t2(int8_t x) { return x; }
+static inline int64_t cint_as_sat_t27_from_t2(int8_t x) { return x; }
+
+static inline bool cint_as_t1_from_t2(cint_ctx *ctx, cint_site site, int8_t x, int8_t *out)
+{
+    uint64_t bits = (uint64_t)(int64_t)x;
+    if (cint_rt_faulted(ctx)) return false;
+    if (x > 1 || x < -1) return (void)cint_rt_fault_tconv(ctx, site, CINT_TAG_T2, CINT_TAG_T1, &bits), false;
+    *out = x;
+    return true;
+}
+
+static inline int8_t cint_as_wrap_t1_from_t2(int8_t x) { return cint_t1_of_mag(x < 0, CINT_T_MAG_S(x)); }
+static inline int8_t cint_as_sat_t1_from_t2(int8_t x) { return (int8_t)(x > 0 ? 1 : x < 0 ? -1 : 0); }
 
 /* Between the ternary types: T1 into T27 always fits. */
 static inline bool cint_as_t27_from_t1(cint_ctx *ctx, cint_site site, int8_t x, int64_t *out)
@@ -705,11 +853,13 @@ CINT_T_DIGITS(u16, uint16_t, CINT_TAG_U16, 11u, U, 65535u, 0u)
 CINT_T_DIGITS(u32, uint32_t, CINT_TAG_U32, 21u, U, 4294967295u, 0u)
 CINT_T_DIGITS(u64, uint64_t, CINT_TAG_U64, 42u, U, UINT64_MAX, 0u)
 CINT_T_DIGITS(t27, int64_t, CINT_TAG_T27, 27u, S, CINT_T27_MAX, CINT_T27_MAX)
+CINT_T_DIGITS(t2, int8_t, CINT_TAG_T2, 2u, S, 4u, 4u)
 CINT_T_DIGITS_REM(i8, int8_t, CINT_TAG_I8, 6u)
 CINT_T_DIGITS_REM(i16, int16_t, CINT_TAG_I16, 11u)
 CINT_T_DIGITS_REM(i32, int32_t, CINT_TAG_I32, 21u)
 CINT_T_DIGITS_REM(i64, int64_t, CINT_TAG_I64, 41u)
 CINT_T_DIGITS_REM(t27, int64_t, CINT_TAG_T27, 27u)
+CINT_T_DIGITS_REM(t2, int8_t, CINT_TAG_T2, 2u)
 
 #if defined(CINT_RT_LIBRARY) && !defined(_WIN32) && (defined(__GNUC__) || defined(__clang__))
 #pragma GCC visibility pop
@@ -718,5 +868,7 @@ CINT_T_DIGITS_REM(t27, int64_t, CINT_TAG_T27, 27u)
 #ifdef __cplusplus
 }
 #endif
+
+#include "cint_gt2.h" /* the group-scaled dots of unit GT2 (SPEC-05 TR-GT2-1 to TR-GT2-3) */
 
 #endif

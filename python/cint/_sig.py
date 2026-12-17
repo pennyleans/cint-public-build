@@ -21,7 +21,7 @@ from dataclasses import dataclass
 import re
 import struct
 
-from ._elem import SIGNED_TAGS, UNSIGNED_TAGS, TAG_BOOL, TAG_FIXED, TAG_T1, TAG_T27
+from ._elem import SIGNED_TAGS, UNSIGNED_TAGS, TAG_BOOL, TAG_FIXED, TAG_T1, TAG_T2, TAG_T27
 
 DOMAIN = b"cint-core-1/type-signature/v1"
 PREFIX = struct.pack("<I", len(DOMAIN)) + DOMAIN      # 33 bytes: 1d 00 00 00 and the domain string
@@ -38,7 +38,7 @@ TAG_TUPLE = 0x76
 _INTEGER_NAMES = {tag: "I%d" % bits for bits, tag in SIGNED_TAGS.items()}
 _INTEGER_NAMES.update({tag: "U%d" % bits for bits, tag in UNSIGNED_TAGS.items()})
 _SCALAR_NAMES = dict(_INTEGER_NAMES)
-_SCALAR_NAMES.update({TAG_BOOL: "Bool", TAG_T1: "T1", TAG_T27: "T27"})
+_SCALAR_NAMES.update({TAG_BOOL: "Bool", TAG_T1: "T1", TAG_T27: "T27", TAG_T2: "T2"})
 _SCALAR_TAGS = {name: tag for tag, name in _SCALAR_NAMES.items()}
 _FIXED_STORAGE = {0x11: 8, 0x12: 16, 0x13: 32, 0x14: 64}
 _ENUM_TAGS = (0x11, 0x12, 0x13, 0x14, 0x21, 0x22, 0x23, 0x24)
@@ -202,7 +202,7 @@ def _type_width(t, defs) -> int:
     m = _FIXED_NAME.match(t.elem)
     if m:
         return int(m.group(1)) + int(m.group(2))
-    return {"T1": 8, "T27": 64}.get(t.elem) or _width(t.elem)
+    return {"T1": 8, "T27": 64, "T2": 8}.get(t.elem) or _width(t.elem)
 
 
 def _set_capacity(underlying: str) -> int:

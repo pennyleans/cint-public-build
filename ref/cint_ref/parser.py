@@ -181,7 +181,7 @@ class Parser:
             return True
         if t.kind != "ident":
             return False
-        if t.text in SCALAR_TYPE_NAMES or t.text in ("Str", "T1", "T27", "PT5", "PT4", "Arena", "Pool", "Handle"):
+        if t.text in SCALAR_TYPE_NAMES or t.text in ("Str", "T1", "T27", "T2", "PT5", "PT4", "PT5x2", "Arena", "Pool", "Handle"):
             return True
         return self.peek(k + 1).kind == "ident"      # a struct type followed by a name
 

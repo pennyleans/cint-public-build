@@ -27,6 +27,8 @@ enum { SC_NONE, SC_BOOL, SC_I8, SC_I16, SC_I32, SC_I64, SC_U8, SC_U16, SC_U32, S
 #define SC_Q SC_COUNT
 #define REDUCE_EQUAL 10u   /* OP_REDUCE's sub for `equal.<T>` (cint_rt_equal; ruling OQ-307 A) */
 #define REDUCE_TDOT 11u    /* tdot.checked.pt{4,5}.i8 */
+#define REDUCE_GTDOT 12u   /* gtdot.checked.pt{4,5}.i8 (SPEC-05 TR-GT2-1) */
+#define REDUCE_GTDOT32 13u /* gtdot32.checked.pt{4,5}.i8 (SPEC-05 TR-GT2-2) */
 
 static inline int sc_is_q(int sc)
 {
@@ -46,20 +48,25 @@ static inline unsigned sc_qwidth(int sc)
 /* Storage codes only. Indexed values of either packed row have scalar type T1. */
 #define SC_PT4 (SC_Q + 250)
 #define SC_PT5 (SC_Q + 251)
+/* T2 of unit GT2 (SPEC-05 TR-T2-5): an I8 in -4..4, as T1. */
+#define SC_T2 (SC_Q + 252)
+/* PT5x2 of unit GT2 (SPEC-05 5.2a): two PT5 planes per row, its elements T2; a view keeps the
+ * plane offset P in stride[3] (rt/cint_gt2.h). */
+#define SC_PT5X2 (SC_Q + 253)
 
 static inline int sc_is_pt(int sc)
 {
-    return sc == SC_PT4 || sc == SC_PT5;
+    return sc == SC_PT4 || sc == SC_PT5 || sc == SC_PT5X2;
 }
 
 static inline unsigned sc_group(int sc)
 {
-    return sc == SC_PT4 ? 4u : sc == SC_PT5 ? 5u : 1u;
+    return sc == SC_PT4 ? 4u : sc == SC_PT5 || sc == SC_PT5X2 ? 5u : 1u;
 }
 
 static inline int sc_is_t(int sc)
 {
-    return sc == SC_T1 || sc == SC_T27;
+    return sc == SC_T1 || sc == SC_T27 || sc == SC_T2;
 }
 
 /* The fraction bits of a scalar: 0 for an integer. */
@@ -158,6 +165,8 @@ enum {
     OP_CALIAS, OP_VDIM, OP_VALLOC, OP_AINIT, OP_FCHARGE, OP_FMARK, OP_FRELEASE,
     /* box 15's `fill` and `reshape` (compiler/OPEN.md CINTC-OQ-35, item 11): view.fill, view.reshape */
     OP_VFILL, OP_VRESHAPE,
+    /* unit GT2's fwht64.checked.<t> and fwht64_scale.checked.<t>.<mode> (SPEC-05 TR-GT2-4, TR-GT2-5) */
+    OP_FWHT,
     /* kernels and their dispatch (box 09; box 13 unit 7b), in the order of back_c.ci's SO_KCALL
      * to SO_KPUB: dispatch, dispatch.entry, bind.shape and bind.alias in a kernel, bind.where,
      * dispatch.charge, dispatch.stage, reduce.init, dispatch.push, dispatch.item,
@@ -197,7 +206,8 @@ enum { CM_EQ, CM_NE, CM_LT, CM_LE, CM_GT, CM_GE };
 typedef struct si_node {
     uint8_t op;
     uint8_t sub;    /* BO_*, CM_*, the built-in's number (cint_rt.h section 13), or a reduction's
-                     * CINT_REDUCE_* code (section 14), REDUCE_EQUAL for `equal`, REDUCE_TDOT for `tdot` */
+                     * CINT_REDUCE_* code (section 14), REDUCE_EQUAL for `equal`, REDUCE_TDOT for `tdot`,
+                     * REDUCE_GTDOT and REDUCE_GTDOT32 for the group dots */
     uint8_t form;   /* FM_* */
     uint16_t t1;    /* operand scalar of the operation name; switch: the scrutinee's;
                        struct.copy: 1 where it fills a hidden slot; packed view.begin/end/alloc: storage code */

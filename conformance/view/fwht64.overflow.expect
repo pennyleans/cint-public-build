@@ -1,0 +1,17 @@
+case view/fwht64.overflow
+clause SPEC-05 TR-GT2-4, TR-GT2-5, TR-GT2-6, TR-FUEL-1
+format 2
+source reference
+outcome fault
+stdout-bytes 0
+fuel-consumed 129
+fault.code E_OVERFLOW
+fault.operation fwht64.checked.i32
+fault.operand I64 1
+fault.exact 4294967296
+fault.limit I32 2147483647
+fault.position view/fwht64.ci:161:5
+fault.revision self
+fault.source-map self
+fault.address none
+fault.stack-depth 0

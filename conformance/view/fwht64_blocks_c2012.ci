@@ -1,0 +1,13 @@
+// case: view/fwht64_blocks_c2012
+// clause: SPEC-05 TR-GT2-6 (a length known statically that is not a multiple of 64)
+// subset: cint-core-1 (built-in fwht64 and fwht64_scale)
+// entry: run; args: none
+// spec outcome: compile error C2012 at 11:5, the call
+
+export I64 run() {
+    I32[96] a;
+    I32[96] b;
+    fill(b, 1);
+    fwht64(a, b);
+    return a[0] as I64;
+}

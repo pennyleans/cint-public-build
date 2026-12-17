@@ -301,9 +301,10 @@ static int scalar_of(const uint8_t *t, si_name n, int suffix)
     unsigned v[2] = {0u, 0u};
     uint32_t p = n.at + 1u, e = n.at + n.len;
     int sc = lookup(t, n, suffix ? SCALAR_SUFFIXES : SCALAR_NAMES, SC_COUNT);
-    if (sc < 0 && (n.len == 2u || n.len == 3u) && t[n.at] == (suffix ? 't' : 'T') && t[n.at + 1u] == (n.len == 2u ? '1' : '2') &&
-        (n.len == 2u || t[n.at + 2u] == '7'))
-        return n.len == 2u ? SC_T1 : SC_T27;   /* T1 and T27 (unit TS) */
+    if (sc < 0 && n.len == 2u && t[n.at] == (suffix ? 't' : 'T') && (t[n.at + 1u] == '1' || t[n.at + 1u] == '2'))
+        return t[n.at + 1u] == '1' ? SC_T1 : SC_T2;   /* T1 (unit TS) and T2 (unit GT2) */
+    if (sc < 0 && n.len == 3u && t[n.at] == (suffix ? 't' : 'T') && t[n.at + 1u] == '2' && t[n.at + 2u] == '7')
+        return SC_T27;   /* T27 (unit TS) */
     if (sc >= 0 || n.len < 4u || t[n.at] != (suffix ? 'q' : 'Q')) return sc;
     for (int k = 0; k < 2; k++) {
         uint32_t d = p;
@@ -319,7 +320,8 @@ static int scalar_of(const uint8_t *t, si_name n, int suffix)
 /* Packed suffixes name array storage, never a scalar arithmetic type. */
 static int element_suffix(const uint8_t *t, si_name n)
 {
-    return name_is(t, n, "pt4") ? SC_PT4 : name_is(t, n, "pt5") ? SC_PT5 : scalar_of(t, n, 1);
+    return name_is(t, n, "pt4") ? SC_PT4 : name_is(t, n, "pt5") ? SC_PT5 : name_is(t, n, "pt5x2") ? SC_PT5X2
+                                                                                    : scalar_of(t, n, 1);
 }
 
 /* Extends name n over the `.<f>` of a fixed-point type name after it. */
@@ -363,7 +365,7 @@ static int is_arith(int sc)
 static unsigned width_of(int sc)
 {
     static const unsigned w[SC_COUNT] = {0, 1, 8, 16, 32, 64, 8, 16, 32, 64, 128, 256, 512, 1024, 128, 256, 512};
-    return sc_is_q(sc) ? sc_qwidth(sc) : sc_is_t(sc) ? (sc == SC_T1 ? 8u : 64u) : w[sc];
+    return sc_is_q(sc) ? sc_qwidth(sc) : sc_is_t(sc) ? (sc == SC_T27 ? 64u : 8u) : w[sc];
 }
 
 /* The cells of a scalar: a wide integer's limbs or fixed point's of 128 bits, else one. */
@@ -413,7 +415,7 @@ static int value(rd *r, int sc, int64_t *out)
     }
     int neg = take(r, "-");
     unsigned w = width_of(sc);
-    uint64_t max = sc_is_t(sc)      ? (sc == SC_T1 ? 1u : UINT64_C(3812798742493))   /* -M..M (TR-T27-1) */
+    uint64_t max = sc_is_t(sc)      ? (sc == SC_T1 ? 1u : sc == SC_T2 ? 4u : UINT64_C(3812798742493))   /* R(n) */
                    : is_signed(sc) ? ((uint64_t)1 << (w - 1u)) - (neg ? 0u : 1u)
                                    : (w == 64u ? UINT64_MAX : ((uint64_t)1 << w) - 1u);
     uint64_t v = 0;
@@ -492,7 +494,7 @@ static int elem_type(rd *r, si_type *ty)
     int sc = scalar_of(r->t, n, 0);
     *ty = scalar_type(sc > 0 ? sc : SC_NONE);
     if (sc > 0) return CINT_SIR_OK;
-    if (name_is(r->t, n, "PT4") || name_is(r->t, n, "PT5"))
+    if (name_is(r->t, n, "PT4") || name_is(r->t, n, "PT5") || name_is(r->t, n, "PT5x2"))
         return fail_at(r, n.at, "packed storage requires a rank-one row");
     if (name_is(r->t, n, "Handle")) {
         ty->kind = TK_HANDLE;
@@ -538,9 +540,10 @@ static int elem_type(rd *r, si_type *ty)
 /* Packed storage is restricted to array and view elements. */
 static int row_element(rd *r, si_type *ty, int allow_packed)
 {
-    if (peek_at(r, 3) == '[' && (take(r, "PT4") || take(r, "PT5"))) {
+    int pair = peek_at(r, 5) == '[' && take(r, "PT5x2");
+    if (pair || (peek_at(r, 3) == '[' && (take(r, "PT4") || take(r, "PT5")))) {
         if (!allow_packed) return fail_at(r, r->pos - 3u, "packed rows require a function local or a private function parameter");
-        *ty = scalar_type(r->t[r->pos - 1u] == '4' ? SC_PT4 : SC_PT5);
+        *ty = scalar_type(pair ? SC_PT5X2 : r->t[r->pos - 1u] == '4' ? SC_PT4 : SC_PT5);
         return CINT_SIR_OK;
     }
     return elem_type(r, ty);
@@ -606,9 +609,9 @@ static void type_text(const rd *r, si_type ty, char *buf, size_t n)
     if (ty.kind == TK_SCALAR && sc_is_q(ty.scalar)) {
         snprintf(buf, n, "Q%u.%u", sc_qwidth(ty.scalar) - sc_qfrac(ty.scalar), sc_qfrac(ty.scalar));
     } else if (ty.kind == TK_SCALAR && sc_is_t(ty.scalar)) {
-        snprintf(buf, n, "%s", ty.scalar == SC_T1 ? "T1" : "T27");
+        snprintf(buf, n, "%s", ty.scalar == SC_T1 ? "T1" : ty.scalar == SC_T2 ? "T2" : "T27");
     } else if (ty.kind == TK_SCALAR && sc_is_pt(ty.scalar)) {
-        snprintf(buf, n, "PT%u", sc_group(ty.scalar));
+        snprintf(buf, n, "PT%u%s", sc_group(ty.scalar), ty.scalar == SC_PT5X2 ? "x2" : "");
     } else if (ty.kind == TK_SCALAR) {
         snprintf(buf, n, "%s", SCALAR_NAMES[ty.scalar]);
     } else if (ty.kind == TK_STRUCT) {
@@ -1113,7 +1116,7 @@ static int arith_name(const uint8_t *t, si_name w, si_node *n)
     if (id == BI_RAND_U64) return k == p.n && sc == SC_U64;
     if (id >= BI_SIGN) {   /* sign and trit give T1; shl3, rescale3, rescale3_rem the type of x (SPEC-05 4) */
         n->t2 = (uint16_t)(id <= BI_TRIT ? SC_T1 : sc);
-        return k == p.n && (is_arith(sc) || sc == SC_T27);
+        return k == p.n && (is_arith(sc) || sc == SC_T27 || sc == SC_T2);
     }
     if (id >= BI_HADD && (sc < 1 || width_of(sc) > 64u)) return 0;   /* lane Q: 8 to 64 bits */
     if (sc_is_q(sc)) return k == p.n && (id == 1 || id == BI_MIN || id == BI_MAX || id >= BI_SQRT);
@@ -1174,6 +1177,7 @@ static int can_fault(const si_node *n)
                n->sub != BI_HADD && n->sub != BI_RHADD && n->sub != BI_RMULH && n->sub != BI_SIGN && n->sub != BI_RAND_U64;
     case OP_ICHECK: case OP_BSHAPE: case OP_CSHAPE: case OP_CALL: case OP_ASSERT: case OP_FUEL:
     case OP_PRINT_BEGIN: case OP_VSLICE: case OP_VCOPY: case OP_REDUCE: case OP_CALIAS: case OP_VALLOC: case OP_VFILL:
+    case OP_FWHT:
     case OP_FCHARGE: case OP_KCALL: case OP_MEMBER: case OP_HVIEW: case OP_HLEASE: case OP_PDEREF:
         return 1;
     default:
@@ -1515,18 +1519,71 @@ static int view_dest(rd *r, si_type *ty)
     return add_opd(r, o);
 }
 
+/* The operands of a group dot after its word (SPEC-05 TR-GT2-1, TR-GT2-2):
+ * `gtdot.checked.pt5.i8 $w, $ls, $x[, I64]` and `gtdot32.checked.pt5.i8 $w, $x, <j>`, a packed
+ * row and I8 rows of rank 1 whose static extents agree, and the I64 group index of gtdot32. */
+static int group_dot(rd *r, si_node *n, size_t s)
+{
+    int g = n->sub == REDUCE_GTDOT, st;
+    si_type a, b, c = {0};  /* MSVC C4701: c is set on every path that reads it */
+    if ((st = expect(r, " ")) != CINT_SIR_OK || (st = view_place(r, &a, 0)) != CINT_SIR_OK ||
+        (st = sep(r)) != CINT_SIR_OK || (st = view_place(r, &b, 0)) != CINT_SIR_OK || (st = sep(r)) != CINT_SIR_OK ||
+        (st = g ? view_place(r, &c, 0) : val(r, scalar_type(SC_I64))) != CINT_SIR_OK)
+        return st;
+    if (!g) c = b;
+    if (a.scalar != n->t1 || b.scalar != SC_I8 || c.scalar != SC_I8 || rank_of(a) != 1u || rank_of(b) != 1u ||
+        rank_of(c) != 1u)
+        return fail_at(r, s, "a group dot takes a packed row and I8 rows");
+    if (g && take(r, ", I64")) n->t2 = SC_I64;
+    if ((a.extent >= 0 && c.extent >= 0 && a.extent != c.extent) ||
+        (g && a.extent >= 0 && b.extent >= 0 && a.extent != 32 * b.extent))
+        return fail_at(r, s, "a group dot takes rows of equal length and 32 trits per scale");
+    return define(r, n, scalar_type(n->t2));
+}
+
+/* fwht64.checked.<t> and fwht64_scale.checked.<t>.<mode> (SPEC-05 TR-GT2-4, TR-GT2-5): t1 the
+ * element, I32 or I64, and mode 0 for fwht64. */
+static int fwht_word(const uint8_t *t, si_name w, si_node *n)
+{
+    parts p;
+    if (!split(t, w, &p) || p.n < 3u || !name_is(t, p.p[1], "checked")) return 0;
+    int scale = name_is(t, p.p[0], "fwht64_scale"), e = scalar_of(t, p.p[2], 1);
+    int md = scale && p.n == 4u ? lookup(t, p.p[3], MODE_NAMES, 10) : 0;
+    if ((!scale && !name_is(t, p.p[0], "fwht64")) || p.n != (scale ? 4u : 3u) || (e != SC_I32 && e != SC_I64) ||
+        md < 0 || (scale && md == 0))
+        return 0;
+    n->op = OP_FWHT;
+    n->t1 = (uint16_t)e;
+    n->mode = (uint8_t)md;
+    return 1;
+}
+
 /* A reduction's word (compiler/back_c.ci, reduce_name): sub the CINT_REDUCE_* code or
- * REDUCE_EQUAL or REDUCE_TDOT, t1 the element, t2 the result, t3 the activation for tdot. */
+ * REDUCE_EQUAL, REDUCE_TDOT, REDUCE_GTDOT or REDUCE_GTDOT32, t1 the element, t2 the result,
+ * t3 the activation of a packed dot. */
 static int reduce_word(const uint8_t *t, si_name w, si_node *n)
 {
+    static const char *const group[] = {"gtdot.checked.pt4.i8", "gtdot.checked.pt5.i8", "gtdot.checked.pt5x2.i8",
+                                        "gtdot32.checked.pt4.i8", "gtdot32.checked.pt5.i8", "gtdot32.checked.pt5x2.i8"};
+    static const int packed[3] = {SC_PT4, SC_PT5, SC_PT5X2};
+    for (int k = 0; k < 6; k++) {
+        if (name_is(t, w, group[k])) {
+            n->op = OP_REDUCE;
+            n->sub = k < 3 ? REDUCE_GTDOT : REDUCE_GTDOT32;
+            n->t1 = (uint16_t)packed[k % 3];
+            n->t2 = SC_I32;
+            n->t3 = SC_I8;
+            return 1;
+        }
+    }
     static const char *const pre[] = {"", "sum.checked.", "sum_wrap.", "sum_sat.", "fold_checked.add.",
                                       "fold_checked.mul.", "reduce_min.checked.", "reduce_max.checked.", "count.",
                                       "dot.checked.", "equal."};
-    int pt4 = name_is(t, w, "tdot.checked.pt4.i8");
-    if (pt4 || name_is(t, w, "tdot.checked.pt5.i8")) {
+    int pt4 = name_is(t, w, "tdot.checked.pt4.i8"), pair = name_is(t, w, "tdot.checked.pt5x2.i8");
+    if (pt4 || pair || name_is(t, w, "tdot.checked.pt5.i8")) {
         n->op = OP_REDUCE;
         n->sub = REDUCE_TDOT;
-        n->t1 = pt4 ? SC_PT4 : SC_PT5;
+        n->t1 = pt4 ? SC_PT4 : pair ? SC_PT5X2 : SC_PT5;
         n->t2 = SC_I32;
         n->t3 = SC_I8;
         return 1;
@@ -1587,7 +1644,7 @@ static int view_body(rd *r, si_node *n, si_name word)
             return st;
         }
         if (sc_is_pt(a.scalar)) {
-            if ((!begin && !(rev && b.rank == 2 && r->m->opds[r->m->nopd - 1u].value == 0)) ||
+            if ((!begin && !(rev && b.rank >= 2 && r->m->opds[r->m->nopd - 1u].value < (int64_t)b.rank - 1)) ||
                 (begin && b.kind == TK_ARRAY && a.rank > 1))
                 return fail_at(r, s, "a packed view requires a contiguous final dimension");
             n->t1 = a.scalar;
@@ -1643,8 +1700,8 @@ static int view_body(rd *r, si_node *n, si_name word)
         size_t at = r->pos + 2u;
         if ((st = sep(r)) != CINT_SIR_OK || (st = value(r, SC_I64, &step.value)) != CINT_SIR_OK)
             return st;
-        if (sc_is_pt(sc) && fl % 8 >= 2)
-            return fail_at(r, f, "a packed slice has at most two dimensions");
+        if (sc_is_pt(sc) && fl % 8 >= 3)
+            return fail_at(r, f, "a packed slice has at most three dimensions");
         return step.value == 0 ? fail_at(r, at, "a slice's step is never 0") : add_opd(r, step);
     }
     if (name_is(t, word, "view.end")) {
@@ -1680,7 +1737,17 @@ static int view_body(rd *r, si_node *n, si_name word)
             return fail_at(r, s, "view.copy copies between views of one rank and element type");
         return CINT_SIR_OK;
     }
+    if (fwht_word(t, word, n)) {   /* `fwht64.checked.i32 $out, $in`, the scale form with `, <shift>` */
+        if ((st = expect(r, " ")) != CINT_SIR_OK || (st = view_place(r, &a, 0)) != CINT_SIR_OK ||
+            (st = sep(r)) != CINT_SIR_OK || (st = view_place(r, &b, 0)) != CINT_SIR_OK ||
+            (n->mode != 0u && ((st = sep(r)) != CINT_SIR_OK || (st = val(r, scalar_type(SC_I64))) != CINT_SIR_OK)))
+            return st;
+        if (a.scalar != n->t1 || b.scalar != n->t1 || rank_of(a) != 1u || rank_of(b) != 1u)
+            return fail_at(r, s, "fwht64 takes rows of rank 1 of its word's element type");
+        return CINT_SIR_OK;
+    }
     if (reduce_word(t, word, n)) {
+        if (n->sub == REDUCE_GTDOT || n->sub == REDUCE_GTDOT32) return group_dot(r, n, s);
         int eq = n->sub == REDUCE_EQUAL, tdot = n->sub == REDUCE_TDOT;
         int dot = n->sub == CINT_REDUCE_DOT || tdot || eq;
         int fold = n->sub == CINT_REDUCE_FOLD_ADD || n->sub == CINT_REDUCE_FOLD_MUL;
@@ -2007,7 +2074,7 @@ static int kernel_body(rd *r, si_node *n, si_name word)
         while (r->pos < r->eol && (is_ident(peek(r)) || peek(r) == '.')) r->pos++;
         w.len = (uint32_t)(r->pos - w.at);
         if (!reduce_word(t, w, n) || n->sub == CINT_REDUCE_FOLD_MUL || n->sub == CINT_REDUCE_DOT ||
-            n->sub == REDUCE_EQUAL || n->sub == REDUCE_TDOT)
+            n->sub == REDUCE_EQUAL || n->sub == REDUCE_TDOT || n->sub == REDUCE_GTDOT || n->sub == REDUCE_GTDOT32)
             return fail_at(r, w.at, "no reduction of a kernel '%.*s'", (int)w.len, (const char *)t + w.at);
         n->op = k == 11 ? OP_KRED : OP_KEPI;
         n->fmt[0] = w.at;   /* the reduction, which its site names */
@@ -2478,7 +2545,7 @@ static int node_body(rd *r, si_node *n, si_name word)
             return fail_at(r, s + 1u, "%.*s takes an array or a view of scalars", (int)word.len, (const char *)t + word.at);
         n->view = (uint8_t)nview(ty);   /* the index is an element offset (view.offset) */
         n->t2 = ty.scalar;
-        si_type value_type = sc_is_pt(ty.scalar) ? scalar_type(SC_T1) : elem_of(ty);
+        si_type value_type = sc_is_pt(ty.scalar) ? scalar_type(ty.scalar == SC_PT5X2 ? SC_T2 : SC_T1) : elem_of(ty);
         if (n->op == OP_ILOAD) return define(r, n, value_type);
         return (st = sep(r)) != CINT_SIR_OK ? st : val(r, value_type);
     }
@@ -2865,11 +2932,12 @@ static int param_type(rd *r, si_func *f, si_type *ty)
     if (peek(r) == ',') {   /* a view of rank 2 to 4, `T[_, _]` (CINTC-OQ-35, item 5) */
         if (ty->extent != -1) return fail_at(r, r->pos, "a view of rank 2 to 4 is written T[_, _]");
         for (ty->rank = 1; take(r, ", "); ty->rank++) {
-            if (sc_is_pt(ty->scalar) && ty->rank == 2) return fail_at(r, r->pos, "a packed view has at most two dimensions");
+            if (sc_is_pt(ty->scalar) && ty->rank == 3) return fail_at(r, r->pos, "a packed view has at most three dimensions");
             if (ty->rank == 4 || (st = expect(r, "_")) != CINT_SIR_OK)
                 return ty->rank == 4 ? fail_at(r, r->pos, "a view has rank 1 to 4") : st;
         }
     }
+    if (ty->scalar == SC_PT5X2 && ty->rank == 0u) ty->rank = 1u;   /* a PT5x2 row is a view of box 09 (P, stride[3]) */
     return expect(r, "]");
 }
 
@@ -2884,7 +2952,7 @@ static int view_type(rd *r, si_type *ty)
     ty->kind = TK_VIEW;
     ty->extent = -1;
     for (ty->rank = 1; take(r, ", "); ty->rank++) {
-        if (sc_is_pt(ty->scalar) && ty->rank == 2) return fail_at(r, r->pos, "a packed view has at most two dimensions");
+        if (sc_is_pt(ty->scalar) && ty->rank == 3) return fail_at(r, r->pos, "a packed view has at most three dimensions");
         if (ty->rank == 4 || (st = expect(r, "_")) != CINT_SIR_OK)
             return ty->rank == 4 ? fail_at(r, r->pos, "a view has rank 1 to 4") : st;
     }

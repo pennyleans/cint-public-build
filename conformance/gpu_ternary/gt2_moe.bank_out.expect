@@ -1,0 +1,9 @@
+case gpu_ternary/gt2_moe.bank_out
+clause SPEC-05 TR-GT2-8, TR-GT2-1, TR-GT2-2, TR-DOT-1, TR-P52-1, SPEC-02 F-8
+format 7
+source reference
+outcome value
+stdout-bytes 26
+stdout-sha256 39817e3b383d44056c85a0637563eb348d8564ae0e36d822c09d8a8d16a69892
+return I64 68647
+fuel-consumed 4260

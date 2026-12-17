@@ -442,10 +442,10 @@ I64 advance[t](in scan.Token[t] toks, inout PState[_] ps) {
     return j;
 }
 
-// An identifier class that names a scalar type (I8 to I1024, U8 to U512, Bool, T1 and T27).
+// An identifier class that names a scalar type (I8 to I1024, U8 to U512, Bool, T1, T27, T2).
 Bool scalar_class(I32 cls) {
     return (cls >= scan.IDC_I8 && cls <= scan.IDC_BOOL) || (cls >= scan.IDC_U128 && cls <= scan.IDC_U512) ||
-        cls == scan.IDC_T1 || cls == scan.IDC_T27;
+        cls == scan.IDC_T1 || cls == scan.IDC_T27 || cls == scan.IDC_T2;
 }
 
 // The additional built-in type names of SPEC-04 18.4, including the ternary types.

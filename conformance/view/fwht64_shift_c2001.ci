@@ -1,0 +1,14 @@
+// case: view/fwht64_shift_c2001
+// clause: SPEC-05 TR-GT2-5 (the shift is an I64)
+// subset: cint-core-1 (built-in fwht64 and fwht64_scale)
+// entry: run; args: none
+// spec outcome: compile error C2001 at 12:24, the shift
+
+export I64 run() {
+    I32[64] a;
+    I32[64] b;
+    fill(b, 1);
+    I32 k = 3;
+    fwht64_scale(a, b, k);
+    return a[0] as I64;
+}
